@@ -9,6 +9,9 @@
 /* ── The canvas: 0xFFRRGGBB pixels; alpha 0 is "do not draw" ─────────── */
 extern uint32_t *g_ui_px;
 extern int g_ui_w, g_ui_h;
+void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst);
+uint32_t ui_over(uint32_t src,uint32_t dst,unsigned alpha);
+uint32_t ui_green_pixel(uint32_t c,int x,int y);
 void ui_target(uint32_t *px, int w, int h);
 
 #define UI_RGB(c) (0xFF000000u | (uint32_t)(c))
@@ -40,6 +43,7 @@ static inline void ui_px(int x, int y, uint32_t c)
   if ((unsigned)x < (unsigned)g_ui_w && (unsigned)y < (unsigned)g_ui_h && (c >> 24))
     g_ui_px[y * g_ui_w + x] = c;
 }
+void ui_badge(int cx, int cy, uint32_t edge, uint32_t fill);
 void ui_rect(int x, int y, int w, int h, uint32_t c);
 void ui_hline(int x, int y, int w, uint32_t c);
 void ui_vline(int x, int y, int h, uint32_t c);
@@ -50,6 +54,7 @@ void ui_icon(int x, int y, uint8_t id);                 /* a 16x16 item icon */
 void ui_image(int x, int y, const uint32_t *p, int w, int h);
 void ui_hand(int x, int y);                             /* the pointing-hand cursor */
 void ui_heart(int x, int y, uint32_t fill, bool full);  /* 7x6 */
+void ui_heart_pixels(int x, int y, uint32_t fill, uint32_t outline, uint32_t shine);
 void ui_checker(void);                                  /* the pause menu's floor */
 void ui_scene(uint32_t t);                              /* a farm by day (t: frames) */
 void ui_switch(int x, int y, bool on);                  /* an on/off toggle, 20x9 */
@@ -67,3 +72,4 @@ int ui_text_big_w(const char *t);
 /* wrapped to `w`; lines `lh` apart; at most `max` lines; returns lines used */
 int ui_text_wrap(int f, int x, int y, int w, int lh, int max, const char *t, uint32_t col);
 uint32_t ui_utf8_next(const char **p);
+const uint16_t *ui_glyph_rows(uint32_t cp, int *width, int *height);

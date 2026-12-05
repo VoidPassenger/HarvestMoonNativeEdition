@@ -8,6 +8,7 @@
  *     off;
  *   - with a feature off, nothing of it runs and the game is untouched. */
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,21 +24,22 @@
 #include "host.h"
 #include "i18n.h"
 #include "wife.h"
+#include "pause.h"
+#include "touch.h"
+#include "launcher.h"
 #include "goddess.h"
 #include "suitors.h"
 
 extern Ppu *g_ppu;
 
 /* ── Cheats (hm_cheats.c) ────────────────────────────────────────────── */
-static struct {
-  bool clock_held;
-  uint8_t held_hour, held_min, held_day, held_season, held_year;
-} s_cheat;
-
 static void cheats_frame(uint8_t *ram)
 {
   const Config *c = &g_cfg;
-  if (!hm_diary_loaded(ram)) { s_cheat.clock_held = false; return; }
+  bool loaded=hm_diary_loaded(ram);
+  g_hm_freeze_clock=loaded && c->freeze_clock;
+  g_hm_walk_walls=loaded && c->walls;
+  if (!loaded) return;
   if (c->money && hm_rd24(ram, HM_MONEY) != HM_MONEY_MAX) hm_wr24(ram, HM_MONEY, HM_MONEY_MAX);
   if (c->stamina && ram[HM_CURRENT_STAMINA] < ram[HM_MAX_STAMINA]) ram[HM_CURRENT_STAMINA] = ram[HM_MAX_STAMINA];
   if (c->stock) {
@@ -51,21 +53,16 @@ static void cheats_frame(uint8_t *ram)
     for (size_t i = 0; i < sizeof bags / sizeof bags[0]; i++)
       if (ram[bags[i]] != 0 && ram[bags[i]] < 99) ram[bags[i]] = 99;
   }
-  if (c->freeze_clock) {
-    /* held only while the game runs the clock: when it stops time (a new
-     * day, scenes, menus, sleeping) it may set the clock, and that passes */
-    bool running = hm_rd16(ram, HM_TIME_RUNNING) == 1;
-    bool same_day = ram[HM_DAY] == s_cheat.held_day && ram[HM_SEASON] == s_cheat.held_season &&
-                    ram[HM_YEAR] == s_cheat.held_year;
-    if (!running || !s_cheat.clock_held || !same_day) {
-      s_cheat.clock_held = running;
-      s_cheat.held_hour = ram[HM_HOUR]; s_cheat.held_min = ram[HM_MINUTES];
-      s_cheat.held_day = ram[HM_DAY]; s_cheat.held_season = ram[HM_SEASON]; s_cheat.held_year = ram[HM_YEAR];
-    } else {
-      ram[HM_HOUR] = s_cheat.held_hour;
-      ram[HM_MINUTES] = s_cheat.held_min;
-    }
+  if (c->water) ram[HM_CAN_WATER]=20;
+  if (c->livestock_feed) {
+    ram[HM_COWS_FED]=ram[HM_CHICKENS_FED]=12;
+    hm_wr16(ram,HM_COW_TROUGHS,0xfff);
+    hm_wr16(ram,HM_CHICKEN_TROUGHS,0xfff);
   }
+  if (c->affection) for (int i=0;i<5;i++) hm_wr16(ram,HM_HEARTS_BASE+2*i,999);
+  if (c->joy) hm_wr16(ram,HM_HAPPINESS,999);
+  if (c->shipments) for (int addr=HM_SHIPPED_CORN;addr<=HM_SHIPPED_POTATOES;addr+=2)
+    if (hm_rd16(ram,addr)<999) hm_wr16(ram,addr,999);
   if (c->weather != WEATHER_STOCK) {
     uint8_t w = ram[HM_WEATHER_TOMORROW];
     bool ordinary = w == HM_WEATHER_SUNNY || w == HM_WEATHER_RAIN || w == HM_WEATHER_SNOW ||
@@ -92,7 +89,8 @@ static void qol_frame(uint8_t *ram)
    * game ticked: when it stops calling UpdateTime nothing piles up). 0 - 1
    * is 255, which the game's 8-bit INC turns back into 0 with no minute
    * passing (it compares for 60). */
-  if (g_cfg.day_length) {
+  if (g_hm_freeze_clock) s_qol.have_expect=false;
+  else if (g_cfg.day_length) {
     static const unsigned allow[5] = { 1, 2, 1, 1, 1 }, period[5] = { 1, 3, 2, 3, 4 };
     int f = g_cfg.day_length;
     if (!hm_diary_loaded(ram) || (hm_rd16(ram, HM_TIME_RUNNING) & 3) != 1) {
@@ -109,197 +107,11 @@ static void qol_frame(uint8_t *ram)
   }
 }
 
-/* ── OPTIONS on the title screen (hm_title.c) ─────────────────────────
- * The title's words are pictures on BG1 (map $6000 rows 16-21, from column
- * 8); the line under the cursor is lit by its own fill colour (CGRAM $7D
- * CONTINUE, $7F START, $29 HOW TO PLAY), which the game sets in its CGRAM
- * copy. A fourth line, OPTIONS, is made of the letters of the three words,
- * read out of VRAM (no game graphics are kept here), and drawn as a host
- * object of the picture chip; the copyright moves down a row to make room.
- * The cursor gets a fourth stop by setting $098D so that the game's own
- * move lands where it should (and plays its own sound). */
-#define BG1_MAP     0x6000u
-#define BG1_TILES   0x2000u
-#define MAP(r, c)   (BG1_MAP + (r) * 32u + (c))
-#define CG_CONTINUE 0x7D
-#define CG_START    0x7F
-#define CG_HOWTO    0x29
-#define CG_OUTLINE  0x79
-enum { OW = 96, OH = 16 };
-enum { CLS_NONE, CLS_OUTLINE, CLS_FILL };
-
-static struct {
-  bool option_selected;
-  uint16_t prev, swallow;
-  bool glyphs_ok, glyphs_tried, shown;
-  uint8_t cls[OH][OW];
-  int width;
-  uint16_t pink;
-  uint16_t pixels[OW * OH];
-  PpuExtraObject obj;
-} s_title;
-
 static uint16_t vram(uint32_t w) { return g_ppu->vram[w & 0x7fff]; }
-static int tile_px(unsigned tile, int x, int y)
-{
-  uint32_t base = BG1_TILES + tile * 16u;
-  uint16_t p01 = vram(base + y), p23 = vram(base + 8 + y);
-  int b = 7 - x;
-  return ((p01 >> b) & 1) | ((p01 >> (8 + b)) & 1) << 1 | ((p23 >> b) & 1) << 2 | ((p23 >> (8 + b)) & 1) << 3;
-}
-static bool title_on_screen(void)
-{
-  return (vram(MAP(16, 8)) & 0x3ff) == 0x101 && (vram(MAP(18, 8)) & 0x3ff) == 0x2ec &&
-         (vram(MAP(20, 8)) & 0x3ff) == 0x10e;
-}
 static bool title_menu_active(void)
 {
-  return g_ram[HM_INPUT_STATE] == 4 && g_ram[HM_INTRO_STAGE] == 5 && title_on_screen();
+  return g_ram[HM_INTRO_STAGE] == 5 && g_ram[HM_MAP_ID] == 0x5c && mods_intro_touch_only();
 }
-static void word_image(int r, uint8_t out[16][96])
-{
-  for (int c = 0; c < 12; c++)
-    for (int h = 0; h < 2; h++) {
-      uint16_t e = vram(MAP(r + h, 8 + c));
-      unsigned t = e & 0x3ff;
-      bool hf = e & 0x4000, vf = e & 0x8000;
-      for (int y = 0; y < 8; y++)
-        for (int x = 0; x < 8; x++)
-          out[h * 8 + y][c * 8 + x] = (uint8_t)tile_px(t, hf ? 7 - x : x, vf ? 7 - y : y);
-    }
-}
-static int runs(uint8_t img[16][96], int out[][2], int max)
-{
-  int n = 0;
-  for (int x = 0; x < 96 && n < max;) {
-    bool any = false;
-    for (int y = 0; y < 16; y++) if (img[y][x]) any = true;
-    if (!any) { x++; continue; }
-    int x0 = x;
-    for (;;) {
-      bool col = false;
-      if (x < 96) for (int y = 0; y < 16; y++) if (img[y][x]) col = true;
-      if (!col) break;
-      x++;
-    }
-    out[n][0] = x0; out[n][1] = x; n++;
-  }
-  return n;
-}
-/* OPTIONS from O, N, T, I (CONTINUE), S (START) and P (HOW TO PLAY); if
- * the letters are not the measured shapes (another ROM), nothing is drawn */
-static void build_glyphs(void)
-{
-  static uint8_t cont[16][96], start[16][96], howto[16][96];
-  int rc[12][2], rs[12][2], rh[12][2];
-  s_title.glyphs_tried = true;
-  word_image(16, cont); word_image(18, start); word_image(20, howto);
-  int nc = runs(cont, rc, 12), ns = runs(start, rs, 12), nh = runs(howto, rh, 12);
-  if (nc < 5 || ns < 1 || nh < 5) return;
-  struct { uint8_t (*img)[96]; int x0, x1; int outline; } L[7] = {
-    { cont, rc[1][0], rc[1][1], 9 }, { howto, rh[4][0], rh[4][1], 7 }, { cont, rc[3][0], rc[3][1], 9 },
-    { cont, rc[4][0], rc[4][1], 9 }, { cont, rc[1][0], rc[1][1], 9 }, { cont, rc[2][0], rc[2][1], 9 },
-    { start, rs[0][0], rs[0][1], 9 },
-  };
-  static const int widths[7] = { 12, 12, 12, 6, 12, 14, 12 };
-  memset(s_title.cls, 0, sizeof s_title.cls);
-  int x = 1;
-  for (int i = 0; i < 7; i++) {
-    int w = L[i].x1 - L[i].x0;
-    if (w < widths[i] - 1 || w > widths[i] + 1) return;
-    for (int y = 0; y < 16; y++)
-      for (int j = 0; j < w && x + j < OW; j++) {
-        int ci = L[i].img[y][L[i].x0 + j];
-        if (ci) s_title.cls[y][x + j] = ci == L[i].outline ? CLS_OUTLINE : CLS_FILL;
-      }
-    x += w + 1;
-  }
-  s_title.width = x;
-  s_title.glyphs_ok = true;
-}
-static void move_copyright(void)
-{
-  uint16_t blank = vram(MAP(22, 0));
-  bool row23_blank = true;
-  for (int c = 0; c < 32; c++) if (vram(MAP(23, c)) != blank) row23_blank = false;
-  if (row23_blank) return;
-  for (int r = 25; r >= 23; r--)
-    for (int c = 0; c < 32; c++) g_ppu->vram[MAP(r + 1, c)] = vram(MAP(r, c));
-  for (int c = 0; c < 32; c++) g_ppu->vram[MAP(23, c)] = blank;
-}
-
-static void title_hide(void)
-{
-  if (s_title.shown) PpuSetExtraObjects(g_ppu, NULL, 0);
-  s_title.shown = false;
-}
-uint16_t mods_pad(uint16_t pad, bool *open_launcher)
-{
-  *open_launcher = false;
-  uint16_t in = pad;
-  uint16_t pressed = in & (uint16_t)~s_title.prev;
-  s_title.prev = in;
-  /* a button taken stays hidden from the game until it is let go */
-  s_title.swallow &= in;
-  pad &= (uint16_t)~s_title.swallow;
-  if (!g_cfg.title_options || !s_title.glyphs_ok || !title_menu_active()) {
-    if (!g_ppu || !title_on_screen()) s_title.option_selected = false;
-    return pad;
-  }
-  uint8_t *cursor = &g_ram[HM_TITLE_CURSOR];
-  if (s_title.option_selected) {
-    if (pressed & (B_A | B_START)) {
-      s_title.swallow |= in & (B_A | B_START);
-      pad &= (uint16_t)~s_title.swallow;
-      *open_launcher = true;
-    } else if (pressed & B_UP) {
-      *cursor = 0;                     /* the game's Up: 0 -> 2 (HOW TO PLAY) */
-      s_title.option_selected = false;
-    } else if (pressed & B_DOWN) {
-      *cursor = 2;                     /* the game's Down: 2 -> 0 (CONTINUE) */
-      s_title.option_selected = false;
-    }
-  } else {
-    if ((pressed & B_DOWN) && *cursor == 2) { *cursor = 1; s_title.option_selected = true; }
-    else if ((pressed & B_UP) && *cursor == 0) s_title.option_selected = true;
-  }
-  return pad;
-}
-static void title_frame(void)
-{
-  if (!g_cfg.title_options || !title_on_screen()) {
-    title_hide();
-    s_title.glyphs_tried = s_title.glyphs_ok = false;
-    s_title.option_selected = false;
-    return;
-  }
-  if (!s_title.glyphs_tried) build_glyphs();
-  if (!s_title.glyphs_ok) { title_hide(); return; }
-  move_copyright();
-  uint8_t cursor = g_ram[HM_TITLE_CURSOR];
-  static const int fills[3] = { CG_CONTINUE, CG_START, CG_HOWTO };
-  uint16_t sel_fill = g_ppu->cgram[fills[cursor % 3]];
-  uint16_t plain = g_ppu->cgram[fills[(cursor + 1) % 3]];
-  if (sel_fill != plain) s_title.pink = sel_fill;
-  uint16_t fill = plain;
-  if (s_title.option_selected && title_menu_active()) {
-    fill = s_title.pink ? s_title.pink : sel_fill;
-    hm_wr16(g_ram, HM_CGRAM_SHADOW + CG_HOWTO * 2, plain);   /* HOW TO PLAY unlit */
-    g_ppu->cgram[CG_HOWTO] = plain;
-  }
-  uint16_t outline = g_ppu->cgram[CG_OUTLINE];
-  for (int y = 0; y < OH; y++)
-    for (int x = 0; x < OW; x++) {
-      uint8_t k = s_title.cls[y][x];
-      s_title.pixels[y * OW + x] = k == CLS_OUTLINE ? (uint16_t)(0x8000 | outline)
-                                 : k == CLS_FILL ? (uint16_t)(0x8000 | fill) : 0;
-    }
-  s_title.obj = (PpuExtraObject){ .x = 64, .y = 22 * 8, .width = OW, .height = OH, .stride = OW,
-                                  .priority = 3, .math = 0, .oamSlot = 0, .order = 1, .pixels = s_title.pixels };
-  PpuSetExtraObjects(g_ppu, &s_title.obj, 1);
-  s_title.shown = true;
-}
-
 /* ── Walking through the crops ──────────────────────────────────────────
  * The collision (src/collision.c, g_hm_crops_passable) lets the player
  * through the crop tiles of the farm (maps 0-3, types 1E..6F). Here the
@@ -544,8 +356,11 @@ static bool mouse_controls_player(void)
 static bool mouse_tile(int *tx, int *ty)
 {
   if (s_mouse.fx < 0) return false;
-  int gx = s_mouse.fx - (mods_field_width() - 256) / 2, gy = s_mouse.fy;
-  int wx = hm_rd16(g_ram, HM_CAM_X) + gx, wy = hm_rd16(g_ram, HM_CAM_Y) + gy;
+  int left, right;
+  mods_ws_margins(&left, &right);
+  int gx = s_mouse.fx - (mods_field_width() - 256) / 2 - mods_ws_offset(left, right), gy = s_mouse.fy;
+  if (gx < -left || gx >= 256 + right) return false;
+  int wx = hm_crossroads_world_x(hm_rd16(g_ram, HM_CAM_X) + gx), wy = hm_rd16(g_ram, HM_CAM_Y) + gy;
   if (wx < 0 || wy < 0) return false;
   *tx = wx >> 4; *ty = wy >> 4;
   return true;
@@ -588,6 +403,14 @@ static void mouse_task(int task, int tx, int ty)
   s_mouse.stage = 0; s_mouse.frames = 0; s_mouse.still = 0; s_mouse.axis_only = 0;
   s_mouse.lastx = s_mouse.lasty = -1;
 }
+void mods_walk_to(int fx,int fy)
+{
+  if (!g_cfg.context_buttons || !g_cfg.touch_walk || !mouse_controls_player()) return;
+  int tx,ty;
+  s_mouse.fx=fx; s_mouse.fy=fy;
+  s_mouse.click=0; s_mouse.follow=s_mouse.left_held=false;
+  if (mouse_tile(&tx,&ty)) mouse_task(MT_WALK,tx,ty);
+}
 /* the tile next to (tx, ty) closest to the player */
 static void beside(int tx, int ty, int *bx, int *by)
 {
@@ -601,7 +424,7 @@ static void beside(int tx, int ty, int *bx, int *by)
 }
 uint16_t mods_mouse_pad(uint16_t pad)
 {
-  if (!g_cfg.mouse) { s_mouse.task = MT_NONE; s_mouse.click = 0; return pad; }
+  if (!g_cfg.mouse && !(g_cfg.touch_walk && g_cfg.context_buttons && s_mouse.task==MT_WALK)) { s_mouse.task = MT_NONE; s_mouse.click = 0; return pad; }
   int click = s_mouse.click; s_mouse.click = 0;
   if (s_mouse.press_left > 0) {                  /* a button being pressed */
     s_mouse.press_left--;
@@ -717,7 +540,11 @@ static bool bag_item(uint8_t it)
 {
   return (it >= 0x01 && it <= 0x0C) || (it >= 0x10 && it <= 0x19) || it == 0x24 || (it >= 0x58 && it <= 0x5A);
 }
-static int bag_count(void) { int n = 0; while (n < 9 && g_hm_bag[n]) n++; return n; }
+static int last_bag_slot(void)
+{
+  for (int i=8;i>=0;i--) if (g_hm_bag[i]) return i;
+  return -1;
+}
 static bool holding(void) { return hm_rd16(g_ram, HM_GAME_STATE) & 0x0002; }
 static uint16_t player_action(void) { return hm_rd16(g_ram, HM_PLAYER_ACTION); }
 static uint32_t shipped_money(void) { return hm_rd24(g_ram, HM_SHIPPING_MONEY); }
@@ -728,45 +555,70 @@ static bool at_box(void)
          g_ram[HM_DAY] == s_bag.sday && g_ram[HM_MAP_ID] <= 3 && g_ram[HM_HOUR] < 0x11;
 }
 /* the box takes it: it has a price ($81:9FDE, 2 bytes per item, +1) */
-static bool sellable(uint8_t it) { return hm_bus_rd8(g_ram, 0x819FDE + 2u * it + 1) != 0; }
-static bool bag_put(void)
+static bool sellable(uint8_t it) { return it<0x80 && hm_bus_rd8(g_ram, 0x819FDE + 2u * it + 1) != 0; }
+static bool bag_put(int slot)
 {
   uint8_t it = g_ram[HM_ITEM_ON_HAND];
-  int n = bag_count();
+  if (slot<0) { for (slot=0;slot<9 && g_hm_bag[slot];slot++) {} }
   if (!bag_item(it)) { host_toast(T("That does not go in the bag.")); return false; }
-  if (n >= 9) { host_toast(T("The bag is full (9).")); return false; }
+  if (slot>=9 || g_hm_bag[slot]) { host_toast(T("The bag is full (9).")); return false; }
   for (int i = 0; i < 10; i++) {
     uint8_t *o = &g_ram[HM_MAP_OBJECTS + 16 * i];
     if ((o[0] & 1) && o[3] == it && o[2] == 2) {
       o[2] = 8;
-      g_hm_bag[n] = it;
+      g_hm_bag[slot] = it;
       return true;
     }
   }
   return false;
 }
-static bool bag_take(void)
+static bool bag_take(int slot)
 {
-  int n = bag_count();
-  if (!n) return false;
-  g_ram[HM_ITEM_ON_HAND] = g_hm_bag[n - 1];
-  g_hm_bag[n - 1] = 0;
+  if (slot<0 || slot>=9 || !g_hm_bag[slot]) return false;
+  if (g_hm_bag[slot]&0x80) {
+    uint8_t old=g_ram[HM_TOOL_SELECTED];
+    g_ram[HM_TOOL_SELECTED]=g_hm_bag[slot]&0x7f;
+    g_hm_bag[slot]=old ? old|0x80 : 0;
+    return true;
+  }
+  g_ram[HM_ITEM_ON_HAND] = g_hm_bag[slot];
+  g_hm_bag[slot] = 0;
   g_hm_bag_take = 1;
   hm_wr16(g_ram, HM_PLAYER_ACTION, 4);
   return true;
 }
-static bool bag_on(void) { return g_cfg.crop_bag && g_cfg.pause_menu; }   /* part of the pause menu */
+static bool bag_on(void) { return g_cfg.crop_bag; }   /* part of the pause menu */
 static int s_bag_pending = -1;          /* the pause menu chose one to take out */
-int mods_bag_items(uint8_t out[9]) { int n = bag_on() ? bag_count() : 0; for (int i = 0; i < 9; i++) out[i] = i < n ? g_hm_bag[i] : 0; return n; }
+int mods_bag_items(uint8_t out[9])
+{
+  int n=0;
+  for (int i=0;i<9;i++) {
+    out[i]=bag_on() ? g_hm_bag[i] : 0;
+    if (out[i]) n++;
+  }
+  return n;
+}
+bool mods_bag_move(int from,int to)
+{
+  if (!bag_on() || from<0 || from>=9 || to<0 || to>=9 || !g_hm_bag[from]) return false;
+  uint8_t item=g_hm_bag[from];
+  g_hm_bag[from]=g_hm_bag[to];
+  g_hm_bag[to]=item;
+  return true;
+}
+bool mods_bag_store_hand(int to)
+{
+  return bag_on() && to>=0 && to<9 && holding() && player_action()<=2 && bag_put(to);
+}
 bool mods_bag_choose(int i)
 {
-  if (!bag_on() || i < 0 || i >= bag_count()) return false;
+  if (!bag_on() || i < 0 || i>=9 || !g_hm_bag[i]) return false;
   s_bag_pending = i;
   return true;
 }
 uint16_t mods_bag_pad(uint16_t pad, bool key)
 {
-  g_hm_bag_on = bag_on();
+  g_hm_bag_on = 1; /* Keep hidden contents tied to their save slot. */
   g_hm_wife_on = g_cfg.wife_help;            /* the diary keeps her help (wife.c) */
   bool press = key && !s_bag.prev;
   s_bag.prev = key;
@@ -787,8 +639,8 @@ uint16_t mods_bag_pad(uint16_t pad, bool key)
     switch (s_bag.ship) {
     case 1:                                    /* hands free: the next one out */
       if (holding() || (act != 0 && act != 9)) return pad;
-      if (!bag_count() || !at_box() || !sellable(g_hm_bag[bag_count() - 1])) { s_bag.ship = 0; return pad; }
-      bag_take(); s_bag.ship = 2; s_bag.wait = 0;
+      if (last_bag_slot()<0 || !at_box() || !sellable(g_hm_bag[last_bag_slot()])) { s_bag.ship = 0; return pad; }
+      bag_take(last_bag_slot()); s_bag.ship = 2; s_bag.wait = 0;
       return pad;
     case 2:                                    /* holding it: throw it into the box */
       if (!holding() || (act != 0 && act != 9)) return pad;
@@ -804,32 +656,26 @@ uint16_t mods_bag_pad(uint16_t pad, bool key)
     return pad;
   }
   if (s_bag_pending >= 0) {                 /* chosen in the pause menu: that one to the end, out */
-    int i = s_bag_pending, n = bag_count();
-    if (holding() || (act != 0 && act != 9)) return pad;    /* wait until the hands are free */
-    s_bag_pending = -1;
-    if (i < n) {
-      uint8_t it = g_hm_bag[i];
-      for (int j = i; j < n - 1; j++) g_hm_bag[j] = g_hm_bag[j + 1];
-      g_hm_bag[n - 1] = it;
-      bag_take();
-    }
+    if (holding() || (act != 0 && act != 9)) return pad;
+    bag_take(s_bag_pending);
+    s_bag_pending=-1;
     return pad;
   }
   /* holding something: in at once. Hands free: a tap takes the last one
    * out (on letting go); held a second at the shipping spot, every one
    * goes into the box */
-  if (press && holding()) { s_bag.held = -1; if (act <= 2) bag_put(); return pad; }
+  if (press && holding()) { s_bag.held = -1; if (act <= 2) bag_put(-1); return pad; }
   if (press) s_bag.held = 0;
   if (s_bag.held < 0) return pad;
   if (key) {
-    if (++s_bag.held == 60 && !holding() && (act == 0 || act == 9) && bag_count() && at_box()) {
+    if (++s_bag.held == 60 && !holding() && (act == 0 || act == 9) && last_bag_slot()>=0 && at_box()) {
       s_bag.held = -1; s_bag.ship = 1; s_bag.wait = 0;
     }
     return pad;
   }
   /* let go after a tap */
   s_bag.held = -1;
-  if (!holding() && (act == 0 || act == 9) && bag_count()) bag_take();
+  if (!holding() && (act == 0 || act == 9) && last_bag_slot()>=0) bag_take(last_bag_slot());
   return pad;
 }
 /* The item's own sprite, the one the game draws over the player's head
@@ -909,6 +755,7 @@ bool mods_item_sprite(uint8_t it, int kase, uint32_t out[256])
 void mods_bag_icon(int x, int y, uint8_t it)
 {
   uint32_t px[256];
+  if (it&0x80) { tool_icon(x,y,it&0x7f); return; }
   if (mods_item_sprite(it, 1, px)) {
     for (int j = 0; j < 16; j++)
       for (int i = 0; i < 16; i++) if (px[j * 16 + i]) ui_rect(x + i, y + j, 1, 1, px[j * 16 + i]);
@@ -946,7 +793,7 @@ void mods_bag_icon(int x, int y, uint8_t it)
 }
 
 /* the square on the tile under the pointer */
-static bool mouse_hud(uint32_t *px, int w)
+bool mods_mouse_hud(uint32_t *px, int w)
 {
   int tx, ty, ptx, pty;
   if (!g_cfg.mouse || !mouse_controls_player() || !mouse_tile(&tx, &ty)) return false;
@@ -954,15 +801,184 @@ static bool mouse_hud(uint32_t *px, int w)
   player_tile(&ptx, &pty);
   bool reach = ((tx == ptx && ty == pty) || next_to(tx, ty, ptx, pty)) && mouse_tool_fits(tx, ty);
   int x = tx * 16 - hm_rd16(g_ram, HM_CAM_X) + (w - 256) / 2, y = ty * 16 - hm_rd16(g_ram, HM_CAM_Y);
+  int left, right;
+  mods_ws_margins(&left, &right);
+  x += mods_ws_offset(left, right);
   ui_target(px, w, 224);
   uint32_t c = reach ? C_CREAM : UI_RGB(0x8A6236);
   ui_hline(x, y, 16, c); ui_hline(x, y + 15, 16, c);
   ui_vline(x, y, 16, c); ui_vline(x + 15, y, 16, c);
   return true;
 }
+static bool diary_screen(void)
+{
+  uint32_t pc=host_game_routine();
+  return pc==0x82e0eb || pc==0x82e337 ||
+         (mods_intro_touch_only() && g_ram[HM_MAP_ID]==0x5e &&
+          (g_ram[HM_INTRO_STAGE]==7 || g_ram[HM_INTRO_STAGE]==8));
+}
+
+static bool title_demo(void)
+{
+  uint32_t pc=host_game_routine();
+  return pc==0x82d1c0 || pc==0x82d347 || pc==0x82d3c7 || pc==0x82d6c9;
+}
+
+bool mods_intro_touch_only(void)
+{
+  uint32_t pc=host_game_routine();
+  return pc==0x808000 || (pc>=0x82d1c0 && pc<=0x82e337);
+}
+
+bool mods_start_available(void)
+{
+  if (g_ram[HM_INPUT_STATE] != 4) return false;
+  unsigned stage = g_ram[HM_INTRO_STAGE];
+  if (stage >= 1 && stage <= 3) return (hm_rd16(g_ram, HM_FLAGS_5A) & 0x8000) != 0;
+  return false;
+}
+
+enum { TITLE_INSET = 21, TITLE_BUTTON_Y = 204 };
+
+bool mods_title_corner_hit(int x, int y, int center)
+{
+  int dx = x - center, dy = y - TITLE_BUTTON_Y;
+  return dx*dx + dy*dy <= 14*14;
+}
+
+static bool gear_focus;
+
+uint16_t mods_title_button(int x, int y, int width)
+{
+  if ((unsigned)x >= (unsigned)width || (unsigned)y >= 224) return 0;
+  int local = x - (width - 256) / 2;
+  if (title_demo()) {
+    hm_wr16(g_ram,HM_FLAGS_5C,hm_rd16(g_ram,HM_FLAGS_5C)|4);
+    return B_B;
+  }
+  if (diary_screen()) {
+    if (hm_overwrite_choice) {
+      if (y<114 || y>=138 || local<32 || local>=224) return 0;
+      hm_queue_diary_touch(7,local<128 ? 2 : 3);
+      return B_A;
+    }
+    if (MOBILE_MENU && mods_title_corner_hit(x,y,width-TITLE_INSET)) {
+      hm_queue_diary_touch(g_ram[HM_INTRO_STAGE],-1);
+      return B_B;
+    }
+    /* The two diary panels start at tile rows 6 and 16 on BG1. */
+    if (local < 32 || local >= 224 || y < 40 || y >= 192) return 0;
+    int slot = y >= 120;
+    if (!slot && y >= 112) return 0;
+    gear_focus=false;
+    hm_queue_diary_touch(g_ram[HM_INTRO_STAGE],slot);
+    return B_A;
+  }
+  if (title_menu_active()) {
+    static const int widths[] = {104, 68, 136};
+    if (local < 64 || y < 128 || y >= 176) return 0;
+    int row = (y - 128) / 16;
+    if (local >= 64 + widths[row]) return 0;
+    gear_focus=false;
+    g_ram[HM_TITLE_CURSOR] = row;
+    return B_A;
+  }
+  return mods_intro_touch_only() && mods_start_available() ? B_START : 0;
+}
+
+bool mods_title_back(void)
+{
+  if (!diary_screen()) return false;
+  hm_queue_diary_touch(g_ram[HM_INTRO_STAGE],-1);
+  return true;
+}
+
+static bool gear_available(void)
+{
+  return !hm_overwrite_choice && (title_menu_active() || diary_screen());
+}
+
+bool mods_title_navigation(uint16_t *pad)
+{
+  static uint16_t previous, consumed;
+  uint16_t down=*pad, pressed=down & ~previous;
+  previous=down;
+  consumed &= down;
+  if (MOBILE_MENU || !gear_available()) gear_focus=false;
+  else if (pressed & (B_LEFT|B_RIGHT)) {
+    gear_focus=!gear_focus;
+    consumed |= down;
+  } else if (gear_focus) {
+    consumed |= down;
+    if (pressed & (B_A|B_START)) {
+      gear_focus=false;
+      *pad=0;
+      return true;
+    }
+    if (pressed & (B_UP|B_DOWN|B_B)) gear_focus=false;
+  }
+  *pad &= ~consumed;
+  return false;
+}
+
+bool mods_title_settings_hit(int x, int y)
+{
+  return gear_available() && mods_title_corner_hit(x,y,TITLE_INSET);
+}
+
+void mods_title_badge(int cx, bool back,bool focused)
+{
+  static const char arrow[8][9] = {"...#....","..##....",".###....","########",
+                                   "########",".###....","..##....","...#...."};
+  ui_badge(cx,TITLE_BUTTON_Y,C_WOOD_EDGE,C_PAPER);
+  if (focused) ui_hand(cx-21,TITLE_BUTTON_Y-3);
+  if (back) {
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++)
+      if (arrow[y][x]=='#') ui_rect(cx-8+2*x,TITLE_BUTTON_Y-8+2*y,2,2,C_WOOD_EDGE);
+    return;
+  }
+  static uint32_t gear[18][18];
+  if (!gear[0][0]) {
+    for (int y=0;y<18;y++) for (int x=0;x<18;x++) {
+      int ink=0;
+      for (int sy=0;sy<4;sy++) for (int sx=0;sx<4;sx++) {
+        double dx=x-9+(sx+0.5)/4, dy=y-9+(sy+0.5)/4;
+        double r=dx*dx+dy*dy;
+        if (r>=8 && (r<41 || (r<67 && cos(8*atan2(dy,dx))>0.05))) ink++;
+      }
+      uint32_t color=0;
+      for (int shift=0;shift<=16;shift+=8)
+        color|=(((((C_WOOD_EDGE>>shift)&255)*ink+((C_PAPER>>shift)&255)*(16-ink))/16)<<shift);
+      gear[y][x]=UI_RGB(color);
+    }
+  }
+  for (int y=0;y<18;y++) for (int x=0;x<18;x++)
+    if (gear[y][x]!=C_PAPER) ui_px(cx+x-9,TITLE_BUTTON_Y+y-9,gear[y][x]);
+}
+
 bool mods_hud(uint32_t *px, int w)
 {
-  return mouse_hud(px, w);    /* the seeds and the bag show in the pause menu, not over the game */
+  bool diary = diary_screen();
+  if (diary || title_menu_active()) {
+    if (px) {
+      ui_target(px,w,224);
+      if (diary && hm_overwrite_choice) {
+        int x=(w-224)/2;
+        ui_frame(x,82,224,62,C_PAPER);
+        ui_text_c(UI_BODY,w/2,106,T("Overwrite this diary?"),C_INK);
+        for (int i=0;i<2;i++) {
+          int bx=w/2-96+i*96;
+          ui_frame(bx,114,96,24,hm_overwrite_choice==i+1 ? C_PAPER_DARK : C_PAPER);
+          ui_text_c(UI_SMALL,bx+48,130,i ? T("Continue") : T("Back"),C_INK);
+        }
+      } else {
+        mods_title_badge(TITLE_INSET,false,gear_focus);
+        if (diary && MOBILE_MENU) mods_title_badge(w-TITLE_INSET,true,false);
+      }
+    }
+    return true;
+  }
+  return !mods_intro_touch_only() && gameplay_hud(px, w);
 }
 
 /* ── Widescreen (hm_widescreen.c) ───────────────────────────────────────
@@ -979,6 +995,7 @@ bool mods_hud(uint32_t *px, int w)
  * the margins (g_hm_oam_left / g_hm_oam_right). Nothing the game computes
  * (camera, collisions, the people, the random numbers) sees the margins. */
 static int s_ws_l, s_ws_r;
+static bool s_show_fixed_road, s_show_summit;
 static int s_pic_key = -1;   /* the screen being seen: its number | 0x100 with a diary loaded */
 /* The screens from power-on to choosing the diary, also wide: the Natsume
  * logo ($5D), the title ($5C), the diary list ($5E), the names ($5F) and
@@ -990,22 +1007,29 @@ static int s_pic_key = -1;   /* the screen being seen: its number | 0x100 with a
 static bool ws_start_screen(void)
 {
   uint8_t m = g_ram[HM_MAP_ID];
-  return m == 0x5B || m == 0x5C || m == 0x5D || m == 0x5E || m == 0x5F || (m == 0x3C && !hm_diary_loaded(g_ram));
+  return m == 0x5B || m == 0x5C || m == 0x5D || m == 0x5E || (m == 0x5F && g_ram[HM_INPUT_STATE] == 5) || (m == 0x3C && !hm_diary_loaded(g_ram));
 }
-/* The margins a side: as wide as the screen's shape, up to 16:9 (the
- * picture's pixels are square, 224 high: 16:9 = 398 wide, 71 a side;
- * 16:10 = 358, 51; a narrower screen, less). Without a screen (tests): 16:9. */
+/* Without limit follows the display beyond 16:9, within PPU capacity.
+ * Without a display (headless tests), use 16:9. */
 static float s_screen_aspect;
 void mods_screen_aspect(float a) { s_screen_aspect = a; }
 int mods_ws_budget(void)
 {
-  if (s_screen_aspect <= 0) return WS_BUDGET;
-  int b = (int)((224.0f * s_screen_aspect - 256.0f) / 2.0f + 0.5f);
-  return b < 0 ? 0 : b > WS_BUDGET ? WS_BUDGET : b;
+  if (g_cfg.widescreen == WIDESCREEN_OFF) return 0;
+  int limit = g_cfg.widescreen == WIDESCREEN_UNLIMITED ? WS_BUDGET : WS_BUDGET_16_9;
+  if (!(s_screen_aspect > 0)) return WS_BUDGET_16_9;
+  float b = (224.0f * s_screen_aspect - 256.0f) / 2.0f;
+  return b <= 0 ? 0 : b >= limit ? limit : (int)(b + 0.5f);
 }
 int mods_field_width(void) { return g_cfg.widescreen ? 256 + 2 * mods_ws_budget() : 256; }
 static int imin(int a, int b) { return a < b ? a : b; }
 static int iclamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static bool ws_fixed_road(void)
+{
+  int m = g_ram[HM_MAP_ID];
+  return ((m >= 0x0c && m <= 0x0f) || m == 0x3c) &&
+         hm_rd16(g_ram, HM_CAM_MIN_X) == hm_rd16(g_ram, HM_CAM_MAX_X);
+}
 static void ws_frame(void)
 {
   int l = 0, r = 0;
@@ -1019,11 +1043,25 @@ static void ws_frame(void)
       int pc = (cam & ~0x3ff) | hs;
       if (pc - cam > 512) pc -= 1024;
       else if (cam - pc > 512) pc += 1024;
-      l = iclamp(imin(cam - cl, pc - cl), 0, mods_ws_budget());
-      r = iclamp(imin(cr - cam, cr - pc), 0, mods_ws_budget());
+      int budget = mods_ws_budget();
+      int available_left = iclamp(imin(cam - cl, pc - cl), 0, WS_BUDGET);
+      int available_right = iclamp(imin(cr - cam, cr - pc), 0, WS_BUDGET);
+      /* Near a boundary, spend the missing columns on the opposite side. */
+      l = imin(available_left, 2 * budget - imin(available_right, budget));
+      r = imin(available_right, 2 * budget - l);
     }
   }
-  if (g_cfg.widescreen && ws_start_screen()) {
+  /* The destination map and camera bounds change while the outgoing road
+   * is still fading. Switch its padding only once that picture is black. */
+  bool dark = PPU_forcedBlank(g_ppu) || PPU_brightness(g_ppu) == 0;
+  /* The summit variants share the fenced foreground and distant panorama.
+   * Change the displayed scene during blank, after the outgoing fade. */
+  if (dark || s_pic_key < 0) {
+    int map = g_ram[HM_MAP_ID];
+    s_show_summit = map >= 0x31 && map <= 0x3a;
+  }
+  if (dark || ws_fixed_road()) s_show_fixed_road = ws_fixed_road();
+  if (g_cfg.widescreen && (ws_start_screen() || s_show_fixed_road || s_show_summit)) {
     l = r = mods_ws_budget();
   }
   /* leaving a start screen, the game changes the screen's number before it
@@ -1032,14 +1070,34 @@ static void ws_frame(void)
   static bool was_start;
   static int hold;
   bool start = g_cfg.widescreen && ws_start_screen();
-  bool dark = PPU_forcedBlank(g_ppu) || PPU_brightness(g_ppu) == 0;
-  if (!start && was_start && (l < s_ws_l || r < s_ws_r) && !dark && hold < 120) {
+  /* NamesScreen changes the map ID before fading out the farm. Its input
+   * mode switches only after forced blank and VRAM clearing (src/names.c).
+   * Keep the old visible span until the old picture disappears. */
+  bool entering_names = g_ram[HM_MAP_ID] == 0x5F && g_ram[HM_INPUT_STATE] != 5;
+  if (entering_names && !dark) {
+    l = s_ws_l; r = s_ws_r;
+  } else if (!start && was_start && (s_pic_key & 255) != 0x5F && (l < s_ws_l || r < s_ws_r) && !dark && hold < 120) {
     l = s_ws_l; r = s_ws_r; hold++;
   } else {
     hold = 0;
     was_start = start;
   }
+  /* A mode change during a fade must not retain wider old margins. */
+  int budget = mods_ws_budget();
+  l = imin(l, 2 * budget - imin(r, budget));
+  r = imin(r, 2 * budget - l);
   s_ws_l = l; s_ws_r = r;
+  unsigned stride = hm_rd16(g_ram, 0x1a); /* LoadMap's BG1 row length */
+  g_ppu->worldMap = (l || r) && g_ram[HM_MAP_ID] < HM_MAP_FIRST_PICTURE &&
+                    (stride == 64 || stride == 128 || stride == 256)
+                    ? g_ram + 0x2000 : NULL;
+  g_ppu->worldMapRowBytes = stride;
+  g_ppu->dialogueOffset = ((hm_rd16(g_ram, HM_FLAGS_5A) & 0x4000) || (g_cfg.zoom && mods_shows_game_map()))
+                           ? -mods_ws_offset(l, r) : 0;
+  g_ppu->summitSlopes = s_show_summit;
+  g_ppu->roadEdgeTiles = s_show_fixed_road;
+  if (dark || ws_fixed_road())
+    g_ppu->introRoad = g_ram[HM_MAP_ID] == 0x3c;
   /* the same for how the layers are drawn (mods_ws_mirror, _clamp,
    * _bg1_camera): they follow the screen being seen, not the number the game
    * already changed (Start on the road: the title's number, the road still
@@ -1055,9 +1113,15 @@ void mods_ws_margins(int *left, int *right) { *left = s_ws_l; *right = s_ws_r; }
 /* the intro's road ($3C) is one screen wide: past it, the map's memory
  * holds other rows, a few pixels off; its margins are the picture itself,
  * reflected at the edges (the grass, the fences and the bushes carry on) */
+bool mods_shows_game_map(void)
+{
+  return s_pic_key >= 0 && (s_pic_key & 0x100) && (s_pic_key & 255) < HM_MAP_FIRST_PICTURE;
+}
+
 unsigned mods_ws_mirror(void)
 {
-  return s_pic_key == 0x3C ? 0x0F : 0;
+  if (s_show_summit) return 1u << 1; /* join the panorama at its actual edges */
+  return s_pic_key == 0x3C ? 0x0F : s_show_fixed_road ? 0x03 : 0;
 }
 /* The intro's farm ($5B): BG1 (the fence, the gate, the mountains) is a
  * panorama 512 pixels wide that the camera crosses from 256 to 0. Wide,
@@ -1069,13 +1133,14 @@ unsigned mods_ws_mirror(void)
 bool mods_ws_bg1_camera(int *lo, int *hi)
 {
   if ((s_pic_key & 0xFF) != 0x5B || !s_ws_l) return false;
-  *lo = s_ws_l; *hi = 512 - 256 - s_ws_r;
+  /* Beyond the panorama's width, pin its camera to the centre. */
+  *lo = imin(s_ws_l, 128); *hi = 256 - imin(s_ws_r, 128);
   return true;
 }
 unsigned mods_ws_clamp(void)
 {
   int m = s_pic_key & 0xFF;
-  return (m == 0x5E || m == 0x5F) ? (1u << 0) | (1u << 2) : 1u << 2;
+  return (s_show_summit || m == 0x5E || m == 0x5F) ? (1u << 0) | (1u << 2) : 1u << 2;
 }
 
 /* ── The endless game (hm_endless.c) ─────────────────────────────────────
@@ -1154,6 +1219,156 @@ void mods_endless_restored(void)
   fprintf(stderr, "endless: the ending was shown; on to Summer 30, Year 3\n");
 }
 
+typedef struct { int remaining,map,x,y,still; bool whistle,horizontal; } PetCall;
+static PetCall pet_calls[2];
+
+/* A four-pixel grid lets the dog line up with narrow gaps even when it
+ * starts between tiles. Search only after direct pursuit gets blocked. */
+enum { DOG_STRIDE=4, DOG_GRID=256, DOG_CELLS=DOG_GRID*DOG_GRID };
+static const int dog_dx[4]={0,0,1,-1}, dog_dy[4]={1,-1,0,0};
+typedef struct {
+  uint8_t steps[DOG_CELLS];
+  int count, target_x, target_y, owner_x, owner_y, last_dir, retry;
+  bool detour;
+} PetPath;
+static PetPath pet_paths[2];
+
+static bool dog_point_blocked(const uint8_t *ram,const uint8_t *props,int columns,int x,int y)
+{
+  uint8_t tile=ram[HM_MAP_TILES+(y>>4)*columns+(x>>4)], p=props[tile];
+  if (tile==0xff || tile==0xe1 || (tile>=0xc0 && tile<0xd0)) return true;
+  if (p&1) return true;
+  if (p&2) return !(x&8);
+  if (p&4) return (x&8)!=0;
+  if (p&8) return !(y&8);
+  return (p&16) && (y&8);
+}
+
+static void pet_find_path(PetPath *path,uint8_t *ram,int x,int y,int px,int py,int blocked)
+{
+  static uint16_t queue[DOG_CELLS];
+  static uint8_t visited[DOG_CELLS];
+  uint8_t props[256];
+  uint32_t table=hm_rd24(ram,HM_TILE_PROPS);
+  for (int i=0;i<256;i++) props[i]=hm_bus_rd8(ram,table+4*i+2);
+  path->count=0;
+  path->target_x=x; path->target_y=y;
+  path->owner_x=px; path->owner_y=py;
+  int width=ram[HM_MAP_WIDTH]==1 ? 256 : ram[HM_MAP_WIDTH]==2 ? 512 : 1024;
+  int height=hm_rd16(ram,HM_CAM_MAX_Y)+224;
+  if (height>1024) height=1024;
+  if (x<0 || y<0 || x>=width || y>=height) return;
+  memset(visited,0,sizeof visited);
+  int root=(y/DOG_STRIDE)*DOG_GRID+x/DOG_STRIDE;
+  visited[root]=5;
+  queue[0]=(uint16_t)root;
+  for (int read=0,end=1;read<end;read++) {
+    int cell=queue[read];
+    int cx=(cell%DOG_GRID)*DOG_STRIDE+(x%DOG_STRIDE);
+    int cy=(cell/DOG_GRID)*DOG_STRIDE+(y%DOG_STRIDE);
+    if (abs(cx-px)<=13 && abs(cy-py)<=13) {
+      while (cell!=root) {
+        int dir=visited[cell]-1;
+        path->steps[path->count++]=(uint8_t)dir;
+        cell-=dog_dx[dir]+DOG_GRID*dog_dy[dir];
+      }
+      return;
+    }
+    for (int dir=0;dir<4;dir++) {
+      if (cell==root && blocked==(1<<dir)) continue;
+      int dx=dog_dx[dir], dy=dog_dy[dir];
+      int nx=cx+DOG_STRIDE*dx, ny=cy+DOG_STRIDE*dy;
+      if (nx<6 || nx>=width-6 || ny<6 || ny>=height-6) continue;
+      int next=cell+dx+DOG_GRID*dy;
+      if (visited[next]) continue;
+      int fx=nx+6*dx, fy=ny+6*dy;
+      if (dog_point_blocked(ram,props,width/16,fx+6*dy,fy+6*dx) ||
+          dog_point_blocked(ram,props,width/16,fx-6*dy,fy-6*dx)) continue;
+      visited[next]=(uint8_t)(dir+1);
+      queue[end++]=(uint16_t)next;
+    }
+  }
+}
+
+static void pet_call_frame(uint8_t *ram,bool horse)
+{
+  PetCall *call=&pet_calls[horse];
+  PetPath *path=&pet_paths[horse];
+  int *motion=horse ? &g_hm_horse_direction : &g_hm_dog_direction;
+  *motion=0;
+  bool whistle=hm_rd16(ram,HM_PLAYER_ACTION)==(horse ? 0x0d : 0x1b);
+  bool start=whistle && !call->whistle;
+  call->whistle=whistle;
+  if (!horse && !whistle) g_hm_dog_whistle=0;
+  int map=ram[HM_MAP_ID];
+  const uint8_t *slot=ram+(horse ? HM_HORSE_EVENT_SLOT : HM_DOG_EVENT_SLOT);
+  if (!hm_diary_loaded(ram) || ram[HM_INPUT_STATE]!=1 || !hm_pet_on_map(ram,horse) ||
+      !(hm_rd16(ram,HM_FLAGS_68)&(horse ? 0x100 : 0x80)) || (horse && ram[HM_HORSE_AGE]!=0x15) || (hm_rd16(ram,HM_GAME_STATE)&(horse ? 0x810 : 0x800)) ||
+      !(slot[SLOT_IN_USE]&1) || (slot[SLOT_FLAGS]&0x40)) {
+    call->remaining=0;
+    if (!horse) hm_reset_dog_display();
+    return;
+  }
+  int x=hm_rd16(slot,SLOT_X), y=hm_rd16(slot,SLOT_Y);
+  if (start) {
+    path->detour=false; path->retry=0; path->last_dir=0;
+    if (!horse) g_hm_dog_whistle=1;
+    call->map=map;
+    call->remaining=900;
+    call->still=0;
+    call->horizontal=abs((int)hm_rd16(ram,HM_PLAYER_X)-x)>abs((int)hm_rd16(ram,HM_PLAYER_Y)-y);
+  }
+  if (!call->remaining || call->map!=map) { call->remaining=0; if (!horse) hm_reset_dog_display(); return; }
+  int dx=(int)hm_rd16(ram,HM_PLAYER_X)-x, dy=(int)hm_rd16(ram,HM_PLAYER_Y)-y;
+  if (abs(dx)<=13 && abs(dy)<=13) { call->remaining=0; return; }
+  int visible_x=horse ? x : hm_crossroads_display_x(x,-1)+hm_dog_display_offset(x);
+  call->still=(call->x==visible_x && call->y==y) ? call->still+1 : 0;
+  call->x=visible_x;
+  call->y=y;
+  call->remaining--;
+  int px=x+dx, py=y+dy;
+  bool stalled=call->still>=5 && path->last_dir;
+  if (stalled || (path->detour && (abs(px-path->owner_x)>8 || abs(py-path->owner_y)>8))) {
+    path->detour=true;
+    pet_find_path(path,ram,x,y,px,py,stalled ? path->last_dir : 0);
+    call->still=0;
+    path->retry=24;
+  }
+  if (path->detour) {
+    if (path->target_x==x && path->target_y==y) {
+      if (!path->count && --path->retry<=0) {
+        pet_find_path(path,ram,x,y,px,py,0);
+        path->retry=24;
+      }
+      if (path->count) {
+        int dir=path->steps[--path->count];
+        path->target_x+=DOG_STRIDE*dog_dx[dir];
+        path->target_y+=DOG_STRIDE*dog_dy[dir];
+      }
+    }
+    if (x!=path->target_x) *motion=x<path->target_x ? 4 : 8;
+    else if (y!=path->target_y) *motion=y<path->target_y ? 1 : 2;
+    /* Hold position if every route is blocked instead of wandering away. */
+    else *motion=16;
+  } else {
+    if (abs(dx)<=12) call->horizontal=false;
+    else if (abs(dy)<=12) call->horizontal=true;
+    *motion=call->horizontal ? (dx>0 ? 4 : 8) : (dy>0 ? 1 : 2);
+  }
+  path->last_dir=*motion==16 ? 0 : *motion;
+}
+
+void mods_reset_dog_call(void)
+{
+  hm_reveal_page=false;
+  hm_queue_diary_touch(0,0);
+  hm_crossroads_width(0);
+  hm_reset_dog_display();
+  memset(pet_calls,0,sizeof pet_calls);
+  g_hm_horse_direction=0;
+  g_hm_dog_whistle=0;
+  g_hm_dog_direction=0;
+}
 /* A save state keeps the whole machine; with it, what the mods keep in the
  * diary (the suitors' love, their heart events and the wedding; the
  * goddess's hearts; the wife's days of help), as it is at that moment, and
@@ -1174,15 +1389,14 @@ void mods_state_loaded(bool kept) { suitors_state_loaded(kept); }
 
 void mods_reset(void)
 {
+  s_ws_l = s_ws_r = 0; s_pic_key = -1; s_show_fixed_road = s_show_summit = false;
+  mods_reset_dog_call();
   wife_reset();
+  g_hm_freeze_clock=g_hm_walk_walls=g_hm_wake_day=0;
   goddess_reset();
   suitors_reset();
-  memset(&s_cheat, 0, sizeof s_cheat);
   memset(&s_qol, 0, sizeof s_qol);
   memset(&s_end, 0, sizeof s_end);
-  s_title.option_selected = false; s_title.glyphs_tried = s_title.glyphs_ok = false;
-  s_title.prev = s_title.swallow = 0;
-  title_hide();
   g_hm_no_ending = 0;
   memset(s_sway, 0, sizeof s_sway);
   s_crops.last_tx = s_crops.last_ty = -1;
@@ -1190,8 +1404,18 @@ void mods_reset(void)
   g_hm_oam_right = 0x0100; g_hm_oam_left = 0xFFF0;
 }
 
+static int entry_delay;
+bool mods_controls_waiting(void) { return entry_delay>0; }
+
 void mods_frame(uint8_t *ram)
 {
+  if (ram[HM_INPUT_STATE]!=2) hm_reveal_page=false;
+  if (mods_intro_touch_only()) entry_delay=12;
+  else if (entry_delay && g_ppu && !PPU_forcedBlank(g_ppu) && PPU_brightness(g_ppu)>=8) entry_delay--;
+  int map=ram[HM_MAP_ID];
+  hm_crossroads_width(map>=0x0c && map<=0x0f && ws_fixed_road() ? mods_ws_budget() : 0);
+  pet_call_frame(ram,false);
+  pet_call_frame(ram,true);
   cheats_frame(ram);
   qol_frame(ram);
   endless_frame(ram);
@@ -1200,5 +1424,5 @@ void mods_frame(uint8_t *ram)
   goddess_frame();
   goddess_married_tick(ram);
   suitors_frame();
-  if (g_ppu) { title_frame(); ws_frame(); crops_frame(); }
+  if (g_ppu) { ws_frame(); crops_frame(); }
 }

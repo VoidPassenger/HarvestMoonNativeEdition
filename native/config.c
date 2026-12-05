@@ -56,17 +56,48 @@ void config_default_pad(Config *c)
     SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT };
   memcpy(c->pad, p, sizeof p);
 }
-/* English unless the player picks another language in the launcher
- * (Options, Language), as the recompilation does */
-static void default_language(Config *c) { snprintf(c->language, sizeof c->language, "en"); }
+const char *const kLangs[] = { "en", "es", "it", "pt-BR", "fr", "de", "ru" };
+
+static const char *supported_language(const char *tag)
+{
+  if (!tag) return NULL;
+  size_t len = strcspn(tag, "-_.@");
+  for (size_t i = 0; i < SDL_arraysize(kLangs); i++) {
+    if (len == strcspn(kLangs[i], "-") && !SDL_strncasecmp(tag, kLangs[i], len))
+      return kLangs[i];
+  }
+  return NULL;
+}
+
+static void default_language(Config *c)
+{
+  int count = 0;
+  SDL_Locale **locales = SDL_GetPreferredLocales(&count);
+  const char *code = NULL;
+  for (int i = 0; locales && i < count && !code; i++)
+    code = supported_language(locales[i]->language);
+  SDL_free(locales);
+  snprintf(c->language, sizeof c->language, "%s", code ? code : "en");
+  c->follow_system_language = true;
+}
 void config_defaults(Config *c)
 {
   memset(c, 0, sizeof *c);
+  c->touch_size=100;
+  c->smooth = true;
+  c->analog_stick = true;
+  c->context_buttons = true;
+  strcpy(c->tool_order, "ABCDEFGHIJKLMNOPQRSTUVWX");
+  c->classic_touch_hud=c->keyboard_hud=c->gamepad_hud=true;
+  for (int i=0;i<TOUCH_BUTTON_COUNT;i++) *touch_placement(c,i)=(struct TouchPlacement){-1,-1,100,0};
   c->vsync = true; c->scale = 3; c->volume = 100; c->ff_speed = 3; c->show_launcher = true;
-  /* every improvement starts off: the game as the console runs it, and the
-   * player turns on what they like (Improvements, Options) */
-  c->widescreen = false;
-  c->pause_menu = false; c->title_options = false; c->endless = false; c->walk_crops = false; c->single_seed = false; c->mouse = false; c->crop_bag = false;
+  /* Existing installations keep their saved video and gameplay choices. */
+  c->fullscreen = true;
+  c->widescreen = WIDESCREEN_16_9;
+#ifdef SDL_PLATFORM_ANDROID
+  c->widescreen = WIDESCREEN_UNLIMITED;
+#endif
+  c->pause_menu = true; c->title_options = false; c->endless = false; c->walk_crops = false; c->single_seed = false; c->mouse = false; c->crop_bag = false;
   c->wife_help = false; c->wife_clothes = false;
   c->day_length = 0;
   c->touch = 0;                      /* TOUCH_AUTO: shown when the screen is touched */
@@ -145,7 +176,7 @@ void config_load(void)
   config_defaults(&g_cfg);
   char path[1100]; path_of(path, sizeof path, "config.ini");
   FILE *f = fopen(path, "r");
-  bool have_language = false, have_last_seen = false;
+  bool have_last_seen = false;
   if (f) {
     char line[1400], section[32] = "";
     while (fgets(line, sizeof line, f)) {
@@ -166,19 +197,32 @@ void config_load(void)
         else if (!strcmp(k, "scale")) { c->scale = atoi(v); if (c->scale < 1 || c->scale > 6) c->scale = 3; }
         else if (!strcmp(k, "vsync")) c->vsync = yes(v);
         else if (!strcmp(k, "spritelimits")) c->sprite_limits = yes(v);
-        else if (!strcmp(k, "widescreen")) c->widescreen = yes(v);
+        else if (!strcmp(k, "widescreen")) c->widescreen = !strcmp(v, "2") ? WIDESCREEN_UNLIMITED : yes(v) ? WIDESCREEN_16_9 : WIDESCREEN_OFF;
+        else if (!strcmp(k, "borderbackground")) { int n=atoi(v); c->border_background=n>=0 && n<=2 ? n : 0; }
+        else if (!strcmp(k, "zoom")) { int z = atoi(v); c->zoom = z >= 0 && z <= 3 ? z : 0; }
         else if (!strcmp(k, "exactpixels")) c->exact_pixels = yes(v);
         else if (!strcmp(k, "filter")) { c->filter = atoi(v); if (c->filter == 4) { c->filter = 0; c->smooth = true; } if (c->filter < 0 || c->filter > 3) c->filter = 0; }
         else if (!strcmp(k, "smoothpixels")) c->smooth = yes(v);
       } else if (!strcmp(section, "[sound]")) {
         if (!strcmp(k, "volume")) { c->volume = atoi(v); if (c->volume < 0) c->volume = 0; if (c->volume > 100) c->volume = 100; }
       } else if (!strcmp(section, "[general]")) {
-        if (!strcmp(k, "language") && *v) { snprintf(c->language, sizeof c->language, "%s", v); have_language = true; }
+        if (!strcmp(k, "language")) {
+          const char *code = supported_language(v);
+          if (code) {
+            snprintf(c->language, sizeof c->language, "%s", code);
+            c->follow_system_language = false;
+          }
+        }
         else if (!strcmp(k, "showlauncher")) c->show_launcher = yes(v);
         else if (!strcmp(k, "fastforward")) { c->ff_speed = atoi(v); if (c->ff_speed < 2 || c->ff_speed > 8) c->ff_speed = 3; }
         else if (!strcmp(k, "lastseenversion") && *v) { snprintf(c->last_seen_version, sizeof c->last_seen_version, "%s", v); have_last_seen = true; }
       } else if (!strcmp(section, "[improvements]")) {
-        if (!strcmp(k, "fasttext")) c->fast_text = yes(v);
+        if (!strcmp(k,"toolorder") && strlen(v)==24) {
+          unsigned mask=0;
+          for (int i=0;i<24;i++) if (v[i]>='A' && v[i]<='X') mask |= 1u<<(v[i]-'A');
+          if (mask==0xffffffu) strcpy(c->tool_order,v);
+        }
+        else if (!strcmp(k, "fasttext")) c->fast_text = yes(v);
         else if (!strcmp(k, "daylength")) { c->day_length = atoi(v); if (c->day_length < 0 || c->day_length > 4) c->day_length = 0; }
         else if (!strcmp(k, "pausemenu")) c->pause_menu = yes(v);
         else if (!strcmp(k, "titleoptions")) c->title_options = yes(v);
@@ -186,6 +230,8 @@ void config_load(void)
         else if (!strcmp(k, "walkthroughcrops")) c->walk_crops = yes(v);
         else if (!strcmp(k, "oneseedatatime")) c->single_seed = yes(v);
         else if (!strcmp(k, "mousecontrols")) c->mouse = yes(v);
+        else if (!strcmp(k, "contextbuttons")) c->context_buttons = yes(v);
+        else if (!strcmp(k, "remotetoolshed")) c->remote_tool_shed = yes(v);
         else if (!strcmp(k, "cropbag")) c->crop_bag = yes(v);
         else if (!strcmp(k, "wifehelps")) c->wife_help = yes(v);
         else if (!strcmp(k, "wifeoldclothes")) c->wife_clothes = yes(v);
@@ -194,12 +240,33 @@ void config_load(void)
       } else if (!strcmp(section, "[cheats]")) {
         if (!strcmp(k, "money")) c->money = yes(v);
         else if (!strcmp(k, "stamina")) c->stamina = yes(v);
+        else if (!strcmp(k, "water")) c->water = yes(v);
+        else if (!strcmp(k, "livestock_feed")) c->livestock_feed = yes(v);
+        else if (!strcmp(k, "affection")) c->affection = yes(v);
+        else if (!strcmp(k, "joy")) c->joy = yes(v);
+        else if (!strcmp(k, "shipments")) c->shipments = yes(v);
+        else if (!strcmp(k, "walls")) c->walls = yes(v);
         else if (!strcmp(k, "freezeclock")) c->freeze_clock = yes(v);
         else if (!strcmp(k, "stock")) c->stock = yes(v);
         else if (!strcmp(k, "bags")) c->bags = yes(v);
         else if (!strcmp(k, "weather")) { c->weather = atoi(v); if (c->weather < 0 || c->weather > 3) c->weather = 0; }
       } else if (!strcmp(section, "[touch]")) {
-        if (!strcmp(k, "controls")) { c->touch = atoi(v); if (c->touch < 0 || c->touch > 2) c->touch = 0; }
+        int index,x,y,size,hidden,transparency=0;
+        if (sscanf(k,"button%d",&index)==1 && index>=0 && index<TOUCH_BUTTON_COUNT &&
+            sscanf(v,"%d,%d,%d,%d,%d",&x,&y,&size,&hidden,&transparency)>=4 && transparency>=0 && transparency<=100 && x>=-1 && x<=1000 &&
+            y>=-1 && y<=1000 && size>=50 && size<=150 && (hidden==0 || hidden==1))
+          *touch_placement(c,index)=(struct TouchPlacement){x,y,size,hidden,transparency};
+        else if (!strcmp(k,"touchwalk")) c->touch_walk=yes(v);
+        else if (!strcmp(k,"contextbuttons")) c->context_buttons=yes(v);
+        else if (!strcmp(k,"transparency")) c->touch_transparency=SDL_clamp(atoi(v),0,100);
+        else if (!strcmp(k,"buttonscale")) c->touch_size=SDL_clamp(atoi(v),50,150);
+        else if (!strcmp(k,"classichud")) c->classic_touch_hud=yes(v);
+        else if (!strcmp(k,"keyboardhud")) c->keyboard_hud=yes(v);
+        else if (!strcmp(k,"gamepadhud")) c->gamepad_hud=yes(v);
+        else if (!strcmp(k,"hidedog")) c->hide_dog=yes(v);
+        else if (!strcmp(k,"hidehorse")) c->hide_horse=yes(v);
+        else if (!strcmp(k, "analogstick")) c->analog_stick = yes(v);
+        else if (!strcmp(k, "controls")) { c->touch = atoi(v); if (c->touch < 0 || c->touch > 2) c->touch = 0; }
         else if (!strcmp(k, "secondscreen")) c->second_screen = yes(v);
       } else if (!strcmp(section, "[mods]")) {
         if (!strcmp(k, "on")) snprintf(c->mods_on, sizeof c->mods_on, "%s", v);
@@ -213,7 +280,6 @@ void config_load(void)
     }
     fclose(f);
   }
-  if (!have_language) default_language(&g_cfg);
   /* no key yet (a new install, or one from before this): nothing was
    * skipped, so "what's new" must not show for it either */
   if (!have_last_seen) snprintf(g_cfg.last_seen_version, sizeof g_cfg.last_seen_version, "%s", HM_NATIVE_VERSION);
@@ -229,18 +295,30 @@ void config_save(void)
     fprintf(f, "# Harvest Moon (native build). The launcher (Esc) writes this file;\n"
                "# it can be edited by hand too.\n\n");
     fprintf(f, "[General]\nLanguage = %s\nShowLauncher = %d\nFastForward = %d\nLastSeenVersion = %s\n\n",
-            c->language, c->show_launcher, c->ff_speed, c->last_seen_version);
+            c->follow_system_language ? "auto" : c->language, c->show_launcher, c->ff_speed, c->last_seen_version);
     fprintf(f, "[Games]\nRom = %s\n", c->rom);
     for (int i = 0; i < c->ngames; i++) fprintf(f, "Game%d = %s\n", i + 1, c->games[i]);
-    fprintf(f, "\n[Video]\nFullscreen = %d\nScale = %d\nVSync = %d\nSpriteLimits = %d\nWidescreen = %d\nExactPixels = %d\nSmoothPixels = %d\n# Filter: 0 none, 1 scanlines, 2 CRT, 3 green\nFilter = %d\n\n",
-            c->fullscreen, c->scale, c->vsync, c->sprite_limits, c->widescreen, c->exact_pixels, c->smooth, c->filter);
+    fprintf(f, "\n[Video]\nFullscreen = %d\nScale = %d\nVSync = %d\nSpriteLimits = %d\n# Widescreen: 0 original (4:3), 1 16:9, 2 without limit\nWidescreen = %d\nBorderBackground = %d\nExactPixels = %d\nSmoothPixels = %d\nZoom = %d\n# Filter: 0 none, 1 scanlines, 2 CRT, 3 green\nFilter = %d\n\n",
+            c->fullscreen, c->scale, c->vsync, c->sprite_limits, c->widescreen, c->border_background, c->exact_pixels, c->smooth, c->zoom, c->filter);
     fprintf(f, "[Sound]\nVolume = %d\n\n", c->volume);
     fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
             c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
-    fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n\n",
+    fprintf(f,"RemoteToolShed = %d\nToolOrder = %s\n\n",c->remote_tool_shed,c->tool_order);
+    fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
             c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);
-    fprintf(f, "[Touch]\n# Controls: 0 shown when the screen is touched, 1 always, 2 never\nControls = %d\nSecondScreen = %d\n\n",
-            c->touch, c->second_screen);
+    fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\n\n",
+            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls);
+    fprintf(f, "[Touch]\n# Controls: 0 shown when the screen is touched, 1 always, 2 never\nControls = %d\nAnalogStick = %d\nSecondScreen = %d\n\n",
+            c->touch, c->analog_stick, c->second_screen);
+    fprintf(f,"ContextButtons = %d\nTouchWalk = %d\n",c->context_buttons,c->touch_walk);
+    fprintf(f,"Transparency = %d\n",c->touch_transparency);
+    fprintf(f,"HideDog = %d\nHideHorse = %d\n",c->hide_dog,c->hide_horse);
+    fprintf(f,"ButtonScale = %d\n",c->touch_size);
+    fprintf(f,"ClassicHUD = %d\nKeyboardHUD = %d\nGamepadHUD = %d\n",c->classic_touch_hud,c->keyboard_hud,c->gamepad_hud);
+    for (int i=0;i<TOUCH_BUTTON_COUNT;i++) {
+      const struct TouchPlacement *p=touch_placement(c,i);
+      fprintf(f,"Button%d = %d,%d,%d,%d,%d\n",i,p->x,p->y,p->size,p->hidden,p->transparency);
+    }
     fprintf(f, "[Mods]\n# the folders in mods/ that are turned on, applied in this order\nOn = %s\n\n", c->mods_on);
     fprintf(f, "[Gamepad]\n# SDL gamepad button names: a (bottom), b (right), x (left), y (top),\n"
                "# back, start, leftshoulder, rightshoulder, dpup, dpdown, dpleft, dpright...\n");

@@ -1,0 +1,94 @@
+# Harvest Moon: Native Edition
+
+[English](README.md) · [Español](README.es.md) · **Português do Brasil**
+
+**Native Edition é um fork independente de [HarvestMoonSnesDecomp](https://github.com/RodoLy/HarvestMoonSnesDecomp)**, a reimplementação em C de Harvest Moon para Super Nintendo.
+
+> [!IMPORTANT]
+> Encontrou um bug nesta edição? Avise o responsável por este fork. **Não abra um chamado no projeto original por um problema encontrado no fork.** Informe a plataforma, o local do jogo e o que fez até o problema aparecer.
+
+## Como jogar
+
+Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Extraia o arquivo antes se estiver compactado. O jogo lembra a ROM escolhida na próxima vez que você abrir. As versões publicadas no repositório original são do projeto de origem.
+
+No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pasta. No Android, instale o APK do fork e selecione a ROM no aparelho. A interface aceita teclado, mouse, controle USB ou Bluetooth e tela sensível ao toque, conforme o dispositivo.
+
+| Menu inicial | Configurações na tela de título | Opções |
+|---|---|---|
+| ![Menu inicial](docs/screenshots/launcher.png) | ![Configurações na tela de título](docs/screenshots/title_options.png) | ![Opções](docs/screenshots/options.png) |
+
+## O que muda nesta edição
+
+Em **Opções → Idioma**, escolha entre inglês, espanhol, italiano, português do Brasil, francês, alemão e russo para os menus, inventário e dicas da interface. As falas originais da história seguem o idioma da ROM.
+
+### Tela e câmera
+
+Escolha entre **4:3**, **16:9** e **Sem limite**, que acompanha a proporção da tela. A estrada da introdução, a passagem de três vias e o mirante da montanha ganharam cenário nas laterais. Na passagem, o personagem entra e sai pela borda visível, e o caminhão da carona mantém a velocidade no trecho ampliado. As correções também abrangem cercas, arbustos cortados, cores da grama sob chuva e transições entre cenas.
+
+O zoom acompanha o personagem em 100%, 125%, 150% ou 200%. Mesmo perto dos cantos, o diálogo fica centralizado na horizontal e mantém seu tamanho de leitura.
+
+| Original (4:3) | Tela ampla |
+|---|---|
+| ![Original (4:3)](docs/screenshots/widescreen_off.png) | ![Tela ampla](docs/screenshots/widescreen.png) |
+
+### Controles por toque
+
+- Os **botões por ação** aparecem conforme a situação. Há ícones para conversar, presentear, usar ferramentas, pescar, ler o diário ou entrar e sair da fonte termal. Na loja, **$** inicia a compra e **✓** confirma. Toque durante a escrita de uma fala para revelar o restante da página.
+- Escolha entre analógico, direcional circular e botões clássicos do SNES. O analógico acompanha um toque próximo à base. Ao segurar uma ação, você pode deslizar o dedo para fora do botão e soltá-lo quando quiser. No Android, ative **Toque para andar** para caminhar até um ponto do cenário. O direcional reaparece nas escolhas de diálogo.
+- No editor, arraste para mover, use o gesto de pinça para redimensionar e ajuste a opacidade dos botões. Também é possível ocultar controles, ajustar o conjunto ou restaurar o padrão.
+- O menu inicial mantém as nuvens animadas. Pelo toque, você pode pular a demonstração, escolher uma partida e voltar. Começar uma partida sobre um diário ocupado pede confirmação.
+
+| Botões clássicos em tela ampla | Botões clássicos em 4:3 |
+|---|---|
+| ![Botões clássicos em tela ampla](docs/screenshots/android_classic_wide.jpg) | ![Botões clássicos em 4:3](docs/screenshots/android_classic_4_3.jpg) |
+
+No modo por ação, os botões aparecem conforme o que o personagem pode fazer naquele momento, como usar uma ferramenta ou pegar um animal.
+
+| Tela ampla | 4:3 com ferramenta | 4:3 com interação disponível |
+|---|---|---|
+| <img src="docs/screenshots/android_context_wide.jpg" alt="Tela ampla" width="260"> | <img src="docs/screenshots/android_context_tools.jpg" alt="4:3 com ferramenta" width="260"> | <img src="docs/screenshots/android_context_dog.jpg" alt="4:3 com interação disponível" width="260"> |
+
+| Teclado | Controle |
+|---|---|
+| ![Teclado](docs/screenshots/controls.png) | ![Controle](docs/screenshots/gamepad.png) |
+
+### Informações na tela, inventário e animais
+
+O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja ou vermelho. No toque, o retrato abre o inventário e o relógio aciona Select. Os dois espaços de equipamento mostram a mão e a mochila, com destaque no item equipado. Somem quando ambos estão vazios. No Android, toque para trocar de ferramenta. Os corações aparecem sobre as candidatas próximas, até três no computador e uma no celular.
+
+O cachorro e o cavalo adulto conseguem contornar obstáculos ao ouvir o assobio. Os ícones aparecem quando o animal pertence ao jogador e está no mesmo mapa. No Android, toque no retrato para chamá-lo. O ícone do cachorro usa o amarelo do sprite original.
+
+O **menu estilo Harvest Moon 64** reúne inventário, corações, fazenda e animais, inclusive o cachorro e o cavalo. Clique ou toque uma vez para inspecionar um item e novamente para selecionar. Segure e arraste para mover entre espaços compatíveis. Com o galpão remoto desativado, você pode consultar as ferramentas guardadas e retirá-las no galpão. Ativar a sacola de colheita acrescenta nove espaços ao inventário.
+
+| Inventário | Corações | Fazenda | Animais |
+|---|---|---|---|
+| ![Inventário](docs/screenshots/pause_tools.png) | ![Corações](docs/screenshots/pause_hearts.png) | ![Fazenda](docs/screenshots/pause_farm.png) | ![Animais](docs/screenshots/pause_animals.png) |
+
+### Estados salvos, melhorias e cheats
+
+Os dez espaços de estado salvo exibem uma captura focada no personagem para ajudar a reconhecer o ponto da partida. Você também pode ajustar a duração dos dias, acelerar os diálogos, atravessar plantações, plantar uma semente por vez ou continuar jogando depois do terceiro ano. Há opções de ajuda da esposa na fazenda, filtros de imagem e mods em formato IPS ou BPS.
+
+A opção **parar o relógio** congela a passagem das horas e permite avançar ao dia seguinte ao dormir. Há cheats de dinheiro, energia, madeira, água, ração, corações, felicidade, envios, clima e colisões. Com um diário carregado, também dá para encher o galpão, equipar uma ferramenta, melhorar a casa, obter frutas de poder e ajustar a hora ou a data ao acordar.
+
+Em instalações novas, o computador começa em tela cheia e 16:9. O Android começa sem limite de largura, com analógico e botões por ação. A imagem suave, os indicadores e o menu estilo Harvest Moon 64 vêm ativados. O galpão remoto, a sacola de colheita e o toque para andar vêm desativados. As preferências já salvas são respeitadas.
+
+Em **Melhorias → Mods**, você pode ativar **Deusa da Primavera** e **Pretendentes masculinos** separadamente. Os dois começam desativados.
+
+## Atalhos padrão
+
+| Ação | Teclado |
+|---|---|
+| Andar | Setas |
+| Botões A, B, X e Y do SNES | X, Z, S e A |
+| L e R do SNES | C e V |
+| Start e Select | Enter e Shift direito |
+| Abrir configurações ou inventário | Esc ou M |
+| Avanço rápido | Segurar Tab |
+| Carregar ou gravar um estado | F1 a F10 ou Shift + F1 a F10 |
+| Alternar tela cheia | F11 |
+
+## Compilação, créditos e licença
+
+Os scripts de compilação são `build.bat` para Windows, `build_mac.command` para macOS e `build_android.bat` para gerar o APK no Windows. No Linux, use `cmake -S native -B build/native` e depois `cmake --build build/native`. Consulte as [instruções de compilação e verificação](README.md#building-and-checking).
+
+O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 1.0.0](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.

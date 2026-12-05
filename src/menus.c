@@ -93,11 +93,36 @@ static void answer(uint8_t *ram, HmRegs *r, uint8_t which, uint8_t sound, uint16
  * Leftovers: A = the buttons if none was pressed; otherwise those of
  * PlaySoundEffect0A.
  * ───────────────────────────────────────────────────────────────────────── */
+int hm_overwrite_choice;
+static int overwrite_slot;
+static bool occupied_diary(uint8_t *ram, int slot)
+{
+  uint32_t base=slot ? 0x701000 : 0x700000;
+  if (!hm_bus_rd8(ram,base+3)) return false;
+  for (int i=0;i<4;i++)
+    if (hm_bus_rd8(ram,base+0x3c+i)!="FARM"[i]) return false;
+  return true;
+}
 void hm_SaveSlotMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  if (hm_overwrite_choice) {
+    uint16_t pad=rd16(ram,r,HM_PAD1_NEW);
+    if (pad & BTN_B) hm_overwrite_choice=0;
+    else if (pad & (BTN_LEFT|BTN_RIGHT|BTN_UP|BTN_DOWN)) hm_overwrite_choice=3-hm_overwrite_choice;
+    else if (pad & BTN_A) {
+      if (hm_overwrite_choice==2 && rd8(ram,r,SAVE_SLOT)==overwrite_slot)
+        answer(ram,r,2,1,0xC37E);
+      hm_overwrite_choice=0;
+    }
+    return;
+  }
   if (pressed(ram, r, HM_PAD1_NEW, BTN_DOWN) || pressed(ram, r, HM_PAD1_NEW, BTN_UP)) other_slot(ram, r, 0xC34C);
   else if (pressed(ram, r, HM_PAD1_NEW, BTN_B)) answer(ram, r, 1, 3, 0xC365);
-  else if (pressed(ram, r, HM_PAD1_NEW, BTN_A)) answer(ram, r, 2, 1, 0xC37E);
+  else if (pressed(ram, r, HM_PAD1_NEW, BTN_A)) {
+    overwrite_slot=rd8(ram,r,SAVE_SLOT);
+    if (occupied_diary(ram,overwrite_slot)) hm_overwrite_choice=1;
+    else answer(ram,r,2,1,0xC37E);
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -341,8 +366,29 @@ static void choice_across(uint8_t *ram, HmRegs *r, uint16_t ret_beep, uint16_t r
   wr8(ram, r, HM_ARROW_BLINK, 0);
 }
 
+bool hm_reveal_page;
+static void flush_text_tiles(uint8_t *ram,HmRegs *r)
+{
+  /* Each glyph uses DMA channels 6 and 7. Commit both halves before
+   * the next glyph reuses them; keep the other channels queued for NMI. */
+  uint8_t *waiting=hm_dp(ram,r,0x28);
+  uint8_t other=*waiting&0x3f;
+  *waiting&=0xc0;
+  if (*waiting) hm_StartProgrammedDMA(ram,r);
+  *waiting=other;
+}
 void hm_ImmobileInputs(uint8_t *ram, HmRegs *r)
 {
+  if (hm_reveal_page) {
+    hm_reveal_page=false;
+    HmRegs text=*r;
+    for (int n=0;n<256 && (rd8(ram,r,HM_TEXT_BOX_STATE)&0x3d)==1;n++) {
+      flush_text_tiles(ram,&text);
+      wr8(ram,r,HM_TEXT_TICK,4);
+      jsl83(ram,&text,0xCF70,hm_PrintSilentTextFrame);
+    }
+    return;
+  }
   uint8_t box = rd8(ram, r, HM_TEXT_BOX_STATE);
   set_a8(r, box & 0x02);
   if (box & 0x02) {                                   /* printing: A held = faster */
@@ -607,6 +653,14 @@ void hm_MenuEventPad(uint8_t *ram, HmRegs *r)
 }
 
 /* MenuInputs ($84:C288): by the menu number $95 */
+static uint8_t touch_stage;
+static int touch_slot;
+void hm_queue_diary_touch(uint8_t stage,int slot)
+{
+  if (!stage) hm_overwrite_choice=0;
+  touch_stage=stage;
+  touch_slot=slot;
+}
 void hm_MenuInputs(uint8_t *ram, HmRegs *r)
 {
   static const struct { uint8_t menu; void (*fn)(uint8_t *, HmRegs *); } M[] = {
@@ -614,6 +668,21 @@ void hm_MenuInputs(uint8_t *ram, HmRegs *r)
     { 5, hm_TitleMenuInputs }, { 7, hm_SaveSlotMenuInputs }, { 8, hm_LoadSlotMenuInputs },
   };
   uint8_t m = *hm_dp(ram, r, HM_INTRO_STAGE);
+  if (touch_stage && m==touch_stage && (m==7 || m==8)) {
+    touch_stage=0;
+    uint16_t saved=rd16(ram,r,HM_PAD1_NEW);
+    if (hm_overwrite_choice && m==7 && touch_slot>=2) hm_overwrite_choice=touch_slot-1;
+    else if (touch_slot>=0 && !hm_overwrite_choice) {
+      wr8(ram,r,SAVE_SLOT,(uint8_t)touch_slot);
+      *hm_dp(ram,r,HM_MENU_REDRAW)=1;
+    }
+    hm_bus_wr16(ram,db_addr(r,HM_PAD1_NEW),touch_slot<0 ? BTN_B : BTN_A);
+    if (m==7) hm_SaveSlotMenuInputs(ram,r);
+    else hm_LoadSlotMenuInputs(ram,r);
+    hm_bus_wr16(ram,db_addr(r,HM_PAD1_NEW),saved);
+    return;
+  }
+  touch_stage=0;
   set_a8(r, m);
   for (unsigned i = 0; i < sizeof M / sizeof M[0]; i++) {
     r->c = m >= M[i].menu;

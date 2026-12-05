@@ -76,6 +76,7 @@ static uint16_t sub(HmRegs *r, uint16_t a, uint16_t b) { r->c = 1; return sbc(r,
  * player's place ($DF / $E1 = $D6 / $D8); the cows, the dog and the horse
  * keep the game's rule. The point is the one just looked at ($86 / $88);
  * the farm is 64 tiles wide. */
+int g_hm_walk_walls;
 static bool crop_for_player(uint8_t *ram, const HmRegs *r)
 {
   if (ram[HM_MAP_ID] > 3) return false;
@@ -143,6 +144,12 @@ void hm_CollideTileCorner(uint8_t *ram, HmRegs *r)
         blocked = !r->c;
       }
     }
+  }
+  if (blocked && g_hm_walk_walls && dp16(ram,r,HM_COLLIDE_X)==dp16(ram,r,HM_PLAYER_X) &&
+      dp16(ram,r,HM_COLLIDE_Y)==dp16(ram,r,HM_PLAYER_Y)) {
+    unsigned width=ram[HM_MAP_WIDTH]==1 ? 256 : ram[HM_MAP_WIDTH]==2 ? 512 : 1024;
+    if (dp16(ram,r,POINT_X)<width && dp16(ram,r,POINT_Y)<(unsigned)hm_rd16(ram,0x00f3)+224)
+      blocked=false;
   }
   if (blocked && g_hm_crops_passable && crop_for_player(ram, r)) blocked = false;
   r->a = blocked ? 1 : 0;

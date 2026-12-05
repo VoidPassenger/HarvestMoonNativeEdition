@@ -1,2 +1,3 @@
 /* MinGW: the UTF-8 manifest (utf8.manifest) as the program's resource 1 */
+1 ICON "game.ico"
 1 24 "utf8.manifest"

@@ -662,6 +662,14 @@ static bool same_place(HmRegs *r, uint8_t m, uint8_t t, uint16_t y_m, int groups
   return m == t;
 }
 
+bool hm_pet_on_map(const uint8_t *ram, bool horse)
+{
+  HmRegs comparison = {0};
+  return same_place(&comparison, ram[horse ? HM_HORSE_MAP : HM_DOG_MAP],
+                    ram[HM_MAP_ID], NO_Y, horse ? 4 : 5);
+}
+
+
 static uint8_t record8(uint8_t *ram, HmRegs *r, uint16_t at)
 {
   return hm_bus_rd8(ram, hm_dp_long(ram, r, HM_ANIMAL_PTR, at));

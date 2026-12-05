@@ -92,6 +92,9 @@ if(ANDROID)
   set_target_properties(HarvestMoonNative PROPERTIES OUTPUT_NAME main)
 else()
   add_executable(HarvestMoonNative ${HOST_SOURCES} ${GAME_SOURCES})
+  add_custom_command(TARGET HarvestMoonNative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HarvestMoonNative>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/../assets/title.wav" "$<TARGET_FILE_DIR:HarvestMoonNative>/assets/title.wav")
 endif()
 target_include_directories(HarvestMoonNative PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src

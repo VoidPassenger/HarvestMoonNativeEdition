@@ -22,6 +22,7 @@
  * size of pixels. Keyboard (arrows, Enter, Escape, and the game's keys),
  * gamepad and mouse all work.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,31 +31,42 @@
 #include "config.h"
 #include "i18n.h"
 #include "launcher.h"
+#include "mods.h"
+#include "pause.h"
+#include "hm_decomp.h"
+#include "hm_ram.h"
+#include "hm_vars.h"
 #include "modpack.h"
 #include "native.h"
 #include "second.h"
 #include "touch.h"
 #include "ui.h"
-#include "update.h"
+#include "title_art.h"
 
-enum { P_MAIN, P_GAMES, P_OPTIONS, P_CONTROLS, P_MODS, P_PACKS, P_STATES, NPAGES };
+enum { P_MAIN, P_GAMES, P_OPTIONS, P_CONTROLS, P_MODS, P_STATES, NPAGES };
 enum { K_ACTION, K_TOGGLE, K_CHOICE, K_SLIDER, K_KEY, K_PAD };
 enum {
   A_PLAY = 1, A_GAMES, A_OPTIONS, A_CONTROLS, A_MODS, A_STATES, A_RESET, A_QUIT, A_BROWSE,
-  A_DEFAULT_OPTIONS, A_DEFAULT_KEYS, A_DEFAULT_PAD, A_HOTKEYS, A_PADHELP, A_PACKS, A_PACKDIR, A_PACKHELP,
+  A_DEFAULT_OPTIONS, A_DEFAULT_KEYS, A_DEFAULT_PAD, A_HOTKEYS, A_PADHELP, A_PACKDIR, A_PACKHELP,
+  A_POSITION, A_RESTORE_TOUCH,
+  A_GRANT_HAND,A_GRANT_PACK,A_SHED,A_BERRIES,A_DATE,A_TIME,A_UPGRADE,
   A_GAME = 100, A_SLOT = 200,
 };
 enum {
   V_FULLSCREEN = 1, V_SCALE, V_PICTURE, V_VSYNC, V_WIDESCREEN, V_SPRITES, V_VOLUME, V_FF, V_LANG,
   V_SHOWLAUNCHER, V_FASTTEXT, V_DAYLEN, V_PAUSE, V_TITLEOPT, V_ENDLESS, V_MONEY, V_STAMINA,
-  V_CLOCK, V_STOCK, V_BAGS, V_WEATHER, V_PADSEL, V_CROPS, V_SEEDS, V_MOUSE, V_BAG, V_TOUCH, V_SECOND, V_WIFE, V_CLOTHES, V_FILTER, V_GODDESS, V_SUITORS,
+  V_CLOCK, V_STOCK, V_BAGS, V_WEATHER, V_PADSEL, V_CROPS, V_SEEDS, V_MOUSE, V_CONTEXT_BUTTONS, V_TOUCH_WALK, V_REMOTE_SHED, V_BAG, V_TOUCH, V_SECOND, V_WIFE, V_CLOTHES, V_FILTER, V_ZOOM,
+  V_TOUCH_HUD, V_KEY_HUD, V_PAD_HUD, V_CONTROL, V_SIZE, V_TRANSPARENCY, V_HIDE, V_DOG, V_HORSE,
+  V_WATER,V_LIVESTOCK_FEED,V_AFFECTION,V_JOY,V_SHIPMENTS,V_WALLS, V_TOOL_ID,V_HOUR,V_YEAR,V_SEASON,V_WEEKDAY,V_DATE,
+  V_BORDER_BACKGROUND,
+  V_GODDESS, V_SUITORS,
   V_PACK = 1000,          /* + the mod's place (modpack.c) */
 };
 
 typedef struct {
   int kind, id;
   const char *label, *desc;
-  const char *choices[8];
+  const char *choices[TOUCH_BUTTON_COUNT];
   int n;                  /* choices; a slider's top */
   char value[96];         /* the right-hand text (keys, buttons, games) */
   bool lit, dim;
@@ -69,6 +81,16 @@ typedef struct {
 } Game;
 
 static struct {
+  bool positioning,gear_focus;
+  bool from_rom_picker;
+  enum { EDIT_MOVE, EDIT_SIZE, EDIT_OPACITY } edit_mode;
+  struct { bool down; SDL_FingerID id; float x,y; } contact[2];
+  float origin_x,origin_y,spacing;
+  int center_x,center_y,initial_value;
+  bool dirty;
+  int screen_width;
+  SDL_Rect preview;
+  int control, preview_width;
   bool in_game;
   int page, tab[NPAGES], sel[NPAGES], scroll[NPAGES];
   int wait;               /* 1 a key, 2 a pad button, for button wait_i */
@@ -76,8 +98,7 @@ static struct {
   uint32_t wait_frames;
   int confirm, confirm_sel;   /* an A_* asking yes / no */
   int confirm_arg;
-  Game games[40];
-  int ngames;
+  Game picked_game;
   int slot;
   uint32_t frame;
   Item items[48];
@@ -87,16 +108,6 @@ static struct {
   struct Hit tabhits[4];  /* the header's tabs (a click or a tap there) */
   int ntabhits;
   struct { int x, y, w, h, v; } chits[2];
-  /* a newer release (update.c), and "what's new" after updating */
-  bool has_update;
-  bool update_dismissed;           /* "Later": hidden until the program opens again */
-  bool banner_focus;               /* the pad / keys are on the banner, not the menu */
-  int banner_sel;                  /* 0 Update, 1 Later */
-  char update_ver[32], update_url[256];
-  struct Hit banner_hits[2];
-  bool whatsnew;
-  char whatsnew_ver[16], whatsnew_text[2048];
-  struct Hit whatsnew_ok;
 } L;
 
 /* ── The ROMs ────────────────────────────────────────────────────────── */
@@ -158,63 +169,32 @@ bool launcher_rom_ok(const char *path, char *out, size_t n)
   if (out) snprintf(out, n, "%s", verdict_text(g.verdict));
   return g.verdict >= 1;
 }
-static void add_game(const char *path)
-{
-  if (L.ngames == (int)(sizeof L.games / sizeof L.games[0])) return;
-  for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, path)) return;
-  Game *g = &L.games[L.ngames];
-  snprintf(g->path, sizeof g->path, "%s", path);
-  inspect(g);
-  if (g->verdict == -1) return;
-  for (int i = 0; i < L.ngames; i++)             /* the same file reached two ways */
-    if (L.games[i].crc == g->crc && !strcmp(L.games[i].file, g->file)) return;
-  L.ngames++;
-}
-static void scan_dir(const char *dir)
-{
-  static const char *pats[] = { "*.sfc", "*.smc", "*.zip", "*.7z" };
-  for (int p = 0; p < 4; p++) {
-    int n = 0;
-    char **list = SDL_GlobDirectory(*dir ? dir : ".", pats[p], SDL_GLOB_CASEINSENSITIVE, &n);
-    if (!list) continue;
-    for (int i = 0; i < n; i++) {
-      char full[1200];
-      size_t dl = strlen(dir);
-      snprintf(full, sizeof full, "%s%s%s", dir, (dl && dir[dl - 1] != '/' && dir[dl - 1] != '\\') ? "/" : "", list[i]);
-      add_game(full);
-    }
-    SDL_free(list);
-  }
-}
-static void scan_games(void)
-{
-  L.ngames = 0;
-  if (g_cfg.rom[0]) add_game(g_cfg.rom);
-  for (int i = 0; i < g_cfg.ngames; i++) add_game(g_cfg.games[i]);
-  const char *base = config_dir();
-  scan_dir(base);
-  char roms[1100]; snprintf(roms, sizeof roms, "%sroms", base);
-  scan_dir(roms);
-  char *cwd = SDL_GetCurrentDirectory();          /* and where it was started from */
-  if (cwd && strcmp(cwd, base)) scan_dir("");
-  SDL_free(cwd);
-}
 /* ── Values ──────────────────────────────────────────────────────────── */
 static const int kFF[4] = { 2, 3, 4, 6 };
-static const char *kLangs[3] = { "en", "es", "it" };
+static int grant_tool,grant_hour,grant_year,grant_season,grant_weekday,grant_date;
 static int get_value(int id)
 {
   const Config *c = &g_cfg;
   switch (id) {
+  case V_DOG: return !c->hide_dog;
+  case V_HORSE: return !c->hide_horse;
+  case V_TRANSPARENCY: return (100-c->touch_transparency)/10;
+  case V_TOUCH_HUD: return c->classic_touch_hud;
+  case V_KEY_HUD: return c->keyboard_hud;
+  case V_PAD_HUD: return c->gamepad_hud;
+  case V_CONTROL: return L.control-(L.control>6)-(L.control>=HUD_PORTRAIT ? 3 : 0);
+  case V_SIZE: return (c->touch_size-50)/10;
+  case V_HIDE: return touch_placement(c,L.control)->hidden;
   case V_FULLSCREEN: return c->fullscreen;
   case V_SCALE: return c->scale - 1;
   case V_PICTURE: return c->smooth ? 2 : c->exact_pixels;
   case V_VSYNC: return c->vsync;
+  case V_BORDER_BACKGROUND: return c->border_background;
   case V_WIDESCREEN: return c->widescreen;
   case V_SPRITES: return c->sprite_limits;
   case V_VOLUME: return c->volume / 10;
   case V_FF: for (int i = 0; i < 4; i++) if (kFF[i] == c->ff_speed) return i; return 1;
-  case V_LANG: for (int i = 0; i < 3; i++) if (!strcmp(kLangs[i], c->language)) return i; return 0;
+  case V_LANG: for (int i = 0; i < (int)(sizeof kLangs / sizeof kLangs[0]); i++) if (!strcmp(kLangs[i], c->language)) return i; return 0;
   case V_SHOWLAUNCHER: return c->show_launcher;
   case V_FASTTEXT: return c->fast_text;
   case V_DAYLEN: return c->day_length;
@@ -224,9 +204,24 @@ static int get_value(int id)
   case V_CROPS: return c->walk_crops;
   case V_SEEDS: return c->single_seed;
   case V_MOUSE: return c->mouse;
+  case V_TOUCH_WALK: return c->touch_walk;
+  case V_CONTEXT_BUTTONS: return c->context_buttons;
+  case V_REMOTE_SHED: return c->remote_tool_shed;
   case V_BAG: return c->crop_bag;
   case V_MONEY: return c->money;
   case V_STAMINA: return c->stamina;
+  case V_WATER: return c->water;
+  case V_LIVESTOCK_FEED: return c->livestock_feed;
+  case V_AFFECTION: return c->affection;
+  case V_JOY: return c->joy;
+  case V_SHIPMENTS: return c->shipments;
+  case V_WALLS: return c->walls;
+  case V_TOOL_ID: return grant_tool;
+  case V_HOUR: return grant_hour;
+  case V_YEAR: return grant_year;
+  case V_SEASON: return grant_season;
+  case V_WEEKDAY: return grant_weekday;
+  case V_DATE: return grant_date;
   case V_CLOCK: return c->freeze_clock;
   case V_STOCK: return c->stock;
   case V_BAGS: return c->bags;
@@ -235,6 +230,7 @@ static int get_value(int id)
   case V_TOUCH: return c->touch;
   case V_WIFE: return c->wife_help;
   case V_CLOTHES: return c->wife_clothes;
+  case V_ZOOM: return c->zoom;
   case V_FILTER: return c->filter;
   case V_GODDESS: return c->goddess;
   case V_SUITORS: return c->male_suitors;
@@ -247,15 +243,29 @@ static void set_value(int id, int v)
 {
   Config *c = &g_cfg;
   switch (id) {
+  case V_DOG: c->hide_dog=!v; config_save(); return;
+  case V_HORSE: c->hide_horse=!v; config_save(); return;
+  case V_TRANSPARENCY: c->touch_transparency=100-v*10; config_save(); return;
+  case V_TOUCH_HUD: c->classic_touch_hud=v; break;
+  case V_KEY_HUD: c->keyboard_hud=v; break;
+  case V_PAD_HUD: c->gamepad_hud=v; break;
+  case V_CONTROL: L.control=v+(v>=6)+(c->context_buttons && v>=10 ? 3 : 0); return;
+  case V_SIZE: c->touch_size=50+10*v; config_save(); return;
+  case V_HIDE: touch_placement(c,L.control)->hidden=v; config_save(); return;
   case V_FULLSCREEN: c->fullscreen = v; break;
   case V_SCALE: c->scale = v + 1; break;
   case V_PICTURE: c->exact_pixels = v == 1; c->smooth = v == 2; break;
   case V_VSYNC: c->vsync = v; break;
+  case V_BORDER_BACKGROUND: c->border_background=v; break;
   case V_WIDESCREEN: c->widescreen = v; break;
   case V_SPRITES: c->sprite_limits = v; break;
   case V_VOLUME: c->volume = v * 10; break;
   case V_FF: c->ff_speed = kFF[v]; break;
-  case V_LANG: snprintf(c->language, sizeof c->language, "%s", kLangs[v]); host_apply_language(); break;
+  case V_LANG:
+    snprintf(c->language, sizeof c->language, "%s", kLangs[v]);
+    c->follow_system_language = false;
+    host_apply_language();
+    break;
   case V_SHOWLAUNCHER: c->show_launcher = v; break;
   case V_FASTTEXT: c->fast_text = v; break;
   case V_DAYLEN: c->day_length = v; break;
@@ -265,9 +275,24 @@ static void set_value(int id, int v)
   case V_CROPS: c->walk_crops = v; break;
   case V_SEEDS: c->single_seed = v; break;
   case V_MOUSE: c->mouse = v; break;
+  case V_TOUCH_WALK: c->touch_walk=v; break;
+  case V_CONTEXT_BUTTONS: c->context_buttons = v; break;
+  case V_REMOTE_SHED: c->remote_tool_shed = v; break;
   case V_BAG: c->crop_bag = v; break;
   case V_MONEY: c->money = v; break;
   case V_STAMINA: c->stamina = v; break;
+  case V_WATER: c->water=v; break;
+  case V_LIVESTOCK_FEED: c->livestock_feed=v; break;
+  case V_AFFECTION: c->affection=v; break;
+  case V_JOY: c->joy=v; break;
+  case V_SHIPMENTS: c->shipments=v; break;
+  case V_WALLS: c->walls=v; break;
+  case V_TOOL_ID: grant_tool=v; return;
+  case V_HOUR: grant_hour=v; return;
+  case V_YEAR: grant_year=v; return;
+  case V_SEASON: grant_season=v; return;
+  case V_WEEKDAY: grant_weekday=v; return;
+  case V_DATE: grant_date=v; return;
   case V_CLOCK: c->freeze_clock = v; break;
   case V_STOCK: c->stock = v; break;
   case V_BAGS: c->bags = v; break;
@@ -276,6 +301,7 @@ static void set_value(int id, int v)
   case V_TOUCH: c->touch = v; break;
   case V_WIFE: c->wife_help = v; break;
   case V_CLOTHES: c->wife_clothes = v; break;
+  case V_ZOOM: c->zoom = v; break;
   case V_FILTER: c->filter = v; break;
   case V_GODDESS: c->goddess = v; break;
   case V_SUITORS: c->male_suitors = v; break;
@@ -304,7 +330,7 @@ static Item *choice(int id, const char *label, const char *desc, int n, ...)
 {
   Item *it = add(K_CHOICE, id, T(label), T(desc));
   va_list ap; va_start(ap, n);
-  for (int i = 0; i < n && i < 8; i++) it->choices[i] = va_arg(ap, const char *);
+  for (int i = 0; i < n && i < TOUCH_BUTTON_COUNT; i++) it->choices[i] = va_arg(ap, const char *);
   va_end(ap);
   it->n = n;
   return it;
@@ -338,28 +364,21 @@ static void build(void)
   case P_MAIN:
     if (L.in_game) {
       add(K_ACTION, A_PLAY, T("Back to the game"), T("Close this menu and go on playing."));
-      add(K_ACTION, A_STATES, T("Save states"), T("Ten slots that keep the game exactly as it is, apart from the diaries. Also F1-F10 to load and Shift+F1-F10 to save."));
+      add(K_ACTION, A_STATES, T("Save states"), (host_show_button_hints() ? T("Ten slots that keep the game exactly as it is, apart from the diaries. Also F1-F10 to load and Shift+F1-F10 to save.") : T("Save or load a moment of the game.")));
       add(K_ACTION, A_RESET, T("Restart"), T("Start the game again from its first screen (as the console's RESET button). Diaries saved in the game are kept."));
+    } else if (L.from_rom_picker) {
+      add(K_ACTION, A_GAMES, T("Back"), T("Select your ROM"));
     } else {
       add(K_ACTION, A_PLAY, T("Play"), T("Start Harvest Moon with your ROM."));
     }
     add(K_ACTION, A_OPTIONS, T("Options"), T("Window, full screen, the picture, widescreen, sound, fast forward and language."));
     add(K_ACTION, A_CONTROLS, T("Controls"), T("The keys and the gamepad's buttons. Connect a gamepad (USB or Bluetooth) at any time: it appears here."));
     add(K_ACTION, A_MODS, T("Improvements"), T("Fast text, longer days, a pause menu with a crop bag, walking through crops, your wife's help, an endless game and cheats."));
-    add(K_ACTION, A_PACKS, T("Mods"), T("The community's mods: new pictures, text, maps and more for the game, from the mods folder. Turn on the ones you want."));
     add(K_ACTION, A_QUIT, L.in_game ? T("Quit the game") : T("Quit"), T("Close the program. The game saves only in its diaries (when you sleep)."));
     break;
   case P_GAMES:
-    for (int i = 0; i < L.ngames; i++) {
-      Game *g = &L.games[i];
-      Item *it = add(K_ACTION, A_GAME + i, g->file, NULL);
-      it->mark = g->verdict == 2 ? C_GREEN : g->verdict == 1 ? C_GOLD : C_RED;
-      bool cur = !strcmp(g->path, c->rom);
-      snprintf(it->value, sizeof it->value, "%s", cur ? T("chosen") : "");
-      it->dim = g->verdict <= 0;
-    }
-    add(K_ACTION, A_BROWSE, T("Look for another file..."), T("Open the system's file window to pick a ROM (.sfc or .smc) anywhere on this computer."));
-    add(K_ACTION, A_QUIT, T("Quit"), T("Close the program."));
+    add(K_ACTION, A_BROWSE, T("Select your ROM"), NULL);
+    add(K_ACTION, A_QUIT, T("Quit"), NULL);
     break;
   case P_OPTIONS:
 #ifndef SDL_PLATFORM_ANDROID
@@ -369,22 +388,32 @@ static void build(void)
 #endif
     choice(V_PICTURE, "Picture", "Sharp: as large as the window allows, with no uneven pixels. Exact: whole multiples only, with a border. Smooth: the pixels' edges rounded, for a softer picture (it goes with any filter).",
            3, T("Sharp"), T("Exact pixels"), T("Smooth"));
+    choice(V_ZOOM, "Zoom", "Magnify the view around the player.", 4, "100%", "125%", "150%", "200%");
     choice(V_FILTER, "Filter", "The look of an old TV. Scanlines: dark lines between the picture's rows. CRT: the lines plus the screen's red, green and blue stripes and its rounded glow. Green: four shades of green, as on the first handheld screens.",
            4, T("Off"), T("Scanlines"), T("CRT"), T("Green"));
     toggle(V_VSYNC, "Vertical sync", "Frames follow the screen's refresh (smoothest on 60 Hz screens). Turned off by itself if the screen cannot keep up.");
-    toggle(V_WIDESCREEN, "Widescreen", "Shows more of the map at the sides instead of black bars, as wide as your screen. At a map's edge and in small rooms it looks like the original (4:3).");
+    choice(V_WIDESCREEN, "Widescreen", "4:3: original picture. 16:9: wider picture. Without limit: follows your screen. Map edges and small rooms keep their original limits.",
+           3, "4:3", "16:9", T("Without limit"));
+    choice(V_BORDER_BACKGROUND, "Screen borders", "Background outside the game picture.",
+           3, T("Black"), T("Parchment"), T("Forest green"));
     choice(V_SPRITES, "Sprites", "Without limit: no flicker when many things share a line. Console: its limit of 32 sprites a line, as on the SNES.",
            2, T("Without limit"), T("As the console"));
     add(K_SLIDER, V_VOLUME, T("Volume"), T("The sound's volume."))->n = 10;
-    choice(V_FF, "Fast forward (Tab)", "How fast the game goes while Tab (or the gamepad's right trigger) is held. The music speeds up with it.",
+    choice(V_FF, host_show_button_hints() ? "Fast forward (Tab)" : "Fast forward", host_show_button_hints() ? "How fast the game goes while Tab (or the gamepad's right trigger) is held. The music speeds up with it." : "Choose the fast-forward speed.",
            4, "×2", "×3", "×4", "×6");
     choice(V_LANG, "Language", "The language of these menus and of the pause menu (the game's own text is the ROM's).",
-           3, "English", "Español", "Italiano");
-    toggle(V_SHOWLAUNCHER, "Show this menu at start", "Off: the game starts at once with the chosen ROM (this menu is still on Escape).");
+           SDL_arraysize(kLangs), "English", "Español", "Italiano", "Português (Brasil)", "Français", "Deutsch", "Русский");
+    toggle(V_SHOWLAUNCHER, "Show this menu at start", host_show_button_hints() ? "Off: the game starts at once with the chosen ROM (this menu is still on Escape)." : "Open the menu before playing.");
     add(K_ACTION, A_DEFAULT_OPTIONS, T("Default options"), T("Put every option on this page back as it first was."));
     break;
   case P_CONTROLS:
-    if (L.tab[P_CONTROLS] == 0) {
+#ifdef SDL_PLATFORM_ANDROID
+    const int keyboard_tab = -1;
+#else
+    const int keyboard_tab = 0;
+#endif
+    if (L.tab[P_CONTROLS] == keyboard_tab) {
+      toggle(V_KEY_HUD, "Gameplay icons", "Show the clock, portrait, tools and animals during play.");
       for (int i = 0; i < NBUTTONS; i++) {
         Item *it = add(K_KEY, i, T(kButtons[i].label), T("Enter: press the new key (Escape keeps the old one, Delete leaves it empty)."));
         snprintf(it->value, sizeof it->value, "%s", key_name(c->keys[i]));
@@ -393,12 +422,14 @@ static void build(void)
       add(K_ACTION, A_HOTKEYS, T("Other keys"), T("Tab: fast forward · M: pause menu · Esc: this menu · F11 / Alt+Enter: full screen · F1-F10: load a state · Shift+F1-F10: save one."));
       toggle(V_MOUSE, "Mouse controls", "Left click next to you uses the tool there, left click farther walks there, right click talks or picks up. The keyboard and the pad still work.");
     } else if (L.tab[P_CONTROLS] == 1) {
+      toggle(V_PAD_HUD, "Gameplay icons", "Show the clock, portrait, tools and animals during play.");
       int n = host_gamepad_count();
       Item *it = add(K_CHOICE, V_PADSEL, T("Gamepad"), n ? T("The gamepad that plays. Left / right: another one, when more are connected.")
                                                           : T("No gamepad connected. Plug one in (USB) or pair it (Bluetooth): it appears here at once."));
       it->n = n;
       for (int i = 0; i < n && i < 8; i++) it->choices[i] = host_gamepad_name(i);
       if (!n) snprintf(it->value, sizeof it->value, "%s", T("(none)"));
+      if (!host_show_button_hints()) break;
       for (int i = 0; i < NBUTTONS; i++) {
         Item *b = add(K_PAD, i, T(kButtons[i].label), T("A / Enter: press the new button on the gamepad (Escape keeps the old one, Delete leaves it empty)."));
         snprintf(b->value, sizeof b->value, "%s", c->pad[i] == SDL_GAMEPAD_BUTTON_INVALID ? T("(none)") : host_gamepad_label(c->pad[i]));
@@ -414,6 +445,30 @@ static void build(void)
       if (second_available())
       toggle(V_SECOND, "Second screen", "On devices with two screens (the AYN Thor): the pause menu stays on the lower screen while you play, live, and is used by touch.");
 #endif
+      toggle(V_CONTEXT_BUTTONS, "Contextual touch buttons", "Show icons for the actions available to the player.");
+#ifdef SDL_PLATFORM_ANDROID
+      if (c->context_buttons) toggle(V_TOUCH_WALK,"Tap to walk","Tap a spot to walk there. The directional pad appears for choices.");
+#endif
+      if (!c->context_buttons) toggle(V_TOUCH_HUD, "Gameplay icons", "Show the clock, portrait, tools and animals during play.");
+      bool snes=!c->context_buttons && !c->classic_touch_hud;
+      if (L.control>=TOUCH_ORIGINAL_COUNT && !(snes && L.control<HUD_PORTRAIT) &&
+          !(c->context_buttons && L.control>=HUD_PORTRAIT)) L.control=0;
+      Item *controls=choice(V_CONTROL,"Edit button","Choose the touch control to customize.",10,
+             T("Directional pad"),"A","B","X","Y","Start",T("Crop bag"),
+             T("Options"),T("Fast forward"),T("Switch directional pad"));
+      if (snes) {
+        controls->choices[controls->n++]="L"; controls->choices[controls->n++]="R"; controls->choices[controls->n++]="Select";
+      } else if (c->context_buttons) {
+        const char *labels[]={"Player portrait","Clock","Hand","Bag","Dog","Horse"};
+        for (int i=0;i<6;i++) controls->choices[controls->n++]=T(labels[i]);
+      }
+      add(K_ACTION,A_POSITION,T("Edit touch layout"),T("Tap a button to edit it."));
+      add(K_SLIDER,V_TRANSPARENCY,T("Overall opacity"),NULL)->n=10;
+      add(K_SLIDER,V_SIZE,T("Overall button size"),NULL)->n=10;
+      toggle(V_HIDE,"Hide button","Turn this control off individually.");
+      toggle(V_DOG,"Dog","Show the dog shortcut when nearby.");
+      toggle(V_HORSE,"Horse","Show the horse shortcut when nearby.");
+      add(K_ACTION,A_RESTORE_TOUCH,T("Restore touch layout"),T("Restore positions, sizes and visibility for all buttons."));
       toggle(V_MOUSE, "Mouse controls", "Left click next to you uses the tool there, left click farther walks there, right click talks or picks up. The keyboard and the pad still work.");
     }
     break;
@@ -422,54 +477,71 @@ static void build(void)
       toggle(V_FASTTEXT, "Fast text", "Dialogue is written 4 times faster, as if you held A all the time.");
       choice(V_DAYLEN, "Longer days", "The game clock runs slower. Normally a day (6:00 to 18:00) lasts 3 real minutes.",
              5, T("Off"), T("1.5x (4.5 minutes)"), T("2x (6 minutes)"), T("3x (9 minutes)"), T("4x (12 minutes)"));
-      toggle(V_PAUSE, "Pause menu (Harvest Moon 64 style)", "M key or right-stick click (R3): tools, the girls' hearts and your farm's status. The game is paused while it is open.");
-      { Item *bag = add(K_TOGGLE, V_BAG, T("Crop bag"), c->pause_menu
-          ? T("Part of the pause menu. Q (left trigger, middle mouse button): what you carry goes into a bag of 9; with free hands, the last one comes out (or choose it in the menu's Inventory tab). Held a second at the shipping box, it ships them all, one by one.")
-          : T("Part of the pause menu: turn the pause menu on first."));
-        bag->dim = !c->pause_menu; }
-      toggle(V_TITLEOPT, "OPTIONS on the title screen", "Adds a fourth entry, OPTIONS, below HOW TO PLAY, which opens this options menu.");
+      toggle(V_REMOTE_SHED, "Remote tool shed", "Take out or store tools from the inventory menu anywhere.");
+      toggle(V_PAUSE, "Pause menu (Harvest Moon 64 style)", "Open the inventory by tapping the player portrait.");
+      toggle(V_BAG, "Crop bag", "Keep up to nine items in the crop bag.");
       toggle(V_ENDLESS, "Endless game", "The game no longer stops after Year 3: you watch the ending, then wake up on Summer 30 and keep farming through Year 4, 5 and beyond.");
       toggle(V_CROPS, "Walk through crops", "Crops on the farm no longer block your way, so you can reach the middle of a 3x3 patch to water it. They sway as you pass.");
       toggle(V_WIFE, "Your wife helps", "Married, with her ten hearts: talk to her twice in a day and she offers to help on the farm for a day, three or a week. Mornings, she feeds the animals and waters the crops (half of the work at most), then goes to her own midday chores.");
-      toggle(V_GODDESS, "The Goddess of Spring", "Throw something into her small pond on the mountain: the first offering each day raises her hearts by what it is worth, and her favourites, the dear things, much more. With her ten hearts and the house built up, a Golden Feather (sold for 5,000 G by the Blue Feather's seller, on Sundays in town) shown at her pond may get a yes, and a week later the wedding is in front of the church, with the Harvest Sprites as guests. Her hearts are in the pause menu.");
-      toggle(V_SUITORS, "Male suitors", "Five men of the town can be courted as the girls are: Eve's fan, a carpenter, Ann's father and the two shipping workers. Talk to them and give them things; at five hearts someone comes to the farm with his heart event; ask him to dance at the festivals; at ten hearts show him the Blue Feather. Then the wedding, his days on the farm, a baby brought by the Harvest Sprites, and the ending with him.");
       toggle(V_CLOTHES, "Her old clothes some days", "Married: some days (one in two) your wife wears the clothes she wore before the wedding, wherever she is.");
       toggle(V_SEEDS, "One seed at a time", "A seed bag is 9 seeds: each use sows only the tile in front of you, in any order you like. The bag and the stamina go at the 9th seed.");
-      toggle(V_WIDESCREEN, "Widescreen", "Shows more of the map at the sides instead of black bars, as wide as your screen. At a map's edge and in small rooms it looks like the original (4:3).");
-    } else {
+      choice(V_WIDESCREEN, "Widescreen", "4:3: original picture. 16:9: wider picture. Without limit: follows your screen. Map edges and small rooms keep their original limits.",
+           3, "4:3", "16:9", T("Without limit"));
+    } else if (L.tab[P_MODS] == 1) {
       toggle(V_MONEY, "Infinite money", "Keeps your money at the most the game allows: 9,999,990 G.");
       toggle(V_STAMINA, "Infinite stamina", "Your stamina is always topped up: you never get tired.");
       toggle(V_CLOCK, "Stop the clock", "Time does not pass during the day. Going to bed still moves on to the next day.");
       toggle(V_STOCK, "Infinite lumber and fodder", "Keeps the lumber and the fodder in the silo at 999 (the game's maximum).");
       toggle(V_BAGS, "Infinite seeds and feed", "Seed and feed bags you already have are refilled to 99.");
+      add(K_TOGGLE,V_WATER,T("Unlimited water"),NULL);
+      add(K_TOGGLE,V_LIVESTOCK_FEED,T("Full feed troughs"),NULL);
+      add(K_TOGGLE,V_AFFECTION,T("Maximum hearts"),NULL);
+      add(K_TOGGLE,V_JOY,T("Maximum happiness"),NULL);
+      add(K_TOGGLE,V_SHIPMENTS,T("999 of each crop shipped"),NULL);
+      add(K_TOGGLE,V_WALLS,T("Walk through walls"),NULL);
       choice(V_WEATHER, "Weather", "Choose the weather of ordinary days. Festivals are left alone.",
              4, T("As the game"), T("Always sunny"), T("Always rain (waters your crops; snow in winter)"), T("No hurricanes or storms"));
-    }
-    break;
-  case P_PACKS: {
-    static char descs[MAX_PACKS][400];
-    for (int i = 0; i < modpack_count() && L.nitems < 44; i++) {
-      const ModPack *m = modpack_get(i);
-      char who[160] = "";
-      if (m->author[0] && m->version[0]) snprintf(who, sizeof who, "%s %s · %s %s", T("By"), m->author, T("version"), m->version);
-      else if (m->author[0]) snprintf(who, sizeof who, "%s %s", T("By"), m->author);
-      else if (m->version[0]) snprintf(who, sizeof who, "%s %s", T("Version"), m->version);
-      snprintf(descs[i], sizeof descs[i], "%s%s%s%s", who, who[0] ? "\n" : "",
-               m->desc[0] ? m->desc : T("(no description)"),
-               m->patches ? "" : T(" — it has no .ips or .bps patch, so it changes nothing."));
-      Item *it = add(K_TOGGLE, V_PACK + i, m->name, descs[i]);
-      it->dim = !m->patches;
-    }
-    static char where[1300];
-    snprintf(where, sizeof where, "%s\n%s", T("Each mod is a folder in here, with its .ips or .bps patches and a mod.ini (its name, author and description)."), modpack_dir());
+      if (L.in_game && hm_diary_loaded(g_ram)) {
+        add(K_ACTION,A_UPGRADE,T("Upgrade house overnight"),NULL)->dim=(hm_rd16(g_ram,HM_FLAGS_64)&0x80)!=0;
+        add(K_ACTION,A_SHED,T("Fill tool shed"),NULL);
+        add(K_ACTION,A_BERRIES,T("Ten power berries"),NULL);
+        add(K_SLIDER,V_TOOL_ID,T("Tool"),NULL)->n=26;
+        add(K_ACTION,A_GRANT_HAND,T("Equip in hand"),NULL);
+        add(K_ACTION,A_GRANT_PACK,T("Equip in backpack"),NULL);
+        add(K_SLIDER,V_HOUR,T("Time"),NULL)->n=12;
+        add(K_ACTION,A_TIME,T("Set time"),NULL);
+        add(K_SLIDER,V_YEAR,T("Year"),NULL)->n=SDL_max(2,g_ram[HM_YEAR]);
+        choice(V_SEASON,"Season","Wake-up date",4,T("Spring"),T("Summer"),T("Fall"),T("Winter"));
+        choice(V_WEEKDAY,"Weekday","Wake-up date",7,T("Sunday"),T("Monday"),T("Tuesday"),T("Wednesday"),T("Thursday"),T("Friday"),T("Saturday"));
+        add(K_SLIDER,V_DATE,T("Day"),NULL)->n=29;
+        add(K_ACTION,A_DATE,T("Set wake-up date"),T("Wake-up date"));
+      }
+    } else {
+      toggle(V_GODDESS, "The Goddess of Spring", "Throw something into her small pond on the mountain: the first offering each day raises her hearts by what it is worth, and her favourites, the dear things, much more. With her ten hearts and the house built up, a Golden Feather (sold for 5,000 G by the Blue Feather's seller, on Sundays in town) shown at her pond may get a yes, and a week later the wedding is in front of the church, with the Harvest Sprites as guests. Her hearts are in the pause menu.");
+      toggle(V_SUITORS, "Male suitors", "Five men of the town can be courted as the girls are: Eve's fan, a carpenter, Ann's father and the two shipping workers. Talk to them and give them things; at five hearts someone comes to the farm with his heart event; ask him to dance at the festivals; at ten hearts show him the Blue Feather. Then the wedding, his days on the farm, a baby brought by the Harvest Sprites, and the ending with him.");
+      static char descs[MAX_PACKS][400];
+      for (int i = 0; i < modpack_count() && L.nitems < 44; i++) {
+        const ModPack *m = modpack_get(i);
+        char who[160] = "";
+        if (m->author[0] && m->version[0]) snprintf(who, sizeof who, "%s %s · %s %s", T("By"), m->author, T("version"), m->version);
+        else if (m->author[0]) snprintf(who, sizeof who, "%s %s", T("By"), m->author);
+        else if (m->version[0]) snprintf(who, sizeof who, "%s %s", T("Version"), m->version);
+        snprintf(descs[i], sizeof descs[i], "%s%s%s%s", who, who[0] ? "\n" : "",
+                 m->desc[0] ? m->desc : T("(no description)"),
+                 m->patches ? "" : T(" — it has no .ips or .bps patch, so it changes nothing."));
+        Item *it = add(K_TOGGLE, V_PACK + i, m->name, descs[i]);
+        it->dim = !m->patches;
+      }
+      static char where[1300];
+      snprintf(where, sizeof where, "%s\n%s", T("Each mod is a folder in here, with its .ips or .bps patches and a mod.ini (its name, author and description)."), modpack_dir());
 #ifdef SDL_PLATFORM_ANDROID
-    add(K_ACTION, A_PACKHELP, T("The mods folder"), where);
+      add(K_ACTION, A_PACKHELP, T("The mods folder"), where);
 #else
-    add(K_ACTION, A_PACKDIR, T("Open the mods folder"), where);
+      add(K_ACTION, A_PACKDIR, T("Open the mods folder"), where);
 #endif
-    add(K_ACTION, A_PACKHELP, T("About mods"), T("A mod changes the game's pictures, text, maps, music or tables (ROM patches, as ROM hackers make them). Your ROM file is never changed: mods are applied in memory when the game starts, in the order you turned them on."));
+      add(K_ACTION, A_PACKHELP, T("About mods"), T("A mod changes the game's pictures, text, maps, music or tables (ROM patches, as ROM hackers make them). Your ROM file is never changed: mods are applied in memory when the game starts, in the order you turned them on."));
+    }
     break;
-  }
   case P_STATES:
     for (int i = 1; i <= 10; i++) {
       char when[64];
@@ -484,27 +556,23 @@ static void build(void)
   }
 }
 
-static const char *kSlotLabels[11] = { "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" };
+enum { SETTINGS_ROW_HEIGHT = 17 };
 
 /* ── Acting ──────────────────────────────────────────────────────────── */
 static int act_result;
 static void go(int page)
 {
   L.page = page;
-  if (page == P_GAMES) scan_games();
-  if (L.sel[page] < 0) L.sel[page] = 0;
-  if (page == P_GAMES) {          /* the chosen one under the cursor */
-    for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, g_cfg.rom)) L.sel[page] = i;
-  }
+  L.sel[page] = 0;
 }
 static void confirm(int what, int arg) { L.confirm = what; L.confirm_arg = arg; L.confirm_sel = 1; }
 
-static void choose_game(int i)
+static void choose_game(void)
 {
-  Game *g = &L.games[i];
+  Game *g = &L.picked_game;
   if (g->verdict < 1) { host_toast(verdict_text(g->verdict)); return; }
   bool changed = strcmp(g->path, g_cfg.rom) != 0;
-  if (L.in_game && changed && strcmp(g->path, host_rom())) { confirm(A_GAME, i); return; }
+  if (L.in_game && changed && strcmp(g->path, host_rom())) { confirm(A_GAME, 0); return; }
   snprintf(g_cfg.rom, sizeof g_cfg.rom, "%s", g->path);
   config_save();
   if (!L.in_game) { L.page = P_MAIN; L.sel[P_MAIN] = 0; }
@@ -542,8 +610,28 @@ static void activate(Item *it, int dir)
     else if (host_state_info(L.slot, NULL, 0)) act_result = LA_LOAD_STATE;
     return;
   }
-  if (id >= A_GAME) { choose_game(id - A_GAME); return; }
   switch (id) {
+  case A_UPGRADE:
+    if (!(hm_rd16(g_ram,HM_FLAGS_64)&0x80)) {
+      hm_wr16(g_ram,HM_FLAGS_66,hm_rd16(g_ram,HM_FLAGS_66)|0x80);
+      g_ram[HM_BUILD_NIGHTS]=3;
+    }
+    break;
+  case A_SHED: cheat_fill_shed(); break;
+  case A_BERRIES: {
+    int missing=10-g_ram[HM_POWER_BERRIES];
+    if (missing>0) {
+      g_ram[HM_MAX_STAMINA]=SDL_min(255,g_ram[HM_MAX_STAMINA]+10*missing);
+      g_ram[HM_POWER_BERRIES]=10;
+    }
+    break;
+  }
+  case A_GRANT_HAND: case A_GRANT_PACK: cheat_equip_tool(grant_tool,id==A_GRANT_PACK); break;
+  case A_TIME: g_ram[HM_HOUR]=6+grant_hour; g_ram[HM_MINUTES]=g_ram[HM_SECONDS]=0; break;
+  case A_DATE:
+    g_hm_wake_day=grant_date+1; g_hm_wake_year=grant_year;
+    g_hm_wake_season=grant_season; g_hm_wake_weekday=grant_weekday;
+    host_toast(T("Set wake-up date")); break;
   case A_PLAY: {
     if (!L.in_game) {
       char why[160];
@@ -556,11 +644,10 @@ static void activate(Item *it, int dir)
     act_result = LA_PLAY;
     return;
   }
-  case A_GAMES: go(P_GAMES); return;
+  case A_GAMES: L.from_rom_picker=false; go(P_GAMES); return;
   case A_OPTIONS: go(P_OPTIONS); return;
   case A_CONTROLS: go(P_CONTROLS); return;
-  case A_MODS: go(P_MODS); return;
-  case A_PACKS: modpack_scan(); go(P_PACKS); return;
+  case A_MODS: modpack_scan(); go(P_MODS); return;
   case A_PACKDIR: {
     SDL_CreateDirectory(modpack_dir());
     char url[1300];
@@ -578,10 +665,26 @@ static void activate(Item *it, int dir)
     Config d; config_defaults(&d);
     Config *c = &g_cfg;
     c->fullscreen = d.fullscreen; c->scale = d.scale; c->exact_pixels = d.exact_pixels; c->smooth = d.smooth; c->filter = d.filter; c->vsync = d.vsync;
-    c->widescreen = d.widescreen; c->sprite_limits = d.sprite_limits; c->volume = d.volume; c->ff_speed = d.ff_speed;
+    c->zoom = d.zoom; c->widescreen = d.widescreen; c->sprite_limits = d.sprite_limits; c->volume = d.volume; c->ff_speed = d.ff_speed;
     c->show_launcher = d.show_launcher;
+    snprintf(c->language, sizeof c->language, "%s", d.language);
+    c->follow_system_language = true;
+    host_apply_language();
     host_apply_video(); host_apply_sound(); config_save();
     host_toast(T("Options back to their defaults."));
+    return;
+  }
+  case A_POSITION: L.positioning=true; L.edit_mode=EDIT_MOVE; launcher_editor_release(); return;
+  case A_RESTORE_TOUCH: {
+    Config defaults; config_defaults(&defaults);
+    g_cfg.touch_size=defaults.touch_size;
+    g_cfg.touch_transparency=0;
+    g_cfg.hide_dog=g_cfg.hide_horse=false;
+    g_cfg.classic_touch_hud=defaults.classic_touch_hud;
+    memcpy(g_cfg.hud_placement,defaults.hud_placement,sizeof g_cfg.hud_placement);
+    memcpy(g_cfg.classic_placement,defaults.classic_placement,sizeof g_cfg.classic_placement);
+    memcpy(g_cfg.placement,defaults.placement,sizeof g_cfg.placement);
+    config_save();
     return;
   }
   case A_DEFAULT_KEYS: config_default_keys(&g_cfg); config_save(); host_toast(T("Keys back to their defaults.")); return;
@@ -597,28 +700,27 @@ static void move_sel(int d)
   *s = (*s + n + d) % n;
 }
 
-static void whatsnew_fit(char *text, size_t cap, int w, int max_lines);
+static uint32_t slot_pictures[10][STATE_PREVIEW_W * STATE_PREVIEW_H];
+static int slot_picture_status[10]; /* 0 unread, 1 available, -1 absent */
 
 void launcher_open(bool in_game)
 {
+  memset(slot_picture_status, 0, sizeof slot_picture_status);
+  L.gear_focus=false; L.from_rom_picker=false;
+  L.positioning=false;
   L.in_game = in_game;
+  if (in_game && hm_diary_loaded(g_ram)) {
+    grant_hour=SDL_clamp(g_ram[HM_HOUR]-6,0,12);
+    grant_tool=SDL_clamp(g_ram[HM_TOOL_SELECTED],0,26);
+    grant_year=g_hm_wake_day ? g_hm_wake_year : g_ram[HM_YEAR];
+    grant_season=g_hm_wake_day ? g_hm_wake_season : g_ram[HM_SEASON];
+    grant_weekday=g_hm_wake_day ? g_hm_wake_weekday : g_ram[HM_WEEKDAY]%7;
+    grant_date=(g_hm_wake_day ? g_hm_wake_day : g_ram[HM_DAY])-1;
+  }
   L.page = P_MAIN;
   L.sel[P_MAIN] = 0;
   L.wait = 0; L.confirm = 0;
-  L.banner_focus = false;
-  update_check_start();   /* launcher_update() polls update_available() each frame until it lands */
-  if (!L.whatsnew) {
-    L.whatsnew = whatsnew_pending(L.whatsnew_ver, sizeof L.whatsnew_ver, L.whatsnew_text, sizeof L.whatsnew_text);
-    if (L.whatsnew) whatsnew_fit(L.whatsnew_text, sizeof L.whatsnew_text, 228 - 20, 13);
-  }
-  if (!in_game && (!g_cfg.rom[0] || !launcher_rom_ok(g_cfg.rom, NULL, 0))) {
-    /* no ROM yet: one of the ones found, if any */
-    scan_games();
-    for (int i = 0; i < L.ngames; i++)
-      if (L.games[i].verdict >= 1) { snprintf(g_cfg.rom, sizeof g_cfg.rom, "%s", L.games[i].path); config_save(); break; }
-    /* none at all: the first time, choose it */
-    if (!have_rom()) go(P_GAMES);
-  }
+  if (!in_game && !have_rom()) go(P_GAMES);
 }
 int launcher_slot(void) { return L.slot; }
 
@@ -650,47 +752,150 @@ static void capture(const UiInput *in)
   }
 }
 
-static int page_tabs(int page) { return page == P_CONTROLS ? 3 : page == P_MODS || page == P_STATES ? 2 : 0; }
-
-/* the new-version banner: only on the start screen's main page (where the
- * free space under the menu is; in the game the menu is longer), and not
- * once "Later" was chosen this run */
-static bool banner_on(void)
-{
-  return L.has_update && !L.update_dismissed && !L.in_game && L.page == P_MAIN;
+static int page_tabs(int page) {
+#ifdef SDL_PLATFORM_ANDROID
+  if (page == P_CONTROLS) return 2;
+#endif
+  return page == P_CONTROLS || page == P_MODS ? 3 : page == P_STATES ? 2 : 0;
 }
-static void banner_choose(int k)
+
+bool launcher_editing_touch(void) { return L.positioning; }
+
+void launcher_editor_release(void)
 {
-  if (k == 0) SDL_OpenURL(L.update_url);
-  else { L.update_dismissed = true; L.banner_focus = false; }
+  memset(L.contact,0,sizeof L.contact);
+  if (L.dirty) config_save();
+  L.dirty=false;
+}
+
+/* Work in preview coordinates for distance and use the game's own layout
+ * coordinates for the final placement. Rebase when a pinch becomes a drag. */
+static void editor_anchor(void)
+{
+  struct TouchPlacement *p=touch_placement(&g_cfg,L.control);
+  L.origin_x=L.contact[0].x;
+  L.origin_y=L.contact[0].y;
+  touch_center(L.control,&L.center_x,&L.center_y);
+  L.initial_value=L.edit_mode==EDIT_OPACITY ? 100-p->transparency : p->size;
+  L.spacing=hypotf(L.contact[1].x-L.origin_x,L.contact[1].y-L.origin_y);
+}
+
+bool launcher_editor_pointer(SDL_FingerID id,int phase,float x,float y)
+{
+  SDL_Rect r=L.preview;
+  if (!L.positioning || !r.w || !r.h) return false;
+  int i=0;
+  while (i<2 && !(L.contact[i].down && L.contact[i].id==id)) i++;
+  if (phase==SDL_EVENT_FINGER_DOWN) {
+    if (x<r.x || y<r.y || x>=r.x+r.w || y>=r.y+r.h) return false;
+    i=L.contact[0].down ? 1 : 0;
+    if (L.contact[i].down || (i && L.edit_mode!=EDIT_SIZE)) return true;
+    if (!i) {
+      int picked=touch_pick((int)((x-r.x)*L.preview_width/r.w),(int)((y-r.y)*224/r.h));
+      if (picked<0) return true;
+      L.control=picked;
+    }
+    L.contact[i].down=true; L.contact[i].id=id;
+    L.contact[i].x=x; L.contact[i].y=y;
+    editor_anchor();
+    return true;
+  }
+  if (i==2) return false;
+  L.contact[i].x=x; L.contact[i].y=y;
+  if (phase!=SDL_EVENT_FINGER_CANCELED) {
+    struct TouchPlacement *p=touch_placement(&g_cfg,L.control);
+    float dx=L.contact[0].x-L.origin_x, dy=L.contact[0].y-L.origin_y;
+    if (L.edit_mode==EDIT_MOVE && (dx || dy)) {
+      touch_move(L.control,L.center_x+lroundf(dx*L.preview_width/r.w),
+                 L.center_y+lroundf(dy*224/r.h));
+      L.dirty=true;
+    } else if (L.edit_mode!=EDIT_MOVE) {
+      int value=L.initial_value+lroundf(dx*100/r.w);
+      if (L.contact[1].down) {
+        float distance=hypotf(L.contact[0].x-L.contact[1].x,L.contact[0].y-L.contact[1].y);
+        value=lroundf(L.initial_value*distance/SDL_max(1.f,L.spacing));
+      }
+      if (L.edit_mode==EDIT_SIZE) p->size=SDL_clamp(value,50,150);
+      else p->transparency=100-SDL_clamp(value,0,100);
+      L.dirty=true;
+    }
+  }
+  if (phase==SDL_EVENT_FINGER_UP || phase==SDL_EVENT_FINGER_CANCELED) {
+    if (L.contact[1].down) {
+      if (!i) L.contact[0]=L.contact[1];
+      L.contact[1].down=false;
+      editor_anchor();
+    } else launcher_editor_release();
+  }
+  return true;
 }
 
 int launcher_update(const UiInput *in)
 {
   L.frame++;
   act_result = LA_NONE;
-  /* the GitHub check runs on its own thread; keep asking until it lands
-   * (or never does) instead of the one try at launcher_open() time, which
-   * almost always loses the race against the network */
-  /* no pop-up on its own: just the banner (draw_main), which the player
-   * presses when they feel like it to see this dialog */
-  if (!L.has_update) L.has_update = update_available(L.update_ver, sizeof L.update_ver, L.update_url, sizeof L.update_url);
-  char picked[1024];
-  if (host_rom_dialog_result(picked, sizeof picked)) {
-    config_add_game(picked);
-    config_save();
-    scan_games();
-    for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, picked)) { L.sel[P_GAMES] = i; choose_game(i); }
-    char why[160];
-    if (!launcher_rom_ok(picked, why, sizeof why)) host_toast(why);
+  bool root=!L.positioning && !L.wait && !L.confirm &&
+            (L.page==P_MAIN || (L.page==P_GAMES && !have_rom()));
+  bool gear=!L.in_game && !L.wait && !L.confirm && !L.positioning &&
+            (!MOBILE_MENU && L.page==P_GAMES);
+  if (gear) {
+    bool hit=mods_title_corner_hit(in->mouse_x,in->mouse_y,21);
+    if (!MOBILE_MENU && (in->pressed & (B_LEFT|B_RIGHT))) {
+      L.gear_focus=!L.gear_focus;
+      return LA_NONE;
+    }
+    if (in->mouse_moved || in->click) L.gear_focus=hit;
+    if ((in->click && hit) || (L.gear_focus && in->accept)) {
+      L.from_rom_picker=true;
+      L.gear_focus=false;
+      go(P_MAIN);
+      return LA_NONE;
+    }
+    if (L.gear_focus) {
+      if (in->back || in->pressed & (B_B|B_UP|B_DOWN)) L.gear_focus=false;
+      return LA_NONE;
+    }
   }
-  if (L.wait) { capture(in); return LA_NONE; }
-  if (L.whatsnew) {
-    bool on = in->mouse_x >= L.whatsnew_ok.x && in->mouse_x < L.whatsnew_ok.x + L.whatsnew_ok.w &&
-              in->mouse_y >= L.whatsnew_ok.y && in->mouse_y < L.whatsnew_ok.y + L.whatsnew_ok.h;
-    if (in->accept || in->back || in->rclick || (in->click && on)) { L.whatsnew = false; whatsnew_dismiss(); }
+  bool nav=MOBILE_MENU && (!root || L.page!=P_MAIN) && in->click && in->mouse_x>=L.screen_width-26 && in->mouse_x<L.screen_width-2 &&
+           in->mouse_y>=2 && in->mouse_y<23;
+  if (nav || (L.positioning && (in->back || in->rclick))) {
+    if (L.positioning) { launcher_editor_release(); L.positioning=false; }
+    else if (L.wait) L.wait=0;
+    else if (L.confirm) L.confirm=0;
+    else if (!root) L.page=P_MAIN;
+    else if (L.in_game) return LA_PLAY;
+    else confirm(A_QUIT,0);
     return LA_NONE;
   }
+  if (L.positioning) {
+    if (!in->click) return LA_NONE;
+    if (in->mouse_y>=184 && in->mouse_y<218) {
+      int local=in->mouse_x-(L.screen_width-250)/2;
+      if (local>=0 && local<58) L.edit_mode=EDIT_MOVE;
+      else if (local>=62 && local<248) {
+        int column=(local-62)/94, x=(local-62)%94;
+        L.edit_mode=column ? EDIT_OPACITY : EDIT_SIZE;
+        if (in->mouse_y>=200 && (x<23 || x>=69)) {
+          struct TouchPlacement *button=touch_placement(&g_cfg,L.control);
+          int delta=x<23 ? -10 : 10;
+          if (column) button->transparency=SDL_clamp(button->transparency-delta,0,100);
+          else button->size=SDL_clamp(button->size+delta,50,150);
+          config_save();
+        }
+      }
+    }
+    return LA_NONE;
+  }
+  char picked[1024];
+  if (host_rom_dialog_result(picked, sizeof picked)) {
+    snprintf(L.picked_game.path, sizeof L.picked_game.path, "%s", picked);
+    inspect(&L.picked_game);
+    if (L.picked_game.verdict >= 1) config_add_game(picked);
+    choose_game();
+    return LA_NONE;
+  }
+  if (L.wait == 2 && !host_show_button_hints()) L.wait = 0;
+  if (L.wait) { capture(in); return LA_NONE; }
   if (L.confirm) {
     int yes = -1;
     if (in->pressed & (B_LEFT | B_RIGHT | B_UP | B_DOWN)) L.confirm_sel ^= 1;
@@ -709,7 +914,7 @@ int launcher_update(const UiInput *in)
     if (what == A_RESET) return LA_RESET;
     if (what == A_QUIT) return LA_QUIT;
     if (what == A_GAME) {
-      snprintf(g_cfg.rom, sizeof g_cfg.rom, "%s", L.games[L.confirm_arg].path);
+      snprintf(g_cfg.rom, sizeof g_cfg.rom, "%s", L.picked_game.path);
       config_save();
       return LA_SWITCH_ROM;
     }
@@ -726,36 +931,9 @@ int launcher_update(const UiInput *in)
       build();
       return LA_NONE;
     }
-  /* the new-version banner under the main menu: its two buttons are right
-   * there in it (no window over the screen). The mouse picks one directly;
-   * with keys or a pad, Down past the last item (or Up past the first)
-   * steps onto it, Left / Right choose, and Up / Down step back off */
-  if (banner_on()) {
-    for (int k = 0; k < 2; k++)
-      if (in->mouse_x >= L.banner_hits[k].x && in->mouse_x < L.banner_hits[k].x + L.banner_hits[k].w &&
-          in->mouse_y >= L.banner_hits[k].y && in->mouse_y < L.banner_hits[k].y + L.banner_hits[k].h) {
-        if (in->mouse_moved || in->click) { L.banner_focus = true; L.banner_sel = k; }
-        if (in->click) { banner_choose(k); return LA_NONE; }
-      }
-    if (L.banner_focus) {
-      for (int h = 0; h < L.nhits; h++)
-        if (in->mouse_moved && in->mouse_x >= L.hits[h].x && in->mouse_x < L.hits[h].x + L.hits[h].w &&
-            in->mouse_y >= L.hits[h].y && in->mouse_y < L.hits[h].y + L.hits[h].h) {
-          L.banner_focus = false; *sel = L.hits[h].i;
-          return LA_NONE;
-        }
-      if (in->pressed & (B_LEFT | B_RIGHT)) L.banner_sel ^= 1;
-      else if (in->pressed & B_UP) { L.banner_focus = false; *sel = L.nitems - 1; }
-      else if (in->pressed & B_DOWN) { L.banner_focus = false; *sel = 0; }
-      else if (in->accept) banner_choose(L.banner_sel);
-      else if (in->back || in->rclick) L.banner_focus = false;
-      return LA_NONE;
-    }
-    if (((in->pressed & B_DOWN) && *sel == L.nitems - 1) || ((in->pressed & B_UP) && *sel == 0)) {
-      L.banner_focus = true; L.banner_sel = 0;
-      return LA_NONE;
-    }
-  }
+#ifdef SDL_PLATFORM_ANDROID
+  if (!L.in_game && (L.page == P_GAMES || L.page == P_MAIN) && !in->touch) return LA_NONE;
+#endif
   /* the mouse */
   for (int h = 0; h < L.nhits; h++)
     if (in->mouse_x >= L.hits[h].x && in->mouse_x < L.hits[h].x + L.hits[h].w &&
@@ -763,7 +941,23 @@ int launcher_update(const UiInput *in)
       if (in->mouse_moved || in->click) *sel = L.hits[h].i;
       if (in->click && L.hits[h].i < L.nitems) activate(&L.items[L.hits[h].i], 0);
     }
-  if (in->wheel) move_sel(in->wheel > 0 ? -1 : 1);
+  if (in->wheel && L.nitems) {
+    int top = L.page == P_OPTIONS ? 28 : 38;
+    int visible = L.page == P_STATES ? 2 : (174 - top - 10) / SETTINGS_ROW_HEIGHT;
+    int max_scroll = L.nitems - visible;
+    if (max_scroll > 0) {
+      int first = L.scroll[L.page] - in->wheel;
+      if (first < 0) first = 0;
+      if (first > max_scroll) first = max_scroll;
+      L.scroll[L.page] = first;
+      if (*sel < first) *sel = first;
+      if (*sel >= first + visible) *sel = first + visible - 1;
+    } else move_sel(in->wheel > 0 ? -1 : 1);
+  }
+  if ((L.in_game || L.from_rom_picker) && L.page==P_MAIN) {
+    if (in->pressed & B_LEFT) move_sel(-1);
+    if (in->pressed & B_RIGHT) move_sel(1);
+  }
   if (in->pressed & B_UP) move_sel(-1);
   if (in->pressed & B_DOWN) move_sel(1);
   int tabs = page_tabs(L.page);
@@ -787,7 +981,8 @@ int launcher_update(const UiInput *in)
   if (act_result) return act_result;
   if (in->back || in->rclick) {
     if (L.page == P_GAMES && !have_rom()) { /* there is nothing to go back to yet */ }
-    else if (L.page != P_MAIN) { L.page = P_MAIN; }
+    else if (L.page != P_MAIN) L.page=P_MAIN;
+    else if (L.from_rom_picker) { L.from_rom_picker=false; go(P_GAMES); }
     else if (L.in_game) return LA_PLAY;
   }
   return LA_NONE;
@@ -807,6 +1002,7 @@ static void hit(int x, int y, int w, int h, int i)
  * a TV) knows which ones; long generic names keep the plain line */
 static const char *nav_hint(void)
 {
+  if (!host_show_button_hints()) return NULL;
   static char line[160];
   SDL_GamepadButton choose = g_cfg.pad[0], back = g_cfg.pad[1];   /* kButtons: A, then B */
   if (host_gamepad_current() < 0 || choose == SDL_GAMEPAD_BUTTON_INVALID || back == SDL_GAMEPAD_BUTTON_INVALID)
@@ -817,98 +1013,291 @@ static const char *nav_hint(void)
   return line;
 }
 
-static void textbox(const char *desc, const char *hint)
+static uint8_t title_pixel(const uint16_t *map, int columns, int x, int y)
 {
-  int x = s_ox + 4;
-  ui_frame(x, 176, 248, 44, C_PAPER);
-  if (desc) ui_text_wrap(UI_SMALL, x + 9, 188, 230, 9, 3, desc, C_INK);
-  if (hint) ui_text(UI_SMALL, x + 9, 215, hint, C_INK_SOFT);
-  for (int j = 0; j < 3; j++) ui_hline(x + 237 + j, 211 + j, 5 - 2 * j, C_WOOD_DARK);
+  unsigned tile = map[y / 8 * columns + x / 8];
+  return titleTiles[tile * 64 + y % 8 * 8 + x % 8];
 }
 
-static void draw_main(void)
+static void title_sky(unsigned frame)
 {
-  int cx = s_ox + 128;
-  const char *title = "Harvest Moon";
-  ui_text_sh(UI_SMALL, 3, 9, "v" HM_NATIVE_VERSION, C_CREAM);
-  ui_text_big(cx - ui_text_big_w(title) / 2, 34, title, C_CREAM, C_WOOD_EDGE);
-  const char *sub = T("NATIVE EDITION");
-  ui_text_sh(UI_SMALL, cx - ui_text_w(UI_SMALL, sub) / 2, 47, sub, C_AMBER);
-  int bw = 0;
-  for (int i = 0; i < L.nitems; i++) { int w = ui_text_w(UI_BODY, L.items[i].label); if (w > bw) bw = w; }
-  bw += 34;
-  int rows = L.nitems, rh = 13;
-  int by = 54, bh = 12 + rows * rh;
-  int bx = cx - bw / 2;
-  ui_frame(bx, by, bw, bh, C_PAPER);
-  int sel = L.sel[P_MAIN];
-  bool on_banner = banner_on() && L.banner_focus;   /* the hand is down on the banner instead */
-  for (int i = 0; i < rows; i++) {
-    int ry = by + 6 + i * rh;
-    bool s = i == sel && !on_banner;
-    if (s) ui_rect(bx + 5, ry, bw - 10, rh, C_SELECT);
-    ui_text(UI_BODY, bx + 20, ry + 10, L.items[i].label, s ? C_INK : C_INK_SOFT);
-    if (s) ui_hand(bx + 7 + (int)((L.frame / 10) & 1), ry + 3);
-    hit(bx, ry, bw, rh, i);
-  }
-  /* a newer release: a small sign of its own in the free strip between the
-   * menu and the text box, with its two choices right in it */
-  if (banner_on()) {
-    char msg[48]; snprintf(msg, sizeof msg, T("New version v%s!"), L.update_ver);
-    const char *opt[2] = { T("Update"), T("Later") };
-    int mw = ui_text_w(UI_SMALL, msg), ow[2], gap = 6;
-    for (int k = 0; k < 2; k++) ow[k] = ui_text_w(UI_SMALL, opt[k]) + 20;
-    int w = 10 + mw + 10 + ow[0] + gap + ow[1] + 8, h = 22;
-    int x0 = cx - w / 2, y0 = by + bh + 5;
-    ui_frame(x0, y0, w, h, C_PAPER);
-    ui_text(UI_SMALL, x0 + 10, y0 + 14, msg, C_INK);
-    int x = x0 + 10 + mw + 10;
-    for (int k = 0; k < 2; k++) {
-      bool s = on_banner && L.banner_sel == k;
-      ui_rect(x, y0 + 5, ow[k], 12, s ? C_SELECT : C_PAPER_DARK);
-      if (s) ui_hand(x + 2 + (int)((L.frame / 10) & 1), y0 + 7);
-      ui_text(UI_SMALL, x + 14, y0 + 14, opt[k], s ? C_INK : C_INK_SOFT);
-      L.banner_hits[k] = (struct Hit){ x, y0 + 5, ow[k], 12, k };
-      x += ow[k] + gap;
+  for (int y = 0; y < g_ui_h; y++)
+    for (int x = 0; x < g_ui_w; x++) {
+      unsigned sx = (x - s_ox + frame / 2) & 511;
+      g_ui_px[y * g_ui_w + x] = titleColors[title_pixel(sky, 64, sx, y + 1)];
+    }
+}
+
+/* First 26 atlas entries are capitals, the next 26 are lowercase. */
+static int title_letter(uint32_t cp, int *mark)
+{
+  static const struct { unsigned upper; char base, mark; } accented[] = {
+    {0xC0,'A',1}, {0xC1,'A',2}, {0xC2,'A',3}, {0xC3,'A',4}, {0xC4,'A',5},
+    {0xC7,'C',6}, {0xC8,'E',1}, {0xC9,'E',2}, {0xCA,'E',3}, {0xCB,'E',5},
+    {0xCC,'I',1}, {0xCD,'I',2}, {0xCE,'I',3}, {0xCF,'I',5}, {0xD1,'N',4},
+    {0xD2,'O',1}, {0xD3,'O',2}, {0xD4,'O',3}, {0xD5,'O',4}, {0xD6,'O',5},
+    {0xD9,'U',1}, {0xDA,'U',2}, {0xDB,'U',3}, {0xDC,'U',5},
+  };
+  *mark = 0;
+  if (cp >= 'A' && cp <= 'Z') return cp - 'A';
+  if (cp >= 'a' && cp <= 'z') return cp - 'a';
+  for (unsigned i = 0; i < sizeof accented / sizeof accented[0]; i++) {
+    if (cp == accented[i].upper || cp == accented[i].upper + 32) {
+      *mark = accented[i].mark;
+      return accented[i].base - 'A';
     }
   }
-  /* the ROM in use, in the text box */
-  char line[200];
-  const char *rom = L.in_game ? host_rom() : g_cfg.rom;
-  const char *b = strrchr(rom, '/'), *b2 = strrchr(rom, '\\');
-  if (b2 > b) b = b2;
-  snprintf(line, sizeof line, "%s %s", T("ROM:"), *rom ? (b ? b + 1 : rom) : T("(none chosen)"));
-  const char *desc = !L.nitems ? ""
-                   : !on_banner ? L.items[sel].desc
-                   : L.banner_sel == 0 ? T("Opens the page of the new version in your browser, to download it.")
-                   : T("Hides this notice until the next time you open the program.");
-  textbox(desc, line);
+  return -1;
+}
+
+static void title_mark(int kind, int x, int y, uint32_t fill)
+{
+  /* Five pixel masks: grave, acute, circumflex, tilde, diaeresis; then cedilla. */
+  static const unsigned masks[][3] = {{0,0,0},{12,6,0},{6,12,0},{4,10,0},{9,22,0},{10,0,0},{4,2,12}};
+  for (int pass = 0; pass < 2; pass++) for (int row = 0; row < 3; row++) {
+    for (int col = 0; col < 5; col++) if (masks[kind][row] & (16 >> col)) {
+      if (pass) ui_px(x+col, y+row, fill);
+      else { ui_hline(x+col-1,y+row,3,titleColors[0x79]); ui_vline(x+col,y+row-1,3,titleColors[0x79]); }
+    }
+  }
+}
+
+/* Measure and draw with identical advances so accents never shift the centre. */
+int launcher_title_text(const char *label, int height, int x, int y, uint32_t fill, bool draw)
+{
+  int start = x;
+  while (*label) {
+    int mark;
+    uint32_t cp = ui_utf8_next(&label);
+    int letter = title_letter(cp, &mark);
+    if (letter < 0) {
+      int w, h;
+      const uint16_t *rows = ui_glyph_rows(cp, &w, &h);
+      if (!rows || cp == ' ') { x += 6; continue; }
+      int scaled = SDL_max(1, (w*height+h/2)/h);
+      if (draw) for (int pass=0;pass<2;pass++) {
+        for (int j=0;j<height;j++) for (int k=0;k<scaled;k++) {
+          if (!(rows[j*h/height] & (1u << (k*w/scaled)))) continue;
+          if (pass) ui_px(x+k,y+j,fill);
+          else {
+            ui_hline(x+k-1,y+j,3,titleColors[0x79]);
+            ui_vline(x+k,y+j-1,3,titleColors[0x79]);
+          }
+        }
+      }
+      x += scaled+1;
+      continue;
+    }
+    int width = letterWidth[letter], scaled = (width * height + 8) / 16;
+    if (draw) {
+      int top = height, bottom = 0;
+      for (int j = 0; j < height; j++) for (int k = 0; k < scaled; k++) {
+        int pixel = letterPixels[letterOffset[letter] + (j*16/height)*width + k*width/scaled];
+        if (pixel) {
+          ui_px(x+k,y+j,pixel == 1 ? titleColors[0x79] : fill);
+          if (j < top) top = j;
+          if (j > bottom) bottom = j;
+        }
+      }
+      if (mark) title_mark(mark,x+scaled/2-2,y+(mark == 6 ? bottom : top-3),fill);
+    }
+    x += scaled + 1;
+  }
+  return x > start ? x-start-1 : 0;
+}
+
+/* Lower part of the extended title sprite, including its lettering and rim. */
+#include "edition_sign.h"
+static void draw_edition_sign(int left,int top)
+{
+  const uint8_t *run=editionSignRuns;
+  for (int y=60;y<105;y++) {
+    for (int x=24;x<175;) {
+      int width=*run++, color=*run++;
+      if (color) ui_hline(left+x,top+y,width,titleColors[color]);
+      x+=width;
+    }
+  }
+}
+
+/* Draw the existing wooden sign once at its authored resolution; both
+ * launcher screens can then fit it to their own column without seams. */
+static void title_sign(int left, int center_y, int available, bool edition)
+{
+  static uint32_t sign[256*120];
+  uint32_t *canvas=g_ui_px;
+  int screen_w=g_ui_w, screen_h=g_ui_h;
+  memset(sign,0,sizeof sign);
+  ui_target(sign,256,120);
+  int scale=edition ? 74 : 100;
+  for (int y=0;y<(edition ? 60 : 120);y++)
+    for (int x=0;x<256*scale/100;x++) {
+      int color=title_pixel(logo,32,x*100/scale,(y*100/scale+1)%120);
+      if (color) ui_px(x,y,titleColors[color]);
+    }
+  if (edition) draw_edition_sign(0,0);
+  ui_target(canvas,screen_w,screen_h);
+  int x0=256,y0=120,x1=0,y1=0;
+  for (int y=0;y<120;y++) for (int x=0;x<256;x++) if (sign[y*256+x]) {
+    x0=SDL_min(x0,x); x1=SDL_max(x1,x);
+    y0=SDL_min(y0,y); y1=SDL_max(y1,y);
+  }
+  int sw=x1-x0+1, sh=y1-y0+1;
+  if (sw<=0 || sh<=0) return;
+  int w=SDL_min(available,200), h=w*sh/sw;
+  for (int y=0;y<h;y++) for (int x=0;x<w;x++)
+    ui_px(left+(available-w)/2+x,center_y-h/2+y,sign[(y0+y*sh/h)*256+x0+x*sw/w]);
+}
+
+/* A warm translucent wash keeps the clouds and the paused scene visible. */
+static void menu_wash(int x,int y,int w,int h,uint32_t tint,int opacity)
+{
+  for (int j=y;j<y+h;j++) for (int i=x;i<x+w;i++) {
+    uint32_t c=g_ui_px[j*g_ui_w+i];
+    unsigned rb=((c&0xff00ff)*(256-opacity)+(tint&0xff00ff)*opacity)>>8;
+    unsigned g=((c&0xff00)*(256-opacity)+(tint&0xff00)*opacity)>>8;
+    g_ui_px[j*g_ui_w+i]=0xff000000|(rb&0xff00ff)|(g&0xff00);
+  }
+}
+
+static int settings_width(void)
+{
+  return SDL_min(g_ui_w-8,344);
+}
+
+/* A one-pixel rim follows the same rounded silhouette as the translucent fill. */
+static void menu_panel(int x,int y,int w,int h,int opacity)
+{
+  static const int inset[]={5,3,2,1,1};
+  for (int row=0;row<h;row++) {
+    int edge=SDL_min(row,h-1-row);
+    int dx=edge<5 ? inset[edge] : 0;
+    int rim=edge==0 ? w-2*dx : edge<=5 ? SDL_max(1,inset[edge-1]-dx) : 1;
+    menu_wash(x+dx,y+row,w-2*dx,1,C_PAPER,opacity);
+    menu_wash(x+dx,y+row,rim,1,C_WOOD,225);
+    if (edge) menu_wash(x+w-dx-rim,y+row,rim,1,C_WOOD,225);
+  }
+}
+
+static void textbox(const char *desc,const char *hint)
+{
+  int w=settings_width(), x=(g_ui_w-w)/2;
+  menu_panel(x,176,w,44,225);
+  if (desc) ui_text_wrap(UI_SMALL,x+9,188,w-18,9,3,desc,C_INK);
+  if (hint) ui_text(UI_SMALL,x+9,215,hint,C_INK_SOFT);
+}
+
+static void draw_title_menu(void)
+{
+  int width=SDL_min(g_ui_w-14,400), left=(g_ui_w-width)/2;
+  int panel=width/2, x=left+width-panel, row_h=24;
+  int top=(g_ui_h-row_h*L.nitems)/2;
+  bool edition=L.page==P_MAIN;
+  if (!edition || g_cfg.widescreen==WIDESCREEN_OFF) {
+    int sign_w=edition ? 144 : 194;
+    int sign_h=edition ? 84 : 91;
+    int gap=edition ? 8 : 12;
+    row_h=edition ? 21 : 24;
+    panel=SDL_min(width,210);
+    x=(g_ui_w-panel)/2;
+    int group_y=(g_ui_h-sign_h-gap-row_h*L.nitems)/2;
+    title_sign((g_ui_w-sign_w)/2,group_y+sign_h/2,sign_w,edition);
+    top=group_y+sign_h+gap;
+  } else {
+    title_sign(left,g_ui_h/2,width-panel,edition);
+  }
+  for (int i=0;i<L.nitems;i++) {
+    int y=top+i*row_h;
+    bool active=!L.gear_focus && i==L.sel[L.page];
+    const char *label=L.items[i].label;
+    int font=15, text_width=launcher_title_text(label,font,0,0,0,false);
+    while (font>8 && text_width>panel-12) {
+      font--;
+      text_width=launcher_title_text(label,font,0,0,0,false);
+    }
+    int text_x=x+(panel-text_width)/2;
+    launcher_title_text(label,font,text_x,y+(row_h-font)/2,titleColors[active ? 0x29 : 0x7d],true);
+    hit(x,y,panel,row_h,i);
+  }
+}
+
+static void draw_pause_actions(void)
+{
+  int widths[48];
+  bool vertical = g_cfg.widescreen == WIDESCREEN_OFF;
+  int widest = 0;
+  for (int i=0;i<L.nitems;i++) {
+    widths[i]=ui_text_w(UI_SMALL,L.items[i].label)+14;
+    widest=SDL_max(widest,widths[i]);
+  }
+  int row_h=21, x=4, y=1, list_width=0;
+  if (vertical) {
+    list_width=SDL_min(g_ui_w-24,SDL_max(120,widest));
+    x=(g_ui_w-list_width)/2;
+    y=SDL_max(6,(g_ui_h-54-L.nitems*row_h)/2);
+    menu_panel(x-4,y-4,list_width+8,L.nitems*row_h+8,238);
+  } else {
+    /* Wrap complete actions on a narrow viewport so touch users can always
+     * see and activate every entry, including resume and quit. */
+    int rows=1, used=0, available=g_ui_w-8;
+    for (int i=0;i<L.nitems;i++) {
+      if (used && used+widths[i]>available) { rows++; used=0; }
+      used+=widths[i];
+    }
+    int bottom=rows*row_h+3;
+    menu_wash(0,0,g_ui_w,bottom,C_PAPER,238);
+    ui_hline(0,bottom-1,g_ui_w,C_WOOD);
+  }
+  for (int i=0;i<L.nitems;i++) {
+    int w=vertical ? list_width : widths[i];
+    if (!vertical && x>4 && x+w>g_ui_w-4) { x=4; y+=row_h; }
+    bool active=i==L.sel[P_MAIN];
+    if (active) {
+      static const int inset[]={4,2,1,1};
+      for (int row=0;row<row_h;row++) {
+        int edge=SDL_min(row,row_h-1-row);
+        int dx=edge<4 ? inset[edge] : 0;
+        int rim=edge==0 ? w-2*dx : edge<=4 ? SDL_max(1,inset[edge-1]-dx) : 1;
+        ui_hline(x+dx,y+row,w-2*dx,C_GOLD_DARK);
+        if (edge) ui_hline(x+dx+rim,y+row,w-2*(dx+rim),C_SELECT);
+      }
+    }
+    if (vertical) ui_text(UI_SMALL,x+8,y+13,L.items[i].label,C_INK);
+    else ui_text_c(UI_SMALL,x+w/2,y+13,L.items[i].label,C_INK);
+    hit(x,y,w,row_h,i);
+    if (vertical) y+=row_h;
+    else x+=w;
+  }
+  int w=SDL_min(g_ui_w-16,290), left=(g_ui_w-w)/2;
+  const char *desc=L.items[L.sel[P_MAIN]].desc;
+  int lines=ui_text_w(UI_SMALL,desc)/(w-14)+1;
+  int h=SDL_clamp(lines+1,2,4)*9+8, top=g_ui_h-h-6;
+  menu_panel(left,top,w,h,212);
+  ui_text_wrap(UI_SMALL,left+7,top+12,w-14,9,4,desc,C_INK);
 }
 
 static void draw_header(const char *title, int tabs, const char *const *names)
 {
-  int x = s_ox + 4;
-  ui_frame(x, 2, 248, 24, C_WOOD);
-  ui_text_sh(UI_BODY, x + 124 - ui_text_w(UI_BODY, title) / 2, 18, title, C_CREAM);
-  L.ntabhits = 0;
-  if (!tabs) return;
-  int tx = x + 4;
-  for (int t = 0; t < tabs; t++) {
-    const char *name = names[t];
-    int w = ui_text_w(UI_SMALL, name) + 12;
-    if (t < 4) { L.tabhits[t] = (struct Hit){ tx, 26, w, 12, t }; L.ntabhits = t + 1; }
-    bool on = t == L.tab[L.page];
-    int y = on ? 26 : 28;
-    ui_rect(tx + 1, y, w - 2, 38 - y, C_WOOD_EDGE);
-    ui_rect(tx, y + 1, w, 37 - y, C_WOOD_EDGE);
-    ui_rect(tx + 1, y + 1, w - 2, 37 - y, on ? C_PAPER : C_WOOD);
-    ui_hline(tx + 2, y + 1, w - 4, on ? C_CREAM : C_WOOD_LIGHT);
-    if (on) ui_text(UI_SMALL, tx + 6, y + 9, name, C_INK);
-    else ui_text_sh(UI_SMALL, tx + 6, y + 9, name, C_CREAM);
-    tx += w + 2;
+  int w=settings_width(), x=(g_ui_w-w)/2;
+  menu_panel(x,2,w,tabs ? 36 : 24,230);
+  ui_text(UI_BODY,x+10,18,title,C_INK);
+  L.ntabhits=0;
+  int tx=x+6;
+  for (int t=0;t<tabs;t++) {
+    int tw=ui_text_w(UI_SMALL,names[t])+13;
+    bool active=t==L.tab[L.page];
+    L.tabhits[L.ntabhits++]=(struct Hit){tx,21,tw,16,t};
+    if (active) {
+      menu_wash(tx,21,tw,15,C_SELECT,235);
+      ui_hline(tx+2,35,tw-4,C_GOLD_DARK);
+    }
+    ui_text_c(UI_SMALL,tx+tw/2,31,names[t],C_INK);
+    tx+=tw;
   }
-  const char *h = T("L / R  tabs");
-  ui_text_sh(UI_SMALL, x + 244 - ui_text_w(UI_SMALL, h), 35, h, C_CREAM);
+  if (tabs && host_show_button_hints()) {
+    const char *hint=T("L / R  tabs");
+    if (tx+ui_text_w(UI_SMALL,hint)+8<x+w) ui_text_r(UI_SMALL,x+w-8,31,hint,C_INK_SOFT);
+  }
 }
 
 static void draw_value(const Item *it, int rx, int ry, bool sel)
@@ -918,7 +1307,12 @@ static void draw_value(const Item *it, int rx, int ry, bool sel)
   case K_TOGGLE: ui_switch(rx - 20, ry + 3, get_value(it->id)); return;
   case K_SLIDER: {
     int v = get_value(it->id);
-    char t[16]; snprintf(t, sizeof t, "%d%%", v * 10);
+    if (it->id==V_TOOL_ID) { ui_text_r(UI_SMALL,rx,ry+10,tool_name(v),ink); return; }
+    if (it->id==V_YEAR || it->id==V_DATE || it->id==V_HOUR) {
+      char number[16]; snprintf(number,sizeof number,it->id==V_HOUR ? "%d:00" : "%d",v+(it->id==V_HOUR ? 6 : 1));
+      ui_text_r(UI_SMALL,rx,ry+10,number,ink); return;
+    }
+    char t[16]; snprintf(t, sizeof t, "%d%%", (it->id==V_SIZE ? 50 : 0)+v*10);
     ui_text_r(UI_SMALL, rx, ry + 10, t, ink);
     ui_bar(rx - 74, ry + 5, 52, v, it->n);
     return;
@@ -942,8 +1336,8 @@ static void draw_value(const Item *it, int rx, int ry, bool sel)
     if (sel && it->n > 1) {
       /* the arrows either side */
       int ax = rx - 12 - w;
-      for (int j = 0; j < 3; j++) ui_vline(ax - j, ry + 5 + j, 5 - 2 * j, C_WOOD_DARK);
-      for (int j = 0; j < 3; j++) ui_vline(rx - 4 + j, ry + 5 + j, 5 - 2 * j, C_WOOD_DARK);
+      for (int j = 0; j < 3; j++) ui_vline(ax - j, ry + 5 + j, 5 - 2 * j, C_GOLD_DARK);
+      for (int j = 0; j < 3; j++) ui_vline(rx - 4 + j, ry + 5 + j, 5 - 2 * j, C_GOLD_DARK);
     }
     return;
   }
@@ -951,16 +1345,16 @@ static void draw_value(const Item *it, int rx, int ry, bool sel)
     if (!it->value[0]) return;
     int f = ui_text_w(UI_BODY, it->value) > 110 ? UI_SMALL : UI_BODY;
     if (it->lit) ui_rect(rx - ui_text_w(f, it->value) - 3, ry + 1, ui_text_w(f, it->value) + 5, 12, C_GOLD);
-    ui_text_r(f, rx, ry + 10, it->value, it->kind == K_ACTION && L.page == P_GAMES ? C_GREEN_DARK : ink);
+    ui_text_r(f, rx, ry + 10, it->value, it->lit ? C_INK : ink);
   }
   }
 }
 
 static void draw_list(int top)
 {
-  int x = s_ox + 4, w = 248, h = 174 - top;
-  ui_frame(x, top, w, h, C_PAPER);
-  int rh = 14, vis = (h - 10) / rh;
+  int w=settings_width(), x=(g_ui_w-w)/2, h=174-top;
+  menu_panel(x,top,w,h,232);
+  int rh=SETTINGS_ROW_HEIGHT, vis=(h-10)/rh;
   int *sel = &L.sel[L.page], *scroll = &L.scroll[L.page];
   if (*sel < *scroll) *scroll = *sel;
   if (*sel >= *scroll + vis) *scroll = *sel - vis + 1;
@@ -971,34 +1365,67 @@ static void draw_list(int top)
     Item *it = &L.items[i];
     int ry = top + 5 + k * rh;
     bool s = i == *sel;
-    if (s) ui_rect(x + 5, ry, w - 10, rh, C_SELECT);
-    if (s) ui_hand(x + 7 + (int)((L.frame / 10) & 1), ry + 4);
-    int lx = x + 19;
+    if (s) {
+      menu_wash(x+4,ry,w-10,rh-1,C_SELECT,235);
+      ui_rect(x+4,ry+2,2,rh-5,C_GOLD_DARK);
+    } else ui_hline(x+9,ry+rh-1,w-18,C_PAPER_LINE);
+    int lx=x+10;
+    ry+=2;
     if (it->mark) {
       ui_rect(lx, ry + 4, 6, 6, C_WOOD_EDGE);
       ui_rect(lx + 1, ry + 5, 4, 4, it->mark);
       lx += 9;
     }
     const char *label = it->label;
-    char buf[64];
-    if (!label && L.page == P_STATES) { snprintf(buf, sizeof buf, "%s %s", T("Slot"), kSlotLabels[i + 1]); label = buf; }
-    int lf = UI_BODY;
-    int room = 236 - (lx - x) - (it->kind == K_TOGGLE ? 26 : it->kind == K_ACTION && !it->value[0] ? 0 : 70);
-    if (ui_text_w(UI_BODY, label) > room) lf = UI_SMALL;
-    ui_text(lf, lx, ry + 10 + (lf == UI_SMALL ? -1 : 0), label, it->dim ? C_INK_SOFT : C_INK);
-    draw_value(it, x + 238, ry, s);
-    hit(x, ry, w, rh, i);
+    int lf=UI_BODY;
+    int reserve=it->kind==K_CHOICE ? 125 : it->kind==K_SLIDER ? 91 :
+                it->kind==K_TOGGLE ? 28 : it->value[0] ? ui_text_w(UI_SMALL,it->value)+20 : 0;
+    if (ui_text_w(lf,label)>w-(lx-x)-reserve-10) lf=UI_SMALL;
+    ui_text(lf,lx,ry+10,label,it->dim ? C_INK_SOFT : C_INK);
+    draw_value(it,x+w-11,ry,s);
+    hit(x,ry-2,w,rh,i);
   }
-  /* more above / below */
-  if (*scroll > 0) for (int j = 0; j < 3; j++) ui_hline(x + 122 - j, top + 3 + j, 1 + 2 * j, C_WOOD_DARK);
-  if (*scroll + vis < L.nitems) for (int j = 0; j < 3; j++) ui_hline(x + 122 - j, top + h - 4 - j, 1 + 2 * j, C_WOOD_DARK);
+  if (L.nitems>vis) {
+    int track=h-12, thumb=SDL_max(5,track*vis/L.nitems);
+    int offset=(track-thumb)*(*scroll)/(L.nitems-vis);
+    ui_vline(x+w-4,top+6,track,C_PAPER_LINE);
+    ui_vline(x+w-4,top+6+offset,thumb,C_WOOD);
+  }
+}
+
+static void draw_state_slots(void)
+{
+  int w=settings_width(), x=(g_ui_w-w)/2, selected = L.sel[P_STATES];
+  int first = SDL_clamp(L.scroll[P_STATES], selected - 1, selected);
+  first = L.scroll[P_STATES] = SDL_clamp(first, 0, 8);
+  for (int row = 0; row < 2; row++) {
+    int i = first + row, y = 39 + row * 67;
+    const Item *item = &L.items[i];
+    bool active = i == selected;
+    menu_panel(x,y,w,65,active ? 242 : 212);
+    if (active) ui_vline(x+2,y+6,53,C_GOLD_DARK);
+    ui_rect(x + 5, y + 5, 96, 54, C_PAPER_DARK);
+    if (!slot_picture_status[i])
+      slot_picture_status[i] = host_state_preview(i + 1, slot_pictures[i]) ? 1 : -1;
+    if (slot_picture_status[i] == 1) {
+      ui_image(x+5,y+5,slot_pictures[i],STATE_PREVIEW_W,STATE_PREVIEW_H);
+    } else {
+      ui_text_c(UI_SMALL, x+53, y+33, T("No preview"), C_INK);
+    }
+    char label[64];
+    snprintf(label, sizeof label, "%s %d", T("Slot"), i+1);
+    ui_text(UI_BODY, x+109, y+25, label, C_INK);
+    ui_text(UI_SMALL, x+109, y+42, item->value, C_INK_SOFT);
+    if (active) ui_hand(x+w-23,y+25);
+    hit(x,y,w,65,i);
+  }
 }
 
 static void draw_wait(void)
 {
   int x = s_ox + 24, y = 78, w = 208, h = 52;
   ui_dim(0, 0, g_ui_w, 176, 1);
-  ui_frame(x, y, w, h, C_PAPER);
+  menu_panel(x,y,w,h,249);
   char t[128];
   snprintf(t, sizeof t, L.wait == 1 ? T("Press a key for %s") : T("Press a gamepad button for %s"), T(kButtons[L.wait_i].label));
   ui_text_c(UI_BODY, x + w / 2, y + 22, t, C_INK);
@@ -1010,7 +1437,7 @@ static void draw_confirm(void)
 {
   int x = s_ox + 28, y = 70, w = 200, h = 66;
   ui_dim(0, 0, g_ui_w, g_ui_h, 1);
-  ui_frame(x, y, w, h, C_PAPER);
+  menu_panel(x,y,w,h,249);
   const char *q = L.confirm == A_RESET ? T("Restart the game?")
                 : L.confirm == A_QUIT ? T("Quit the game?")
                 : T("Play this other ROM? The game starts again.");
@@ -1027,133 +1454,97 @@ static void draw_confirm(void)
   }
 }
 
-/* same "longest run of whole words" rule ui_text_wrap() draws by, but
- * counting instead of drawing, word by word through the public ui_text_w()
- * rather than ui.c's own glyph table: how many lines `t` would take at
- * pixel width `w`. */
-static int wrap_count(const char *t, int w)
+static void draw_navigation(int width,bool close)
 {
-  int lines = 0;
-  while (*t) {
-    const char *p = t;
-    int width = 0;
-    while (*p && *p != '\n') {
-      const char *q = p;
-      while (*q && *q != ' ' && *q != '\n') q++;
-      size_t wl = (size_t)(q - p);
-      char word[128]; if (wl >= sizeof word) wl = sizeof word - 1;
-      memcpy(word, p, wl); word[wl] = 0;
-      int piece = ui_text_w(UI_SMALL, word) + (p != t ? ui_text_w(UI_SMALL, " ") : 0);
-      if (width + piece > w && p != t) break;
-      width += piece;
-      p = (*q == ' ') ? q + 1 : q;   /* always takes at least the first word, however wide */
+  if (!MOBILE_MENU) return;
+  int x=width-25;
+  menu_panel(x,3,22,18,245);
+  if (close) ui_text_c(UI_BODY,x+11,16,"X",C_INK);
+  else {
+    ui_hline(x+6,11,11,C_INK);
+    for (int i=0;i<5;i++) {
+      ui_px(x+6+i,11-i,C_INK);
+      ui_px(x+6+i,11+i,C_INK);
     }
-    lines++;
-    t = p;
-    while (*t == '\n') t++;
   }
-  return lines;
-}
-
-/* whatsnew_pending() hands back every bullet CHANGELOG.md lists for this
- * version; a release with more than a handful doesn't fit the fixed box
- * (there's no scrolling here). Trim it at a whole bullet -- never mid-
- * sentence the way the plain max-lines cap in ui_text_wrap() would -- and
- * say so, rather than silently dropping the rest of the list. */
-static void whatsnew_fit(char *text, size_t cap, int w, int max_lines)
-{
-  if (wrap_count(text, w) <= max_lines) return;
-  const char *more = T("...and more -- see CHANGELOG.md.");
-  int budget = max_lines - wrap_count(more, w);
-  if (budget < 1) budget = 1;
-  size_t keep = 0, n = strlen(text);
-  while (keep < n) {
-    size_t next = keep;
-    do { next++; } while (next < n && !(text[next - 1] == '\n' && text[next] == '-' && text[next + 1] == ' '));
-    if (next >= n) next = n;
-    char saved = text[next]; text[next] = 0;
-    int lines = wrap_count(text, w);
-    text[next] = saved;
-    if (lines > budget) break;
-    keep = next;
-  }
-  if (keep == 0) keep = n;   /* even the first bullet alone is too long: show it anyway */
-  if (keep < n) {
-    while (keep > 0 && text[keep - 1] == '\n') keep--;
-    size_t room = cap - 1 - keep;
-    snprintf(text + keep, room + 1, "\n%s", more);
-  }
-}
-
-static void draw_whatsnew(void)
-{
-  int x = s_ox + 14, y = 20, w = 228, h = 184;
-  ui_dim(0, 0, g_ui_w, g_ui_h, 1);
-  ui_frame(x, y, w, h, C_PAPER);
-  char title[40]; snprintf(title, sizeof title, T("What's new in v%s"), L.whatsnew_ver);
-  ui_text_c(UI_BODY, x + w / 2, y + 16, title, C_INK);
-  ui_text_wrap(UI_SMALL, x + 10, y + 32, w - 20, 10, 13, L.whatsnew_text, C_INK);
-  const char *ok = T("OK");
-  int bw = ui_text_w(UI_BODY, ok) + 34;         /* wide enough for the hand and a translated label ("Aceptar", not just "OK") */
-  int ox = x + w / 2 - bw / 2, oy = y + h - 20;
-  ui_rect(ox, oy, bw, 14, C_SELECT);
-  ui_hand(ox + 7 + (int)((L.frame / 10) & 1), oy + 4);
-  ui_text_c(UI_BODY, ox + bw / 2 + 5, oy + 11, ok, C_INK);
-  L.whatsnew_ok = (struct Hit){ ox, oy, bw, 14, 0 };
 }
 
 void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t frame)
 {
   ui_target(dst, w, h);
+  L.screen_width=w;
   s_ox = (w - 256) / 2;
   if (game) {
     memcpy(dst, game, (size_t)w * h * 4);
-    ui_dim(0, 0, w, h, 1);
+    if (L.page!=P_MAIN || L.wait || L.confirm) ui_dim(0, 0, w, h, 1);
   } else {
-    ui_scene(frame);
+    title_sky(frame);
   }
   L.nhits = 0; L.ntabhits = 0;
+  if (L.positioning) {
+    static uint32_t canvas[720*224];
+    int ww=w,wh=224;
+    SDL_Window *window=SDL_GetKeyboardFocus();
+    if (window) SDL_GetWindowSize(window,&ww,&wh);
+    int vw=SDL_clamp(wh>0 ? ww*224/wh : w,256,720);
+    L.preview_width=vw;
+    int pw=SDL_min(w-8,vw*154/224), ph=pw*224/vw;
+    L.preview=(SDL_Rect){(w-pw)/2,26+(154-ph)/2,pw,ph};
+    SDL_Rect p=L.preview;
+    ui_frame(p.x-3,p.y-3,p.w+6,p.h+6,C_PAPER);
+    ui_target(canvas,vw,224);
+    ui_checker();
+    touch_preview(vw,L.control);
+    ui_target(dst,w,h);
+    for (int y=0;y<ph;y++)
+      for (int x=0;x<pw;x++) ui_px(p.x+x,p.y+y,canvas[y*224/ph*vw+x*vw/pw]);
+    ui_text_c(UI_SMALL,w/2,14,L.edit_mode==EDIT_MOVE ? T("Drag a button to move it.") : L.edit_mode==EDIT_SIZE ? T("Drag or pinch to resize.") : T("Drag left or right to change opacity."),C_CREAM);
+    int left=(w-250)/2;
+    ui_frame(left,184,58,34,L.edit_mode==EDIT_MOVE ? C_SELECT : C_PAPER);
+    ui_text_c(UI_SMALL,left+29,204,T("Move"),C_INK);
+    for (int i=0;i<2;i++) {
+      int x=left+62+94*i;
+      ui_frame(x,184,92,34,L.edit_mode==i+1 ? C_SELECT : C_PAPER);
+      ui_text_c(UI_SMALL,x+46,197,i ? T("Opacity") : T("Button size"),C_INK);
+      char value[20];
+      snprintf(value,sizeof value,"%d%%",i ? 100-touch_placement(&g_cfg,L.control)->transparency : touch_placement(&g_cfg,L.control)->size);
+      ui_text_c(UI_SMALL,x+46,211,value,C_INK);
+      ui_text(UI_BODY,x+8,212,"-",C_INK);
+      ui_text(UI_BODY,x+77,212,"+",C_INK);
+    }
+    draw_navigation(w,false);
+    return;
+  }
   build();
   if (L.sel[L.page] >= L.nitems) L.sel[L.page] = L.nitems ? L.nitems - 1 : 0;
   const char *hint = nav_hint();
   switch (L.page) {
-  case P_MAIN: draw_main(); break;
-  case P_GAMES: {
-    draw_header(T("Choose your ROM"), 0, NULL);
-    draw_list(28);
-    const Item *it = L.nitems ? &L.items[L.sel[P_GAMES]] : NULL;
-    if (it && it->id >= A_GAME) {
-      Game *g = &L.games[it->id - A_GAME];
-      char d[1400];
-      if (g->verdict == -2) snprintf(d, sizeof d, "%s\n%s", verdict_text(g->verdict), g->path);
-      else snprintf(d, sizeof d, "%s\n\"%s\"  ·  %u KB  ·  CRC %08X\n%s", verdict_text(g->verdict), g->title,
-                    (unsigned)(g->size / 1024), (unsigned)g->crc, g->path);
-      textbox(d, hint);
-    } else textbox(it && it->id == A_QUIT ? it->desc
-                   : T("First time: choose your own copy of Harvest Moon (USA). It is checked and remembered; next time the game opens with it."), hint);
+  case P_MAIN:
+    if (L.in_game || L.from_rom_picker) draw_pause_actions();
+    else draw_title_menu();
     break;
-  }
+  case P_GAMES: draw_title_menu(); break;
   case P_OPTIONS: draw_header(T("Options"), 0, NULL); draw_list(28); break;
   case P_CONTROLS: {
-    const char *tabs[3] = { T("Keyboard"), T("Gamepad"), T("Touch") };
-    draw_header(T("Controls"), 3, tabs);
+#ifdef SDL_PLATFORM_ANDROID
+    const char *tabs[] = { T("Touch"), T("Gamepad") };
+#else
+    const char *tabs[] = { T("Keyboard"), T("Gamepad"), T("Touch") };
+#endif
+    draw_header(T("Controls"), page_tabs(P_CONTROLS), tabs);
     draw_list(38);
     break;
   }
   case P_MODS: {
-    const char *tabs[2] = { T("Quality of life"), T("Cheats") };
-    draw_header(T("Improvements"), 2, tabs);
+    const char *tabs[3] = { T("Quality of life"), T("Cheats"), T("Mods") };
+    draw_header(T("Improvements"), 3, tabs);
     draw_list(38);
     break;
   }
-  case P_PACKS:
-    draw_header(T("Mods"), 0, NULL);
-    draw_list(28);
-    break;
   case P_STATES: {
     const char *tabs[2] = { T("Save"), T("Load") };
     draw_header(T("Save states"), 2, tabs);
-    draw_list(38);
+    draw_state_slots();
     break;
   }
   }
@@ -1163,5 +1554,7 @@ void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t f
   }
   if (L.wait) draw_wait();
   if (L.confirm) draw_confirm();
-  if (L.whatsnew) draw_whatsnew();
+  if (!L.in_game && (!MOBILE_MENU && L.page==P_GAMES) && !L.wait && !L.confirm) mods_title_badge(21,false,L.gear_focus);
+  if (L.page!=P_MAIN || L.wait || L.confirm) draw_navigation(w,!L.wait && !L.confirm && (L.page==P_MAIN || (L.page==P_GAMES && !have_rom())));
+
 }

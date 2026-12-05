@@ -52,6 +52,8 @@ static void mark(uint8_t px[16][8], char kind, bool dotless)
   if (t < 0) t = 0;
   switch (kind) {
   case 'a': px[t][4] = px[t][5] = 3; px[t + 1][3] = px[t + 1][4] = 3; break;
+  case '^': px[t][4] = px[t + 1][3] = px[t + 1][5] = 3; break;
+  case ',': px[15][3] = px[15][4] = 3; break;
   case 'g': px[t][2] = px[t][3] = 3; px[t + 1][3] = px[t + 1][4] = 3; break;
   case 'd': px[t + 1][2] = px[t + 1][5] = 3; break;
   case 't': px[t][2] = px[t][3] = px[t][6] = 3; px[t + 1][1] = px[t + 1][4] = px[t + 1][5] = 3; break;
@@ -87,6 +89,8 @@ static bool next_glyph(const char **s, uint8_t px[16][8])
   for (size_t i = 0; i < sizeof kPunct / sizeof kPunct[0]; i++)
     if (c == kPunct[i].c) { glyph(kPunct[i].code, px); return true; }
   static const struct { uint32_t c; char base, kind; } kMarked[] = {
+    { 0xE3, 'a', 't' }, { 0xF5, 'o', 't' }, { 0xE2, 'a', '^' }, { 0xEA, 'e', '^' }, { 0xF4, 'o', '^' }, { 0xE7, 'c', ',' },
+    { 0xC3, 'A', 't' }, { 0xD5, 'O', 't' }, { 0xC2, 'A', '^' }, { 0xCA, 'E', '^' }, { 0xD4, 'O', '^' }, { 0xC7, 'C', ',' },
     { 0xE1, 'a', 'a' }, { 0xE9, 'e', 'a' }, { 0xED, 'i', 'a' }, { 0xF3, 'o', 'a' }, { 0xFA, 'u', 'a' },
     { 0xE0, 'a', 'g' }, { 0xE8, 'e', 'g' }, { 0xEC, 'i', 'g' }, { 0xF2, 'o', 'g' }, { 0xF9, 'u', 'g' },
     { 0xFC, 'u', 'd' }, { 0xF1, 'n', 't' },
@@ -101,7 +105,14 @@ static bool next_glyph(const char **s, uint8_t px[16][8])
     }
   if (c == 0xBF) { glyph(0x37, px); turn(px); return true; }   /* ¿ */
   if (c == 0xA1) { glyph(0x35, px); turn(px); return true; }   /* ¡ */
-  return false;                                                /* a space, or a letter it has not */
+  int w, h;
+  const uint16_t *rows = ui_glyph_rows(c, &w, &h);
+  if (!rows || c == ' ') return false;
+  memset(px, 0, 16 * 8);
+  for (int y = 0; y < 16; y++)
+    for (int x = 0; x < 8; x++)
+      if (rows[y*h/16] & (1u << (x*w/8))) px[y][x] = 3;
+  return true;
 }
 
 int gamefont_width(const char *s)

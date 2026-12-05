@@ -17,6 +17,14 @@ int g_ui_w, g_ui_h;
 
 void ui_target(uint32_t *px, int w, int h) { g_ui_px = px; g_ui_w = w; g_ui_h = h; }
 
+void ui_badge(int cx, int cy, uint32_t edge, uint32_t fill)
+{
+  for (int y=-12; y<=12; y++) for (int x=-12; x<=12; x++) {
+    int r = x*x+y*y;
+    if (r <= 144) ui_px(cx+x,cy+y,r > 121 ? edge : fill);
+  }
+}
+
 void ui_rect(int x, int y, int w, int h, uint32_t c)
 {
   if (!(c >> 24)) return;
@@ -92,7 +100,7 @@ void ui_hand(int x, int y)
       else if (hand[j][i] == 'c') ui_px(x + i, y + j, C_CREAM);
 }
 
-void ui_heart(int x, int y, uint32_t fill, bool full)
+void ui_heart_pixels(int x, int y, uint32_t fill, uint32_t outline, uint32_t shine)
 {
   static const char *art[6] = { ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..." };
   for (int j = 0; j < 6; j++)
@@ -100,9 +108,14 @@ void ui_heart(int x, int y, uint32_t fill, bool full)
       if (art[j][i] != '#') continue;
       bool edge = j == 0 || i == 0 || i == 6 || art[j - 1][i] != '#' || (j < 5 && art[j + 1][i] != '#') ||
                   art[j][i - 1] != '#' || art[j][i + 1] != '#';
-      ui_px(x + i, y + j, edge ? C_WOOD_EDGE : (full ? fill : C_PAPER_DARK));
+      ui_px(x + i, y + j, edge ? outline : fill);
     }
-  if (full) ui_px(x + 2, y + 1, C_CREAM);
+  if (shine) ui_px(x + 2, y + 1, shine);
+}
+
+void ui_heart(int x, int y, uint32_t fill, bool full)
+{
+  ui_heart_pixels(x, y, full ? fill : C_PAPER_DARK, C_WOOD_EDGE, full ? C_CREAM : 0);
 }
 
 void ui_checker(void)
@@ -151,6 +164,13 @@ static const HmPixGlyph *glyph(const HmPixFont *f, uint32_t cp)
   for (int i = 0; i < f->n; i++) if (f->g[i].cp == cp) return &f->g[i];
   for (int i = 0; i < f->n; i++) if (f->g[i].cp == '?') return &f->g[i];
   return &f->g[0];
+}
+const uint16_t *ui_glyph_rows(uint32_t cp, int *width, int *height)
+{
+  const HmPixGlyph *g = glyph(&kPix_body, cp);
+  *width = g->adv;
+  *height = kPix_body.h;
+  return g->cp == cp ? kPix_body.rows + g->off : NULL;
 }
 int ui_text_w(int fi, const char *t)
 {
@@ -334,4 +354,45 @@ void ui_scene(uint32_t t)
     if (open) { ui_px(x - 1, y - 1, col); ui_px(x + 1, y - 1, col); ui_px(x - 1, y, col); ui_px(x + 1, y, col); }
     else { ui_px(x, y - 1, col); ui_px(x, y - 2, col); }
   }
+}
+
+/* Filter "Smooth": Scale2x (EPX) twice, so 4 times the picture with its
+ * diagonals rounded and its edges kept sharp (no blur across a colour
+ * change), then a soft scale to the screen. */
+void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
+{
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      uint32_t p = src[y * w + x];
+      uint32_t a = y > 0 ? src[(y - 1) * w + x] : p, d = y < h - 1 ? src[(y + 1) * w + x] : p;
+      uint32_t c = x > 0 ? src[y * w + x - 1] : p, b = x < w - 1 ? src[y * w + x + 1] : p;
+      uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
+      if (a != d && c != b) {
+        if (c == a) e0 = c;
+        if (a == b) e1 = b;
+        if (c == d) e2 = c;
+        if (d == b) e3 = b;
+      }
+      uint32_t *o = dst + (size_t)(2 * y) * (2 * w) + 2 * x;
+      o[0] = e0; o[1] = e1; o[2 * w] = e2; o[2 * w + 1] = e3;
+    }
+}
+
+uint32_t ui_over(uint32_t src,uint32_t dst,unsigned alpha)
+{
+  unsigned back=(dst>>24)*(255-alpha)/255, out=alpha+back;
+  if (!out) return 0;
+  uint32_t color=out<<24;
+  for (int shift=0;shift<=16;shift+=8)
+    color|=((((src>>shift)&255)*alpha+((dst>>shift)&255)*back)/out)<<shift;
+  return color;
+}
+
+uint32_t ui_green_pixel(uint32_t c,int x,int y)
+{
+  static const uint32_t shade[4] = { 0x0F380F, 0x306230, 0x8BAC0F, 0x9BBC0F };
+  static const uint8_t bayer[4] = { 0, 8, 12, 4 };
+  int l = (int)(((c >> 16 & 255)*30 + (c >> 8 & 255)*59 + (c & 255)*11)/100);
+  int v = (l*3 + bayer[(x&1) | (y&1)<<1]*3)/255;
+  return (c & 0xff000000u) | shade[v > 3 ? 3 : v];
 }

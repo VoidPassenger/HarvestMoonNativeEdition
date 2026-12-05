@@ -195,6 +195,48 @@ static void count_step(uint8_t *ram, HmRegs *r)
   wr8(ram, r, HM_STEP_COUNT, 0);
 }
 
+/* Stretch only the clear approaches to the side exits. Keep coordinates
+ * used for door lookup and collision within the original map. */
+static int road_margin, road_fraction, road_last_x;
+void hm_crossroads_width(int margin)
+{
+  if (road_margin!=margin || !margin) road_fraction=0;
+  road_margin=margin;
+}
+static int road_x(int x)
+{
+  int side=x<64 ? x-64 : x>192 ? x-192 : 0;
+  if (side < -32) side=-32;
+  if (side > 32) side=32;
+  return x+side*road_margin/32;
+}
+int hm_crossroads_world_x(int display_x)
+{
+  if (!road_margin) return display_x;
+  int lo=display_x-road_margin, hi=display_x+road_margin;
+  while (lo<hi) {
+    int mid=lo+(hi-lo+1)/2;
+    if (road_x(mid)<=display_x) lo=mid;
+    else hi=mid-1;
+  }
+  return lo;
+}
+int hm_crossroads_display_x(int x,int player_x)
+{
+  if (!road_margin) return x;
+  int fine=(x==player_x && player_x==road_last_x) ? road_fraction : 0;
+  return road_x(x)+fine;
+}
+static int road_move(int x,int distance)
+{
+  int target=hm_crossroads_display_x(x,x)+distance;
+  while (road_x(x)>target) x--;
+  while (road_x(x+1)<=target) x++;
+  road_fraction=target-road_x(x);
+  road_last_x=x;
+  return x;
+}
+
 void hm_MovePlayer(uint8_t *ram, HmRegs *r)
 {
   animate(ram, r, 0xCB77);
@@ -287,6 +329,7 @@ void hm_MovePlayer(uint8_t *ram, HmRegs *r)
     uint16_t pos = dp16(ram, r, coord), step = dp16(ram, r, STEP_SIZE);
     if (dir->minus) { r->c = pos >= step; r->a = (uint16_t)(pos - step); }
     else { uint32_t s = (uint32_t)pos + step; r->c = s > 0xFFFF; r->a = (uint16_t)s; }
+    if (road_margin && !dir->y_axis) r->a=(uint16_t)road_move(pos,dir->minus ? -(int)step : step);
     set_dp16(ram, r, coord, r->a);
     jsl(ram, r, dir->at_camera, 0x80, hm_PlaceCameraOnMapEntry);
     jsl(ram, r, dir->at_scroll, 0x80, dir->scroll);
@@ -854,6 +897,12 @@ void hm_PlayerState_08_Eat(uint8_t *ram, HmRegs *r)
   }
   r->c = item >= 8;
   if (item != 8) {
+    set_action(ram, r, 0);
+    state_off(ram, r, 0x0002);
+    END(ram, r);
+    return;
+  }
+  if (hm_bus_rd8(ram, WRAM_LONG(HM_POWER_BERRIES)) >= 10) {
     set_action(ram, r, 0);
     state_off(ram, r, 0x0002);
     END(ram, r);

@@ -1,6 +1,26 @@
-# HarvestMoonSnesDecomp — Harvest Moon (SNES) reescrito en C
+# Harvest Moon: Native Edition
 
-[English](README.md) · **Español**
+[English](README.md) · **Español** · [Português do Brasil](README.pt-BR.md)
+
+**Native Edition es un fork independiente de [HarvestMoonSnesDecomp](https://github.com/RodoLy/HarvestMoonSnesDecomp)**, la reimplementación en C de Harvest Moon para SNES.
+
+> [!IMPORTANT]
+> Si encuentras un error en Native Edition, comunícaselo al responsable de este fork. No abras una incidencia en el proyecto original por un fallo de esta edición. Indica la plataforma, la escena y los pasos para reproducirlo.
+
+## Novedades de Native Edition
+
+En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués de Brasil, francés, alemán o ruso para los menús, el inventario y las indicaciones. Los diálogos originales usan el idioma de la ROM.
+
+- **Pantalla y cámara.** Elige 4:3, 16:9 o anchura sin límite. El camino de la introducción, el cruce de tres caminos y el mirador de la montaña amplían el paisaje a ambos lados. En el cruce, las salidas llegan al borde visible y el camión conserva su velocidad. Se corrigieron arbustos recortados, vallas, vegetación bajo la lluvia y transiciones. El zoom sigue al personaje al 100, 125, 150 o 200 %. Los diálogos conservan su tamaño y quedan centrados incluso junto al borde.
+- **Controles táctiles.** Los botones contextuales muestran acciones como hablar, entregar algo, pescar, leer un diario o entrar y salir de las aguas termales. Al comprar, el signo **$** da paso a **✓** para confirmar. Toca el diálogo mientras aparece para mostrar la página completa. Puedes usar la palanca analógica, la cruceta circular o los botones clásicos. En Android puedes activar **Toca para caminar**. La cruceta reaparece cuando hay que elegir una respuesta.
+- **Diseño de los controles.** Arrastra para mover, pellizca para cambiar el tamaño y ajusta la opacidad de cada botón o del conjunto. Puedes ocultar controles y restaurar su disposición. Una acción sigue pulsada hasta levantar el dedo, aunque este salga del botón.
+- **Menús y partidas.** El menú inicial conserva las nubes animadas y permite elegir un diario por toque, volver y saltar la demostración. Antes de sobrescribir un diario se pide confirmación. Los estados guardados muestran una captura centrada en el personaje.
+- **Indicadores durante el juego.** El retrato muestra la energía en un anillo y abre el inventario. Tocar el reloj activa Select. Los dos espacios de equipo resaltan el objeto activo y desaparecen cuando ambos están vacíos. En Android se cambia de herramienta por toque. Los corazones aparecen sobre las candidatas cercanas, hasta tres en escritorio y una en móvil.
+- **Animales e inventario.** El perro y el caballo adulto rodean obstáculos cuando los llamas. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
+- **Trucos.** Se corrigió la detención del reloj. Puedes modificar el agua, pienso, corazones, felicidad, envíos y colisiones, además del dinero, la energía y el tiempo atmosférico. Con un diario cargado también puedes equipar herramientas, llenar el cobertizo, mejorar la casa, obtener bayas de poder o cambiar la hora y la fecha al despertar.
+- **Valores iniciales.** En escritorio se usa pantalla completa en 16:9. Android empieza sin límite de anchura, con palanca analógica y botones contextuales. La imagen suave, los indicadores y el menú estilo Harvest Moon 64 están activos. El cobertizo remoto, la bolsa de cosecha y caminar por toque son opcionales.
+
+## Sobre la reimplementación original
 
 <!-- progress -->
 ![Reescrito en C: 100.00%](https://img.shields.io/badge/reescrito%20en%20C-100.00%25-2f855a)
@@ -24,6 +44,8 @@ DasK) y es proyecto hermano de
 [HarvestMoonSNESRecomp](https://github.com/RodriLoy/HarvestMoonSNESRecomp).
 
 ## Jugarlo
+
+Usa una compilación de Native Edition o [compila este fork](#compilar-y-comprobar). Las descargas de la v1.0.0 y la ficha de RecompLauncher que figuran a continuación corresponden al proyecto original.
 
 > [!IMPORTANT]
 > **Necesitas tu propia copia legal de Harvest Moon (USA).** No se incluye
@@ -62,20 +84,25 @@ equipo). En un equipo de dos pantallas como la **AYN Thor**, el menú de
 pausa queda en vivo en la pantalla de abajo y se usa tocándolo (abre la
 app en la pantalla de arriba).
 
-| Controles táctiles | Las dos pantallas de la AYN Thor |
+| Botones clásicos en pantalla ancha | Botones clásicos en 4:3 |
 |---|---|
-| ![Controles táctiles](docs/screenshots/android_touch.png) | ![Dos pantallas](docs/screenshots/android_two_screens.png) |
+| ![Botones clásicos en pantalla ancha](docs/screenshots/android_classic_wide.jpg) | ![Botones clásicos en 4:3](docs/screenshots/android_classic_4_3.jpg) |
+
+En el modo contextual, los botones aparecen según lo que el personaje puede hacer en ese momento, como usar una herramienta o recoger un animal.
+
+| Pantalla ancha | 4:3 con herramienta | 4:3 con interacción disponible |
+|---|---|---|
+| <img src="docs/screenshots/android_context_wide.jpg" alt="Pantalla ancha" width="260"> | <img src="docs/screenshots/android_context_tools.jpg" alt="4:3 con herramienta" width="260"> | <img src="docs/screenshots/android_context_dog.jpg" alt="4:3 con interacción disponible" width="260"> |
 
 ## Qué trae
 
-**Todo viene apagado**, así que el juego es exactamente el de la consola:
-activa lo que quieras en el launcher.
+Estas funciones del proyecto original también están disponibles en Native Edition.
 
 ### Un launcher con el aspecto del juego
 
 La primera pantalla del programa, dibujada a la resolución del SNES con los
 marcos de madera del juego; en el juego se abre con **Esc** (o L3 / Guía) y
-el juego queda en pausa. En inglés, español e italiano.
+el juego queda en pausa. El idioma se elige en Opciones.
 
 - **Opciones**: pantalla completa, tamaño de ventana, píxeles nítidos o
   exactos, vsync, pantalla ancha, sprites sin parpadeo, volumen, velocidad
@@ -85,9 +112,13 @@ el juego queda en pausa. En inglés, español e italiano.
   puedes cambiar cada botón y cada tecla.
 - **Estados guardados**: 10 espacios (F1–F10 cargar, Shift+F1–F10 guardar).
 
-| Launcher | Opciones | Controles | Mando |
-|---|---|---|---|
-| ![Launcher](docs/screenshots/launcher.png) | ![Opciones](docs/screenshots/options.png) | ![Controles](docs/screenshots/controls.png) | ![Mando](docs/screenshots/gamepad.png) |
+| Menú inicial | Ajustes en la pantalla de título | Opciones |
+|---|---|---|
+| ![Menú inicial](docs/screenshots/launcher.png) | ![Ajustes en la pantalla de título](docs/screenshots/title_options.png) | ![Opciones](docs/screenshots/options.png) |
+
+| Teclado | Mando |
+|---|---|
+| ![Teclado](docs/screenshots/controls.png) | ![Mando](docs/screenshots/gamepad.png) |
 
 ### Pantalla ancha
 
@@ -120,27 +151,18 @@ juego, leídas de tu ROM.
   ropa de antes de la boda.
 - **Caminar entre cultivos** (se mecen al pasar) y **una semilla a la vez**.
 - **Controles con ratón**: clic para usar una herramienta, caminar o hablar.
-- **Juego sin fin**, **texto rápido**, **días más largos**, **OPTIONS en la
-  pantalla de título**, **avance rápido** (Tab) y **trucos**.
-
-| Mochila de cosechas | Tu esposa ofrece ayudarte | Su ropa de soltera |
-|---|---|---|
-| ![Mochila de cosechas](docs/screenshots/crop_bag.png) | ![Tu esposa te ayuda](docs/screenshots/wife_help.png) | ![Su ropa de soltera](docs/screenshots/wife_clothes.png) |
-
-| Mejoras | Trucos | OPTIONS en el título |
-|---|---|---|
-| ![Mejoras](docs/screenshots/improvements.png) | ![Trucos](docs/screenshots/cheats.png) | ![OPTIONS](docs/screenshots/title_options.png) |
+- **Juego sin fin**, **texto rápido**, **días más largos**, **avance rápido** (Tab) y **trucos**.
 
 *(Las capturas muestran los menús en inglés; el idioma se cambia en Options → Language.)*
 
 ### Mods de la comunidad
 
+En **Mejoras → Mods** puedes activar **La Diosa de la Primavera** y **Pretendientes hombres** por separado. Ambos vienen desactivados.
+
 Nuevas imágenes, textos, mapas o música como parches IPS / BPS, en una
 carpeta dentro de `mods/`; la página **Mods** del launcher activa o apaga
 cada uno. Tu ROM nunca se modifica. Cómo hacer uno:
 [docs/MODS.es.md](docs/MODS.es.md).
-
-![La página de Mods](docs/screenshots/mods.png)
 
 ### Teclas
 
@@ -187,7 +209,9 @@ tools/build.sh --rom /ruta/a/tu/rom.sfc
 HM_ROM=/ruta/a/tu/rom.sfc tools/check.sh 2000 10
 ```
 
-## Por qué existe
+## Por qué existe el proyecto original
+
+Así describe su motivación el autor del proyecto original.
 
 Harvest Moon es uno de mis juegos favoritos. Después de la recompilación
 quise ir más lejos: entender el juego rutina por rutina y que se jugara

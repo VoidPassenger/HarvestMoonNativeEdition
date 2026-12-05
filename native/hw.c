@@ -254,21 +254,25 @@ void native_set_pads(uint16_t pad1, uint16_t pad2) { s_pad[0] = pad1; s_pad[1] =
  * then the 256 are in the middle and `left` / `right` columns of the
  * margins are drawn (the rest of them black). Then the vertical blank's
  * own work. */
-void native_draw_frame(uint8_t *pixels, int field_w, int left, int right)
+void native_draw_frame(uint8_t *pixels, int field_w, int left, int right, uint32_t *dialogue)
 {
   int budget = (field_w - 256) / 2;
-  uint32_t flags = g_native_ppu_flags | (budget ? 1u : 0u);   /* the margins need the fast renderer */
-  PpuBeginDrawing(g_ppu, pixels, (size_t)field_w * 4, flags);
-  PpuSetExtraSpace(g_ppu, (uint16_t)budget);
+  /* The PPU needs equal backing space on either side of its native camera.
+   * At map edges the visible viewport can be off-centre in that buffer. */
+  static uint32_t scratch[224][kPpuBufWidth];
+  /* A display resize can shorten the output after the margins were computed. */
+  if (left > 2 * budget) left = 2 * budget;
+  if (right > 2 * budget - left) right = 2 * budget - left;
+  int render_budget = left > right ? left : right;
+  if (render_budget < budget) render_budget = budget;
+  bool crop = render_budget > budget;
+  uint8_t *target = crop ? (uint8_t *)scratch : pixels;
+  size_t pitch = crop ? sizeof scratch[0] : (size_t)field_w * 4;
+  uint32_t flags = g_native_ppu_flags | (budget ? 1u : 0u);
+  PpuBeginDrawing(g_ppu, target, pitch, flags);
+  PpuSetExtraSpace(g_ppu, (uint16_t)render_budget);
   if (budget) {
     PpuSetExtraSideSpace(g_ppu, left, right, 0);
-    /* the renderer writes only the columns it is given: black the closed
-     * part of the margins, which would keep an older frame */
-    for (int y = 0; y < 224; y++) {
-      uint32_t *row = (uint32_t *)(pixels + (size_t)y * field_w * 4);
-      for (int x = 0; x < budget - left; x++) row[x] = 0;
-      for (int x = budget + 256 + right; x < field_w; x++) row[x] = 0;
-    }
     if (left || right) PpuSetWidescreenLayerClamp(g_ppu, mods_ws_clamp());   /* kept in the 256: BG3 (the text, the clock), more on some screens */
     PpuSetWidescreenLayerMirror(g_ppu, (left || right) ? mods_ws_mirror() : 0);   /* margins reflected from the picture */
   }
@@ -286,10 +290,37 @@ void native_draw_frame(uint8_t *pixels, int field_w, int left, int right)
     if (hs > hi) hs = hi;
     g_ppu->hScroll[0] = (uint16_t)((keep & ~0x1FF) | hs);
   }
+  if (dialogue) memset(dialogue, 0, (size_t)field_w * 224 * sizeof *dialogue);
   for (int line = 1; line <= 224; line++) {
     g_snes->vPos = (uint16_t)line;
     ppu_runLine(g_ppu, line);
+    if (dialogue && !PPU_forcedBlank(g_ppu) && PPU_mode(g_ppu) == 1) {
+      int dst = budget - left + mods_ws_offset(left,right);
+      uint32_t *overlay = dialogue + (line-1)*field_w + dst;
+      const uint32_t *rgb = (const uint32_t *)(target + (line-1)*pitch) + render_budget-left;
+      bool has_text = false;
+      for (int x=0; x<256+left+right; x++) {
+        if (((g_ppu->bgBuffers[0].data[kPpuExtraLeftRight-left+x] >> 8) & 15) == 2) {
+          overlay[x] = rgb[x] | 0xff000000u;
+          has_text = true;
+        }
+      }
+      if (has_text) PpuDrawWorldWithoutText(g_ppu,line);
+    }
     dma_doHdma(dma);
+  }
+  /* The PPU draws around the native camera. Centre the finished visible
+   * span, including sprites and dialogue, without changing world scroll. */
+  if (left != budget || right != budget) {
+    int span = 256 + left + right;
+    int dst = budget - left + mods_ws_offset(left, right);
+    for (int y = 0; y < 224; y++) {
+      uint32_t *row = (uint32_t *)pixels + (size_t)y * field_w;
+      const uint32_t *src = (crop ? scratch[y] : row) + render_budget - left;
+      if (row + dst != src) memmove(row + dst, src, (size_t)span * sizeof *row);
+      memset(row, 0, (size_t)dst * sizeof *row);
+      memset(row + dst + span, 0, (size_t)(field_w - dst - span) * sizeof *row);
+    }
   }
   if (keep >= 0) g_ppu->hScroll[0] = (uint16_t)keep;
   g_snes->vPos = 225;

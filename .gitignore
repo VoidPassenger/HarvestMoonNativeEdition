@@ -11,3 +11,19 @@ android/local.properties
 /mods/
 *.jks
 /private/
+
+# Local builds, game cartridges and player data
+*.exe
+*.dll
+*.apk
+*.aab
+*.smc
+*.sfc
+*.fig
+*.swc
+*.rom
+*.srm
+*.st[0-9]*
+/config.ini
+/keybinds.ini
+/HarvestMoonNative.log

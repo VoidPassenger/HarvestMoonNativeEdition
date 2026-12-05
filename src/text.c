@@ -540,7 +540,7 @@ static void print_name(uint8_t *ram, HmRegs *r)
   next_letter(ram, r);
 }
 
-void hm_PrintTextFrame(uint8_t *ram, HmRegs *r)
+static void print_text_frame(uint8_t *ram, HmRegs *r, bool sound)
 {
   uint8_t flags = rd8(ram, r, HM_TEXT_BOX_STATE);
   set_a8(r, flags & 0x20);                            /* AND #$20 */
@@ -611,9 +611,12 @@ void hm_PrintTextFrame(uint8_t *ram, HmRegs *r)
     set_a8(r, 6);
     wr8(ram, r, HM_SOUND_EFFECT, 3);
     wr8(ram, r, HM_SOUND_BANK, 6);
-    jsl(ram, r, 0x95BC, hm_PlaySoundEffect0A);
+    if (sound) jsl(ram, r, 0x95BC, hm_PlaySoundEffect0A);
     set_flags_019B(ram, r, 0x02);
     next_letter(ram, r);
     return;
   }
 }
+
+void hm_PrintTextFrame(uint8_t *ram,HmRegs *r) { print_text_frame(ram,r,true); }
+void hm_PrintSilentTextFrame(uint8_t *ram,HmRegs *r) { print_text_frame(ram,r,false); }

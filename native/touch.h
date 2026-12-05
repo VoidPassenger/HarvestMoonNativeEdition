@@ -25,5 +25,11 @@ int touch_request(void);             /* once: 1 the pause menu, 2 the launcher *
 void touch_input_seen(uint16_t pad); /* keys or a gamepad used: the controls hide (auto) */
 void touch_release_all(void);        /* a menu opened: every finger let go */
 bool touch_visible(void);
+int touch_shortcut_rows(void);
 /* over the picture, before it is presented */
-void touch_draw(SDL_Renderer *r, int out_w, int out_h, SDL_FRect game);
+void touch_center(int i,int *x,int *y);
+void touch_move(int i,int x,int y);
+int touch_pick(int x,int y);
+int touch_overlay_width(int out_w,int out_h);
+void touch_preview(int width,int selected);
+void touch_draw(SDL_Renderer *r, int out_w, int out_h, SDL_FRect game,bool show_icons);

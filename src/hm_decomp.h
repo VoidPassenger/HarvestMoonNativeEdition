@@ -284,8 +284,21 @@ extern void (*g_hm_frame_hook)(uint8_t *ram);
  *   g_hm_bag_take: the crop bag gives back an item (PutItemDown leaves
  *     nothing on the map for it). */
 extern uint16_t g_hm_oam_right, g_hm_oam_left;
+void hm_crossroads_width(int margin);
+int hm_crossroads_world_x(int display_x);
+int hm_crossroads_display_x(int x, int player_x);
 extern int g_hm_no_ending;
 extern int g_hm_crops_passable;
+extern int g_hm_freeze_clock, g_hm_walk_walls;
+extern int g_hm_wake_day, g_hm_wake_year, g_hm_wake_season, g_hm_wake_weekday;
+/* Desired forced direction for the called dog (0 = normal behaviour). */
+extern int g_hm_dog_direction, g_hm_horse_direction;
+/* Enhanced whistle: 0 = original handling, 1 = pending, 2 = already heard. */
+extern int g_hm_dog_whistle;
+int hm_dog_display_offset(int x);
+void hm_road_script_move(uint8_t *ram,HmRegs *r);
+int hm_road_script_offset(int object,int x);
+void hm_reset_dog_display(void);
 extern int g_hm_single_seed;
 /* g_hm_bag_on: the crop bag (native/mods.c) is on: its items (g_hm_bag,
  * item ids, 0 = empty) are kept in the saved game's unused bytes +52 to
@@ -470,6 +483,7 @@ void hm_AddCowHappiness(uint8_t *ram, HmRegs *r);     /* animals.c */
 void hm_CowFeedingAndStatus(uint8_t *ram, HmRegs *r);
 void hm_AddNewChicken(uint8_t *ram, HmRegs *r);
 void hm_AddNewCow(uint8_t *ram, HmRegs *r);
+bool hm_pet_on_map(const uint8_t *ram, bool horse);
 void hm_PlaceAnimalsOnMap(uint8_t *ram, HmRegs *r);
 void hm_FindMostLovedName(uint8_t *ram, HmRegs *r);   /* people.c */
 void hm_WifePregnancyAndChildren(uint8_t *ram, HmRegs *r);
@@ -977,6 +991,10 @@ void hm_NameMenuKeyA(uint8_t *ram, HmRegs *r);
 void hm_NameMenuInputs(uint8_t *ram, HmRegs *r);
 void hm_SkipEventScene(uint8_t *ram, HmRegs *r);
 void hm_MenuEventPad(uint8_t *ram, HmRegs *r);
+void hm_PrintSilentTextFrame(uint8_t *ram,HmRegs *r);
+extern bool hm_reveal_page;
+extern int hm_overwrite_choice; /* 0 closed, 1 back, 2 continue */
+void hm_queue_diary_touch(uint8_t stage,int slot);
 void hm_MenuInputs(uint8_t *ram, HmRegs *r);
 void hm_TextBoxAutoClose(uint8_t *ram, HmRegs *r);
 void hm_InputTypeSelector(uint8_t *ram, HmRegs *r);

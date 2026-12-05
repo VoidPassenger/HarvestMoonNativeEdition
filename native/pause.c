@@ -26,6 +26,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef M_PI
@@ -43,11 +44,17 @@
 #include "suitors.h"
 #include "config.h"
 #include "mods.h"
+#include "wife.h"
+#include "touch.h"
+#include "host.h"
 
 enum { GRID_COLS = 8, GRID_ROWS = 3, LW = 256, LH = 224 };
 
 static struct {
   bool open;
+  bool moving;
+  int source;
+  bool tool_preview;
   int tab;               /* 0 tools, 1 hearts, 2 farm, 3 the crop bag (when on) */
   int an, ar, ac;        /* animals: the section (0 cows, 1 chickens), its row and column */
   int cx, cy;            /* tools cursor: cy -1 = the top slots (cx 0 hand, 1 bag) */
@@ -70,7 +77,7 @@ static const ToolName kTools[] = {
 };
 enum { NTOOLS = sizeof kTools / sizeof kTools[0] };
 
-static const char *tool_name(uint8_t id)
+const char *tool_name(uint8_t id)
 {
   if (id == 0) return T("(nothing)");
   if (id == 0x19) return T("Chicken Feed");
@@ -135,10 +142,10 @@ static bool player_free(void)
 /* a tool's picture: the game's own sprite of it on the shed's shelf (the
  * shelf items $2A-$43 are the tools 1-$1A; their case 3, or 0), else the
  * drawn icon */
-static void tool_icon(int x, int y, uint8_t id)
+void tool_icon(int x, int y, uint8_t id)
 {
   uint32_t px[256];
-  if (id >= 1 && id <= 0x1A && (mods_item_sprite((uint8_t)(0x29 + id), 3, px) || mods_item_sprite((uint8_t)(0x29 + id), 0, px))) {
+  if (g_rom && id >= 1 && id <= 0x1A && (mods_item_sprite((uint8_t)(0x29 + id), 3, px) || mods_item_sprite((uint8_t)(0x29 + id), 0, px))) {
     if (id == 0x18 && goddess_golden_feather())      /* the Golden Feather: its blues made gold */
       for (int k = 0; k < 256; k++) {
         uint32_t c = px[k];
@@ -167,7 +174,7 @@ static uint8_t cursor_item(void)
   if (s.cy == BAG_ROW) return 0;
   if (s.cy < 0) return g_ram[s.cx == 0 ? HM_TOOL_SELECTED : HM_TOOL_BACKPACK];
   int i = s.cy * GRID_COLS + s.cx;
-  return i < NTOOLS && in_shed(kTools[i].id) ? kTools[i].id : 0;
+  return i < NTOOLS && in_shed(kTools[g_cfg.tool_order[i]-'A'].id) ? kTools[g_cfg.tool_order[i]-'A'].id : 0;
 }
 
 /* Equip a shed item -- TakeToolFromShelf: the hand tool drops into an empty
@@ -184,6 +191,39 @@ static void equip_from_shed(uint8_t id)
   set_in_shed(id, false);
   char m[96]; snprintf(m, sizeof m, T("Now holding: %s"), tool_name(id)); say(m);
 }
+static void supply_tool(int id)
+{
+  int address=0;
+  if (id>=5 && id<=8) address=HM_SEEDS_CORN_N+id-5;
+  else if (id==0x0c) address=HM_SEEDS_GRASS_N;
+  else if (id==0x19) address=HM_FEED_CHICKS_N;
+  else if (id==0x1a) address=HM_FEED_COW_N;
+  if (address && !g_ram[address]) g_ram[address]=1;
+}
+void cheat_equip_tool(int id,bool pack)
+{
+  if (!player_free()) { host_toast(T("You can't change tools right now.")); return; }
+  uint8_t *target=&g_ram[pack ? HM_TOOL_BACKPACK : HM_TOOL_SELECTED];
+  uint8_t *other=&g_ram[pack ? HM_TOOL_SELECTED : HM_TOOL_BACKPACK];
+  supply_tool(id);
+  if (*target==id) return;
+  if (id && *other==id) *other=*target;
+  else {
+    if (*target) set_in_shed(*target,true);
+    for (int i=0;i<9 && id;i++) if (g_hm_bag[i]==(0x80|id)) g_hm_bag[i]=0;
+  }
+  if (id) set_in_shed(id,false);
+  *target=id;
+}
+void cheat_fill_shed(void)
+{
+  for (int id=1;id<=0x1a;id++) {
+    if (id==g_ram[HM_TOOL_SELECTED] || id==g_ram[HM_TOOL_BACKPACK]) continue;
+    bool stored=false;
+    for (int i=0;i<9;i++) if (g_hm_bag[i]==(0x80|id)) stored=true;
+    if (!stored) { set_in_shed(id,true); supply_tool(id); }
+  }
+}
 static void swap_hand_bag(void)
 {
   uint8_t t = g_ram[HM_TOOL_SELECTED];       /* the game's own X swap */
@@ -192,11 +232,101 @@ static void swap_hand_bag(void)
   say(T("Swapped hand and backpack."));
 }
 
+static void toggle_move(void)
+{
+  if (s.tab!=0) return;
+  s.moving=!s.moving;
+  s.source=-1;
+  s.tool_preview=false;
+}
+enum { HAND_SLOT=NTOOLS+9, PACK_SLOT };
+static uint8_t hud_carried_item(void);
+static int grid_pitch(void) { return g_cfg.crop_bag ? 21 : 27; }
+static int current_slot(void)
+{
+  if (s.cy<0) return HAND_SLOT+s.cx;
+  return on_bag() ? NTOOLS+s.cx : s.cy*GRID_COLS+s.cx;
+}
+/* High bit distinguishes an equipped tool from a carried crop in the bag. */
+static uint8_t slot_item(int slot)
+{
+  if (slot<0 || slot>PACK_SLOT) return 0;
+  if (slot==HAND_SLOT && hud_carried_item()) return hud_carried_item();
+  if (slot>=NTOOLS && slot<HAND_SLOT) {
+    uint8_t items[9];
+    mods_bag_items(items);
+    return items[slot-NTOOLS];
+  }
+  uint8_t id;
+  if (slot>=HAND_SLOT) id=g_ram[slot==HAND_SLOT ? HM_TOOL_SELECTED : HM_TOOL_BACKPACK];
+  else { id=kTools[g_cfg.tool_order[slot]-'A'].id; if (!in_shed(id)) return 0; }
+  return id ? 0x80|id : 0;
+}
+static void reorder_shed(int from,int to)
+{
+  char tmp=g_cfg.tool_order[to];
+  g_cfg.tool_order[to]=g_cfg.tool_order[from];
+  g_cfg.tool_order[from]=tmp;
+  config_save();
+}
+static void transfer(int from,int to)
+{
+  uint8_t item=slot_item(from), items[9];
+  if (!item || from==to || to<0 || to>PACK_SLOT) return;
+  bool from_bag=from>=NTOOLS && from<HAND_SLOT, to_bag=to>=NTOOLS && to<HAND_SLOT;
+  int n=mods_bag_items(items);
+  if (from_bag && to_bag) { mods_bag_move(from-NTOOLS,to-NTOOLS); return; }
+  if (from<NTOOLS && to<NTOOLS) { reorder_shed(from,to); return; }
+  if ((from<NTOOLS || to<NTOOLS) && !g_cfg.remote_tool_shed) { say(T("Go to the tool shed to pick up or store tools.")); return; }
+  if (!(item&0x80)) {
+    if (from==HAND_SLOT && to_bag && mods_bag_store_hand(to-NTOOLS)) { s.open=false; return; }
+    if (from_bag && to==HAND_SLOT && player_free() && mods_bag_choose(from-NTOOLS)) { s.open=false; return; }
+    say(T("That does not go in the bag.")); return;
+  }
+  if (!player_free()) { say(T("You can't change tools right now.")); return; }
+  if (to_bag && items[to-NTOOLS]) { say(n==9 ? T("The bag is full (9).") : T("Choose an empty slot.")); return; }
+  uint8_t id=item&0x7f;
+  uint8_t *dest=to==PACK_SLOT ? &g_ram[HM_TOOL_BACKPACK] : &g_ram[HM_TOOL_SELECTED];
+  uint8_t *origin=from==PACK_SLOT ? &g_ram[HM_TOOL_BACKPACK] : &g_ram[HM_TOOL_SELECTED];
+  if (from>=HAND_SLOT && to>=HAND_SLOT) { swap_hand_bag(); return; }
+  if (to<NTOOLS) {
+    int k=0;
+    while (k<NTOOLS && kTools[g_cfg.tool_order[k]-'A'].id!=id) k++;
+    if (k==NTOOLS) { say(T("That doesn't go in the tool shed.")); return; }
+    if (k!=to) reorder_shed(k,to);
+    set_in_shed(id,true);
+  } else if (to_bag) {
+    g_hm_bag[to-NTOOLS]=item;
+  } else if (from<NTOOLS) {
+    if (*dest) {
+      int row; uint8_t mask;
+      if (!shed_slot(*dest,&row,&mask) || row>2) { say(T("That doesn't go in the tool shed.")); return; }
+      set_in_shed(*dest,true);
+    }
+    *dest=id;
+  }
+  if (from<NTOOLS) set_in_shed(id,false);
+  else if (from_bag) {
+    uint8_t old=to>=HAND_SLOT ? *dest : 0;
+    if (to>=HAND_SLOT) *dest=id;
+    if (old) g_hm_bag[from-NTOOLS]=0x80|old;
+    else g_hm_bag[from-NTOOLS]=0;
+  } else *origin=0;
+}
+static void move_item(void)
+{
+  int index=current_slot();
+  if (s.source<0) { if (slot_item(index)) s.source=index; return; }
+  transfer(s.source,index);
+  s.source=-1; s.moving=false;
+}
 static void bag_take_out(void);
 static void action_a(void)
 {
   if (s.tab != 0) return;
+  if (s.moving) { move_item(); return; }
   if (on_bag()) { bag_take_out(); return; }
+  if (s.cy >= 0 && !g_cfg.remote_tool_shed) { say(T("Go to the tool shed to pick up or store tools.")); return; }
   if (!player_free()) { say(T("You can't change tools right now.")); return; }
   if (s.cy < 0) { if (g_ram[HM_TOOL_BACKPACK] || g_ram[HM_TOOL_SELECTED]) swap_hand_bag(); return; }
   uint8_t id = cursor_item();
@@ -212,6 +342,7 @@ static void action_y(void)   /* put the hand (or the selected bag) item away */
 {
   if (s.tab != 0 || on_bag()) return;
   if (!player_free()) { say(T("You can't change tools right now.")); return; }
+  if (!g_cfg.remote_tool_shed) { say(T("Go to the tool shed to pick up or store tools.")); return; }
   uint32_t where = (s.cy < 0 && s.cx == 1) ? HM_TOOL_BACKPACK : HM_TOOL_SELECTED;
   uint8_t id = g_ram[where];
   int row; uint8_t mask;
@@ -324,7 +455,8 @@ static void draw_top(void)
   bool on_top = s.tab == 0 && s.cy < 0;
   ui_slot(104, 8, 26, C_GREEN, C_GREEN_DARK, on_top && s.cx == 0);
   ui_slot(134, 8, 26, C_BLUE, C_BLUE_DARK, on_top && s.cx == 1);
-  tool_icon(109, 13, r[HM_TOOL_SELECTED]);
+  if (hud_carried_item()) mods_bag_icon(109,13,hud_carried_item());
+  else tool_icon(109, 13, r[HM_TOOL_SELECTED]);
   tool_icon(139, 13, r[HM_TOOL_BACKPACK]);
   { unsigned n = item_count(r[HM_TOOL_SELECTED]); if (n) count_badge(130, 34, n); }
   { unsigned n = item_count(r[HM_TOOL_BACKPACK]); if (n) count_badge(160, 34, n); }
@@ -354,6 +486,17 @@ static void draw_top(void)
 static const char *kTabs[4] = { "Inventory", "Hearts", "Farm", "Animals" };
 static int ntabs(void) { return 4; }
 
+static bool show_back_button(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  return true;
+#else
+  return touch_visible();
+#endif
+}
+
+enum { CLOSE_W = 20, CLOSE_H = 16, CLOSE_MARGIN = 6 };
+
 static void draw_tabs(void)
 {
   int x = 8;
@@ -370,6 +513,7 @@ static void draw_tabs(void)
     else ui_text_sh(UI_SMALL, x + 6, y + 9, name, C_CREAM);
     x += w + 2;
   }
+  if (show_back_button()) return;
   ui_text_sh(UI_SMALL, 250 - ui_text_w(UI_SMALL, T("L / R  tabs")), 63, T("L / R  tabs"), C_CREAM);
 }
 
@@ -377,16 +521,17 @@ static void draw_tabs(void)
 static const char *bag_name(uint8_t it, char *buf, size_t n)
 {
   static const char *const names[8] = { "Corn", "Tomato", "Potato", "Turnip", "Egg", "Milk (S)", "Milk (M)", "Milk (L)" };
+  if (it&0x80) return tool_name(it&0x7f);
   if (it >= 0x10 && it <= 0x17) return T(names[it - 0x10]);
   snprintf(buf, n, "%s", T("Item"));
   return buf;
 }
-static unsigned bag_price(uint8_t it) { return g_rom ? g_rom[0x9FDE + 2u * it + 1] * 10u : 0; }  /* $81:9FDE */
+static unsigned bag_price(uint8_t it) { return g_rom && !(it&0x80) ? g_rom[0x9FDE + 2u * it + 1] * 10u : 0; }  /* $81:9FDE */
 static void bag_take_out(void)
 {
   uint8_t items[9];
   int n = mods_bag_items(items);
-  if (s.cx >= n) { say(n ? T("(nothing)") : T("The bag is empty.")); return; }
+  if (!items[s.cx]) { say(n ? T("(nothing)") : T("The bag is empty.")); return; }
   if (!player_free()) { say(T("You can't take things out right now.")); return; }
   if (mods_bag_choose(s.cx)) s.open = false;            /* out as the game goes on */
 }
@@ -397,15 +542,15 @@ static void draw_tools(int x, int y)
   ui_text(UI_SMALL, x, y + 7, T("IN THE TOOL SHED"), C_INK_SOFT);
   for (int i = 0; i < NTOOLS; i++) {
     int gx = i % GRID_COLS, gy = i / GRID_COLS;
-    int sx = x + gx * 21, sy = y + 11 + gy * 21;
+    int sx = x + gx * 21, sy = y + 11 + gy * grid_pitch();
     bool sel = s.cy == gy && s.cx == gx;
-    bool have = in_shed(kTools[i].id);
-    ui_rect(sx, sy, 20, 20, sel ? C_GOLD_DARK : C_PAPER_LINE);
-    ui_rect(sx + 1, sy + 1, 18, 18, sel ? C_SELECT : (have ? C_PAPER : C_PAPER_DARK));
+    bool have = in_shed(kTools[g_cfg.tool_order[i]-'A'].id);
+    ui_rect(sx, sy, 20, grid_pitch()-1, s.moving && s.source==i ? C_GREEN_DARK : sel ? C_GOLD_DARK : C_PAPER_LINE);
+    ui_rect(sx + 1, sy + 1, 18, grid_pitch()-3, sel ? C_SELECT : (have ? C_PAPER : C_PAPER_DARK));
     if (have) {
-      tool_icon(sx + 2, sy + 2, kTools[i].id);
-      unsigned n = item_count(kTools[i].id);
-      if (n) count_badge(sx + 20, sy + 20, n);
+      tool_icon(sx + 2, sy + (grid_pitch()-17)/2, kTools[g_cfg.tool_order[i]-'A'].id);
+      unsigned n = item_count(kTools[g_cfg.tool_order[i]-'A'].id);
+      if (n) count_badge(sx + 20, sy + grid_pitch()-1, n);
     }
   }
   /* the crop bag, under the shed: 9 places */
@@ -416,15 +561,15 @@ static void draw_tools(int x, int y)
     for (int i = 0; i < 9; i++) {
       int sx = x + i * 18;
       bool sel = s.cy == BAG_ROW && s.cx == i;
-      ui_rect(sx, by, 18, 18, sel ? C_GOLD_DARK : C_PAPER_LINE);
-      ui_rect(sx + 1, by + 1, 16, 16, sel ? C_SELECT : (i < bn ? C_PAPER : C_PAPER_DARK));
-      if (i < bn) mods_bag_icon(sx + 1, by + 1, bag[i]);
+      ui_rect(sx, by, 18, 18, s.moving && s.source==NTOOLS+i ? C_GREEN_DARK : sel ? C_GOLD_DARK : C_PAPER_LINE);
+      ui_rect(sx + 1, by + 1, 16, 16, sel ? C_SELECT : (bag[i] ? C_PAPER : C_PAPER_DARK));
+      if (bag[i]) mods_bag_icon(sx + 1, by + 1, bag[i]);
     }
   /* the cursor: a little hand pointing at the slot */
   int px0, py0;
   if (s.cy < 0) { px0 = 104 + s.cx * 30 - 9; py0 = 18; }
   else if (s.cy == BAG_ROW) { px0 = x + s.cx * 18 - 7; py0 = by + 5; }
-  else { px0 = x + s.cx * 21 - 7; py0 = y + 11 + s.cy * 21 + 6; }
+  else { px0 = x + s.cx * 21 - 7; py0 = y + 11 + s.cy * grid_pitch() + grid_pitch()/2 - 4; }
   static const char *hand[7] = { "..##....", ".#cc####", "#cccccc#", "#ccc####", "#cccc#..", ".####...", "........" };
   for (int j = 0; j < 7; j++)
     for (int i = 0; i < 8; i++)
@@ -434,13 +579,14 @@ static void draw_tools(int x, int y)
   /* right column: what is under the cursor */
   int rx = x + GRID_COLS * 21 + 6;
   uint8_t id = cursor_item();
-  ui_rect(rx - 4, y + 2, 1, 76, C_PAPER_LINE);
+  ui_rect(rx - 4, y + 1, 64, 69, C_CREAM);
+  ui_vline(rx - 4, y + 1, 69, C_PAPER_LINE);
   if (s.cy < 0) ui_text(UI_SMALL, rx, y + 9, s.cx == 0 ? T("In hand:") : T("In backpack:"), C_INK_SOFT);
   if (s.cy == BAG_ROW) {                        /* the crop bag's place */
     char c[48];
     snprintf(c, sizeof c, "%s  %d/9", T("Crop bag"), bn);
     ui_text(UI_SMALL, rx, y + 9, c, C_INK_SOFT);
-    if (s.cx < bn) {
+    if (bag[s.cx]) {
       char buf[48];
       mods_bag_icon(rx, y + 13, bag[s.cx]);
       ui_text(UI_SMALL, rx, y + 38, bag_name(bag[s.cx], buf, sizeof buf), C_INK);
@@ -487,6 +633,8 @@ static uint32_t heart_colour(unsigned v)
   return tier[7];
 }
 
+static const char *const names[5] = { "Maria", "Ann", "Nina", "Ellen", "Eve" };
+
 static void draw_suitors(int x, int y)
 {
   load_faces();
@@ -516,7 +664,6 @@ static void draw_suitors(int x, int y)
 static void draw_hearts(int x, int y)
 {
   if (s.page && g_cfg.male_suitors) { draw_suitors(x, y); return; }
-  static const char *names[5] = { "Maria", "Ann", "Nina", "Ellen", "Eve" };
   load_faces();
   int rows = g_cfg.goddess ? 6 : 5, step = rows == 6 ? 16 : 19;
   int fs = rows == 6 ? 16 : 18, ty = rows == 6 ? 12 : 13, hy = rows == 6 ? 4 : 6;   /* a frame, the text, the hearts */
@@ -540,6 +687,425 @@ static void draw_hearts(int x, int y)
     ui_text_r(UI_SMALL, x + 236, ry + ty - 1, num, C_INK_SOFT);
     if (i < rows - 1) ui_hline(x + 22, ry + step - 1, 214, C_PAPER_LINE);
   }
+}
+
+/* Distances are measured from the edges of the two 16px footprints.
+ * Centre-to-centre distance orders characters whose footprints touch. */
+static int nearby_girls(int order[3], int slots[5])
+{
+  int best[5] = {9999,9999,9999,9999,9999};
+  for (int i = 0; i < 0x31; i++) {
+    unsigned at = 0xb586 + 64*i;
+    if (!(g_ram[at+SLOT_IN_USE]&1) || (g_ram[at+SLOT_FLAGS]&3) != 1) continue;
+    int girl = wife_girl_for_sprite(hm_rd16(g_ram,at+SLOT_SPRITE));
+    if (girl < 0) continue;
+    int dx = abs((int)hm_rd16(g_ram,at+SLOT_X) - hm_rd16(g_ram,HM_PLAYER_X));
+    int dy = abs((int)hm_rd16(g_ram,at+SLOT_Y) - hm_rd16(g_ram,HM_PLAYER_Y));
+    if (dx > 21 || dy > 21) continue;
+    int gx = dx > 16 ? dx-16 : 0, gy = dy > 16 ? dy-16 : 0;
+    int distance = dx*dx + dy*dy;
+    if (gx*gx+gy*gy <= 25 && distance < best[girl]) { best[girl] = distance; slots[girl] = at; }
+  }
+  int count = 0;
+  while (count < 3) {
+    int nearest = 0;
+    for (int i = 1; i < 5; i++) if (best[i] < best[nearest]) nearest = i;
+    if (best[nearest] == 9999) break;
+    order[count++] = nearest;
+    best[nearest] = 9999;
+  }
+  return count;
+}
+
+static bool hud_active(void)
+{
+  return !mods_intro_touch_only() && g_rom && hm_diary_loaded(g_ram) && g_ram[HM_INPUT_STATE] == 1 &&
+         g_ram[HM_MAP_ID] < HM_MAP_FIRST_PICTURE;
+}
+
+static int bound(int value, int max)
+{
+  return value < 0 ? 0 : value > max ? max : value;
+}
+
+static int field_x(int world_x, int width)
+{
+  int left, right;
+  mods_ws_margins(&left,&right);
+  return hm_crossroads_display_x(world_x,hm_rd16(g_ram,HM_PLAYER_X)) - hm_rd16(g_ram, HM_CAM_X) + (width-256)/2 + mods_ws_offset(left,right);
+}
+
+SDL_Rect state_portrait_view(int width)
+{
+  const int w = 112, h = 63;
+  int cx = field_x(hm_rd16(g_ram,HM_PLAYER_X),width);
+  int cy = (int)hm_rd16(g_ram,HM_PLAYER_Y)-hm_rd16(g_ram,HM_CAM_Y)-9;
+  return (SDL_Rect){bound(cx-w/2,width-w), bound(cy-h/2,224-h), w, h};
+}
+
+SDL_Rect gameplay_view(int width)
+{
+  SDL_Rect view = {0,0,width,224};
+  if (!g_cfg.zoom || !mods_shows_game_map()) return view;
+  static const int percent[] = {100,125,150,200};
+  view.w = width*100/percent[g_cfg.zoom];
+  view.h = 224*100/percent[g_cfg.zoom];
+  view.x = bound(field_x(hm_rd16(g_ram,HM_PLAYER_X),width)-view.w/2,width-view.w);
+  view.y = bound((int)hm_rd16(g_ram,HM_PLAYER_Y)-hm_rd16(g_ram,HM_CAM_Y)-10-view.h/2,224-view.h);
+  return view;
+}
+
+bool gameplay_pet_controls(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  return hud_active() && host_gameplay_icons();
+#else
+  return false;
+#endif
+}
+
+/* Portraits at native resolution, facing the player. */
+static const char *const pet_face[2][12] = {
+  {"............","..###..###..",".#bb####bb#.",".#bbboooob#.",".#bboooobb#.",
+   ".#b#koook#b.",".#b#owwwwo#.","..##wwkkww#.","...#wwkkww#.","....#wwww#..",
+   ".....####...","............"},
+  {"..##....##..","..#b#..#b#..","..#bb##bb#..","..#bbddbb#..",".#bbbddbbb#.",
+   ".#bkboobkb#.","..#bboobb#..","..#bbwwbb#..","...#wwww#...","...#kwwk#...",
+   "....#ww#....",".....##....."}
+};
+
+/* Fur, muzzle and ink from the dog's daytime sprite palette. */
+static const uint32_t dog_colors[] = { UI_RGB(0x986000), UI_RGB(0xd09800), UI_RGB(0xf8d800),
+                                       UI_RGB(0xf8f8f8), UI_RGB(0x303028) };
+static const uint32_t horse_colors[] = { C_WOOD_EDGE, UI_RGB(0x9a582c), UI_RGB(0xd79a53),
+                                         C_CREAM, UI_RGB(0x291925), UI_RGB(0x694023) };
+
+static bool pet_owned(int pet)
+{
+  return (hm_rd16(g_ram, HM_FLAGS_68) & (0x80u << pet)) != 0;
+}
+
+static bool pet_nearby(int pet)
+{
+  return !(pet ? g_cfg.hide_horse : g_cfg.hide_dog) && pet_owned(pet) && hm_pet_on_map(g_ram,pet != 0);
+}
+
+static int pet_center(int width,int pet)
+{
+  return width-HUD_SIDE_INSET-15-(!pet && pet_nearby(1) ? 26 : 0);
+}
+
+static bool hud_slots_visible(void);
+
+static int tools_center_y(void)
+{
+  return 15+26*touch_shortcut_rows();
+}
+
+static int pet_row(void)
+{
+  return tools_center_y()+(hud_slots_visible() ? 26 : 0);
+}
+
+enum { HUD_GROUP_W=56, HUD_GROUP_H=54 };
+static SDL_Rect hud_rect(int width,bool right)
+{
+  int percent=touch_visible() ? (105*g_cfg.touch_size+50)/100 : 100;
+  int w=(HUD_GROUP_W*percent+50)/100,h=(HUD_GROUP_H*percent+50)/100;
+  int x=right ? width-HUD_SIDE_INSET+2-w : HUD_SIDE_INSET;
+  int y=right ? (tools_center_y()-13)*percent/100 : 0;
+  return (SDL_Rect){SDL_clamp(x,0,width-w),SDL_clamp(y,0,224-h),w,h};
+}
+
+void gameplay_icon_coords(int width,bool right,int *x,int *y)
+{
+  SDL_Rect r=hud_rect(width,right);
+  *x=(int)floorf((*x-r.x+.5f)*HUD_GROUP_W/r.w)+(right ? width-HUD_SIDE_INSET-54 : HUD_SIDE_INSET);
+  *y=(int)floorf((*y-r.y+.5f)*HUD_GROUP_H/r.h)+(right ? tools_center_y()-13 : 0);
+}
+
+uint16_t gameplay_pet_tap(int x, int y, int width)
+{
+  if (!gameplay_pet_controls()) return 0;
+  if (touch_visible() && g_cfg.context_buttons) {
+    int id=gameplay_badge_pick(x,y,width,false);
+    return id==HUD_DOG ? B_L : id==HUD_HORSE ? B_R : 0;
+  }
+  gameplay_icon_coords(width,true,&x,&y);
+  for (int pet = 0; pet < 2; pet++) {
+    int dx = x - pet_center(width, pet), dy = y - pet_row();
+    if (dx*dx + dy*dy <= 13*13 && pet_nearby(pet)) return pet ? B_R : B_L;
+  }
+  return 0;
+}
+
+static void pet_art(int pet, int x, int y, int size)
+{
+  const char *palette = pet ? "#bowkd" : "#bowk";
+  const uint32_t *colors = pet ? horse_colors : dog_colors;
+  for (int j=0; j<size; j++) for (int k=0; k<size; k++) {
+    char pixel = pet_face[pet][j*12/size][k*12/size];
+    const char *ink = strchr(palette,pixel);
+    if (ink) ui_px(x+k,y+j,colors[ink-palette]);
+  }
+}
+
+static void draw_pet_badges(int width,int origin_x,int origin_y)
+{
+  for (int pet=0; pet<2; pet++) {
+    if (!pet_nearby(pet)) continue;
+    int cx = pet_center(width,pet)-origin_x;
+    int cy = pet_row()-origin_y;
+    ui_badge(cx,cy,C_WOOD_EDGE,C_PAPER);
+    pet_art(pet,cx-9,cy-9,18);
+  }
+}
+
+static void draw_player_badge(int cx, int cy)
+{
+  int maximum = g_ram[HM_MAX_STAMINA], stamina = g_ram[HM_CURRENT_STAMINA];
+  double energy = maximum ? (double)stamina / maximum : 0;
+  uint32_t color = energy <= .10 ? C_RED : energy <= .30 ? UI_RGB(0xf58c32) : C_GREEN;
+  uint32_t sprite[16*32]={0};
+  if (g_rom) mods_sprite(hm_bus_rd16(g_ram,0x81d210), false, sprite, 16, 32);
+  int first = 0;
+  while (first < 16) {
+    bool visible = false;
+    for (int x=0; x<16; x++) if (sprite[first*16+x]) visible = true;
+    if (visible) break;
+    first++;
+  }
+  static unsigned char angle[25][25];
+  static bool ready;
+  for (int y=-12; y<=12; y++) for (int x=-12; x<=12; x++) {
+    int radius = x*x+y*y;
+    if (radius > 144) continue;
+    uint32_t c = C_WOOD_EDGE;
+    if (radius < 121 && radius >= 81) {
+      if (!ready) {
+        double a = atan2((double)x,(double)-y);
+        if (a<0) a += 2*M_PI;
+        angle[y+12][x+12] = (unsigned char)(a*255/(2*M_PI));
+      }
+      c = angle[y+12][x+12] < energy*255 ? color : C_INK_SOFT;
+    } else if (radius < 81) {
+      c = C_PAPER;
+      if (x >= -8 && x < 8 && y >= -8 && y < 8) {
+        uint32_t p = sprite[(first+y+8)*16+x+8];
+        if (p) c = p;
+      }
+    }
+    ui_px(cx+x,cy+y,c);
+  }
+  ready = true;
+}
+
+static void slot_origin(int width, int *x, int *y)
+{
+  *x = width-HUD_SIDE_INSET-53;
+  *y = tools_center_y()-12;
+}
+
+static uint8_t hud_carried_item(void)
+{
+  return (hm_rd16(g_ram, HM_GAME_STATE) & 2) ? g_ram[HM_ITEM_ON_HAND] : 0;
+}
+
+static bool hud_slots_visible(void)
+{
+  return g_ram[HM_TOOL_SELECTED] || g_ram[HM_TOOL_BACKPACK] || hud_carried_item();
+}
+
+bool gameplay_slot_tap(int x, int y, int width, uint16_t *pad)
+{
+  if (!hud_active() || !host_gameplay_icons() || !hud_slots_visible()) return false;
+  if (touch_visible() && g_cfg.context_buttons) {
+    int id=gameplay_badge_pick(x,y,width,false);
+    if (id==HUD_PACK) *pad |= B_X;
+    return id==HUD_HAND || id==HUD_PACK;
+  }
+  gameplay_icon_coords(width,true,&x,&y);
+  int left, top;
+  slot_origin(width,&left,&top);
+  bool backpack = x >= left+25;
+  int dx = x-left-(backpack ? 38 : 12), dy = y-top-12;
+  if (dx*dx+dy*dy > 13*13) return false;
+  if (backpack) *pad |= B_X;
+  return true;
+}
+
+static void hud_frame(int x, int y, int w, int h, uint32_t pink, uint32_t fill)
+{
+  ui_rect(x + 2, y, w-4, h, pink);
+  ui_rect(x + 1, y + 1, w-2, h-2, pink);
+  ui_rect(x, y + 2, w, h-4, pink);
+  /* Half coverage on the inner pixel gives a 1.5px stroke at native resolution. */
+  uint32_t inner = (pink & fill) + (((pink ^ fill) & 0xfefefefeu) >> 1);
+  ui_rect(x + 2, y + 1, w-4, h-2, inner);
+  ui_rect(x + 1, y + 2, w-2, h-4, inner);
+  ui_rect(x + 2, y + 2, w-4, h-4, fill);
+}
+
+/* Compose the touch HUD at its native resolution, then scale the completed
+ * artwork. Transparent pixels leave the scene underneath intact. */
+static void hud_group(uint32_t *dst,int width,SDL_Rect rect,const uint32_t *art,int art_w,int art_h,int opacity)
+{
+  if (!opacity) return;
+  int w=rect.w,h=rect.h,left=rect.x,top=rect.y;
+  for (int y=0;y<h;y++) {
+    if ((unsigned)(top+y)>=224) continue;
+    for (int x=0;x<w;x++) {
+      int sx=(2*x+1)*art_w/(2*w), sy=(2*y+1)*art_h/(2*h);
+      uint32_t fg=art[sy*art_w+sx];
+      if (!fg || (unsigned)(left+x)>=(unsigned)width) continue;
+      uint32_t *pixel=&dst[(top+y)*width+left+x];
+      if (opacity==100) { *pixel=fg; continue; }
+      *pixel=ui_over(fg,*pixel,(255*opacity+50)/100);
+    }
+  }
+}
+
+/* The preview includes example tools and animals even before a diary is loaded. */
+static bool badge_visible(int id,bool preview)
+{
+  if (touch_placement(&g_cfg,id)->hidden) return false;
+  if (preview || id<=HUD_CLOCK) return true;
+  if (id<=HUD_PACK) return hud_slots_visible();
+  return pet_nearby(id-HUD_DOG);
+}
+
+SDL_Rect gameplay_badge_rect(int id,int width,bool preview)
+{
+  const struct TouchPlacement *p=touch_placement(&g_cfg,id);
+  int scale=(105*g_cfg.touch_size+50)/100;
+  int art_w=id==HUD_CLOCK ? 32 : 26, art_h=id==HUD_CLOCK ? 36 : 26;
+  int w=(art_w*scale*p->size+5000)/10000, h=(art_h*scale*p->size+5000)/10000;
+  int x,y;
+  if (id<=HUD_CLOCK) {
+    x=HUD_SIDE_INSET+((id==HUD_CLOCK ? 42 : 15)*scale+50)/100;
+    y=(id==HUD_CLOCK ? 18 : 15)*scale/100;
+  } else {
+    bool other_pet=id==HUD_DOG && badge_visible(HUD_HORSE,preview);
+    x=width-HUD_SIDE_INSET-((id==HUD_HAND || other_pet ? 41 : 15)*scale+50)/100;
+    int tools_y=preview ? 15+26*(!g_cfg.placement[8].hidden || !g_cfg.placement[9].hidden) : tools_center_y();
+    bool tools=badge_visible(HUD_HAND,preview) || badge_visible(HUD_PACK,preview);
+    y=(tools_y+(id>=HUD_DOG && tools ? 26 : 0))*scale/100;
+  }
+  if (p->x>=0) x=(p->x*(width-1)+500)/1000;
+  if (p->y>=0) y=(p->y*223+500)/1000;
+  return (SDL_Rect){SDL_clamp(x-w/2,0,width-w),SDL_clamp(y-h/2,0,224-h),w,h};
+}
+
+int gameplay_badge_pick(int x,int y,int width,bool preview)
+{
+  for (int id=HUD_HORSE;id>=HUD_PORTRAIT;id--) {
+    if (!badge_visible(id,preview)) continue;
+    SDL_Rect r=gameplay_badge_rect(id,width,preview);
+    if (x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h) return id;
+  }
+  return -1;
+}
+
+void gameplay_badges_draw(uint32_t *dst,int stride,int width,int offset,bool preview)
+{
+  for (int id=HUD_PORTRAIT;id<=HUD_HORSE;id++) {
+    if (!badge_visible(id,preview)) continue;
+    int w=id==HUD_CLOCK ? 32 : 26,h=id==HUD_CLOCK ? 36 : 26;
+    uint32_t art[32*36]={0};
+    ui_target(art,w,h);
+    if (id==HUD_PORTRAIT) draw_player_badge(13,13);
+    else if (id==HUD_CLOCK) {
+      char time[16];
+      clock_face(16,14,10);
+      snprintf(time,sizeof time,"%u:%02u",g_ram[HM_HOUR],(g_ram[HM_MINUTES]%15)*4);
+      ui_text_sh(UI_SMALL,16-ui_text_w(UI_SMALL,time)/2,34,time,C_CREAM);
+    } else {
+      ui_badge(13,13,id==HUD_HAND ? UI_RGB(0xff73b5) : C_WOOD_EDGE,C_PAPER);
+      if (id>=HUD_DOG) pet_art(id-HUD_DOG,4,4,18);
+      else if (id==HUD_HAND && hud_carried_item()) mods_bag_icon(5,5,hud_carried_item());
+      else {
+        int item=g_ram[id==HUD_HAND ? HM_TOOL_SELECTED : HM_TOOL_BACKPACK];
+        if (preview && !item) item=id==HUD_HAND ? 1 : 2;
+        if (g_rom) tool_icon(5,5,item); else ui_icon(5,5,item);
+      }
+    }
+    SDL_Rect r=gameplay_badge_rect(id,width,preview);
+    r.x+=offset;
+    int opacity=(100-g_cfg.touch_transparency)*(100-touch_placement(&g_cfg,id)->transparency)/100;
+    hud_group(dst,stride,r,art,w,h,opacity);
+  }
+  ui_target(dst,stride,224);
+}
+
+void gameplay_corner_icons(uint32_t *dst,int width)
+{
+  char text[32];
+  if (host_gameplay_icons() && touch_visible() && g_cfg.context_buttons) gameplay_badges_draw(dst,width,width,0,false);
+  else if (host_gameplay_icons()) {
+    uint32_t icons[HUD_GROUP_W*HUD_GROUP_H]={0};
+    bool mobile=touch_visible();
+    int opacity=100-g_cfg.touch_transparency;
+    ui_target(icons,HUD_GROUP_W,HUD_GROUP_H);
+    draw_player_badge(15,15);
+    clock_face(42,14,10);
+    snprintf(text,sizeof text,"%u:%02u",g_ram[HM_HOUR],(g_ram[HM_MINUTES]%15)*4);
+    ui_text_sh(UI_SMALL,42-ui_text_w(UI_SMALL,text)/2,34,text,C_CREAM);
+    hud_group(dst,width,hud_rect(width,false),icons,HUD_GROUP_W,HUD_GROUP_H,mobile ? opacity : 100);
+
+    int x,y;
+    slot_origin(width,&x,&y);
+    memset(icons,0,sizeof icons);
+    draw_pet_badges(width,x-1,y-1);
+    if (hud_slots_visible()) {
+      ui_badge(13,13,UI_RGB(0xff73b5),C_PAPER);
+      ui_badge(39,13,C_WOOD_EDGE,C_PAPER);
+      uint8_t carried=hud_carried_item();
+      if (carried) mods_bag_icon(5,5,carried);
+      else tool_icon(5,5,g_ram[HM_TOOL_SELECTED]);
+      tool_icon(31,5,g_ram[HM_TOOL_BACKPACK]);
+    }
+    hud_group(dst,width,hud_rect(width,true),icons,HUD_GROUP_W,HUD_GROUP_H,opacity);
+  }
+  ui_target(dst,width,224);
+}
+
+bool gameplay_hud(uint32_t *dst, int width)
+{
+  if (mods_controls_waiting()) return false;
+  if (!hud_active()) return false;
+  if (!dst) return host_gameplay_icons();
+  char text[32];
+  int order[3],slots[5];
+  int count=nearby_girls(order,slots);
+#ifdef SDL_PLATFORM_ANDROID
+  if (count>1) count=1;
+#endif
+  ui_target(dst,width,224);
+  if (count) load_faces();
+  SDL_Rect view = gameplay_view(width), cards[3];
+  for (int i=0; i<count; i++) {
+    int girl = order[i], slot = slots[girl];
+    int cx = (field_x(hm_rd16(g_ram,slot+SLOT_X),width)-view.x)*width/view.w;
+    int feet = (int)hm_rd16(g_ram,slot+SLOT_Y)-hm_rd16(g_ram,HM_CAM_Y);
+    int row = bound((feet-28-view.y)*224/view.h-19,224-19);
+    int card_x = bound(cx-23,width-46);
+    /* Stack nearby labels upward when characters stand shoulder to shoulder. */
+    for (int j=0; j<i; j++) {
+      if (abs(cards[j].x-card_x)<47 && abs(cards[j].y-row)<20)
+        row = cards[j].y >= 20 ? cards[j].y-20 : cards[j].y+20;
+    }
+    cards[i] = (SDL_Rect){card_x,row,46,19};
+    unsigned love = hm_rd16(g_ram,HM_HEARTS_BASE+2*girl);
+    if (love > 999) love = 999;
+    hud_frame(card_x,row,46,19,C_WOOD_EDGE,C_PAPER);
+    ui_image(card_x+2,row+2,s_face[girl],16,16);
+    ui_text(UI_SMALL,card_x+18,row+8,T(names[girl]),C_INK);
+    unsigned red = (love*255 + 499)/999;
+    ui_heart_pixels(card_x+18,row+11,UI_RGB(red << 16),UI_RGB((red/2) << 16),0);
+    snprintf(text,sizeof text,"x %u",(love+50)/100);
+    ui_text(UI_SMALL,card_x+27,row+17,text,C_INK);
+  }
+  return true;
 }
 
 static void draw_farm(int x, int y)
@@ -575,20 +1141,21 @@ static void draw_farm(int x, int y)
  * M, else L); a chicken 8 bytes at $7E:C286 (+0: 02 egg, 04 chick, 08 hen,
  * 10 hungry; +1 the map, $28 the coop). Pictures: the game's own sprites
  * (cow $1C7, calf $1BA, hen $212, chick $217, the egg item $23). */
-enum { COWS = 12, CHICKENS = 13, ROWS_SHOWN = 5 };
+enum { COWS = 12, CHICKENS = 13, ANIMAL_CAPACITY = COWS + CHICKENS + 2, ROWS_SHOWN = 5 };
 static const uint8_t *cow(int i) { return &g_ram[HM_COW_DATA + 16 * i]; }
 static const uint8_t *hen(int i) { return &g_ram[HM_CHICKEN_DATA + 8 * i]; }
 /* the animals there are, cows first: (section 0 cow / 1 chicken, slot) */
-static int animal_list(int sec[COWS + CHICKENS], int slot[COWS + CHICKENS])
+static int animal_list(int sec[ANIMAL_CAPACITY], int slot[ANIMAL_CAPACITY])
 {
   int n = 0;
+  for (int pet=0; pet<2; pet++) if (pet_owned(pet)) { sec[n] = 2+pet; slot[n++] = 0; }
   for (int i = 0; i < COWS; i++) if (cow(i)[0]) { sec[n] = 0; slot[n] = i; n++; }
   for (int i = 0; i < CHICKENS; i++) if (hen(i)[0]) { sec[n] = 1; slot[n] = i; n++; }
   return n;
 }
 static void animals_move(int dx, int dy)
 {
-  int sec[COWS + CHICKENS], slot[COWS + CHICKENS];
+  int sec[ANIMAL_CAPACITY], slot[ANIMAL_CAPACITY];
   int n = animal_list(sec, slot);
   (void)dx;
   if (!n) { s.ac = s.ar = 0; return; }
@@ -600,6 +1167,7 @@ static void animals_move(int dx, int dy)
 /* the animal's picture, the game's own sprite, in a w x h box at (x, y) */
 static void animal_picture(int sec, int i, int x, int y, int w, int h)
 {
+  if (sec >= 2) { pet_art(sec-2,x+(w-h)/2,y,h); return; }
   static uint32_t px[48 * 24];
   uint8_t st = sec == 0 ? cow(i)[0] : hen(i)[0];
   bool ok;
@@ -617,13 +1185,14 @@ static void animal_picture(int sec, int i, int x, int y, int w, int h)
 }
 static void animal_name(int sec, int i, char *buf, size_t n)
 {
+  if (sec >= 2) { snprintf(buf,n,"%s",sec == 2 ? T("Dog") : T("Horse")); return; }
   snprintf(buf, n, "%s %d", sec == 0 ? T("Cow") : T("Chicken"), i + 1);
 }
 /* like the girls' hearts: a row each, the cows with ten hearts of
  * happiness (0-255; the chickens have none) */
 static void draw_animals(int x, int y)
 {
-  int sec[COWS + CHICKENS], slot[COWS + CHICKENS];
+  int sec[ANIMAL_CAPACITY], slot[ANIMAL_CAPACITY];
   int n = animal_list(sec, slot);
   if (!n) { ui_text(UI_BODY, x + 4, y + 40, T("No animals yet."), C_INK_SOFT); return; }
   if (s.ac >= n) s.ac = n - 1;
@@ -644,7 +1213,7 @@ static void draw_animals(int x, int y)
       for (int h = 0; h < 10; h++) ui_heart(x + 112 + h * 9, ry + 6, col, (unsigned)h < full);
       char num[8]; snprintf(num, sizeof num, "%u", v);
       ui_text_r(UI_SMALL, x + 236, ry + 12, num, C_INK_SOFT);
-    } else {
+    } else if (sc == 1) {
       uint8_t st = hen(i)[0];
       const char *kind = (st & 0x02) ? T("egg in the incubator") : (st & 0x04) ? T("chick") : T("hen");
       ui_text(UI_SMALL, x + 112, ry + 12, kind, C_INK_SOFT);
@@ -657,12 +1226,21 @@ static void draw_animals(int x, int y)
 }
 static void animal_details(int x)
 {
-  int sec[COWS + CHICKENS], slot[COWS + CHICKENS];
+  int sec[ANIMAL_CAPACITY], slot[ANIMAL_CAPACITY];
   int n = animal_list(sec, slot);
   if (!n) { ui_text(UI_BODY, x, 193, T("No animals yet."), C_INK_SOFT); return; }
   if (s.ac >= n) s.ac = n - 1;
   int i = slot[s.ac];
   char a[96], b[128];
+  if (sec[s.ac] >= 2) {
+    animal_name(sec[s.ac],i,a,sizeof a);
+    ui_text(UI_BODY,x,193,a,C_INK);
+    if (sec[s.ac] == 2) {
+      snprintf(b,sizeof b,"%s: %u",T("Dog hugs"),hm_rd16(g_ram,HM_DOG_HUGS));
+      ui_text(UI_SMALL,x,205,b,C_INK_SOFT);
+    }
+    return;
+  }
   if (sec[s.ac] == 0) {
     const uint8_t *c = cow(i);
     if (!c[0]) { ui_text(UI_BODY, x, 193, T("(empty)"), C_INK_SOFT); return; }
@@ -692,21 +1270,47 @@ static void animal_details(int x)
   }
 }
 
+static const char *swap_label(void)
+{
+  return host_show_button_hints() ? T("X  hand ↔ backpack") : T("Swap tools");
+}
+
+static void store_label(char *label, size_t size)
+{
+  if (host_show_button_hints() && s.cy>=0) snprintf(label,size,"Y / O  %s",T("Move items"));
+  else if (!g_cfg.remote_tool_shed) label[0] = 0;
+  else if (host_show_button_hints()) snprintf(label,size,"%s %s",T("Y  put away in"),T("the tool shed"));
+  else snprintf(label,size,"%s",T("Store in shed"));
+}
+
 static void draw_textbox(void)
 {
   ui_frame(4, 176, 248, 44, C_PAPER);
-  int x = 12;
+  ui_vline(9,183,29,C_PAPER_LINE);
+  int x = 13;
+  if (s.tab==0) {
+    ui_frame(185,146,58,16,s.moving ? C_SELECT : C_CREAM);
+    ui_text_c(UI_SMALL,214,157,s.moving ? T("Cancel") : T("Move items"),C_INK);
+    if (s.moving) {
+      ui_text(UI_SMALL,x,193,s.source<0 ? T("Choose an item to move.") : T("Choose a destination slot."),C_INK);
+      return;
+    }
+  }
   if (on_bag()) {
-    if (s.message[0]) ui_text(UI_BODY, x, 193, s.message, C_GREEN_DARK);
+    if (s.message[0]) ui_text_wrap(ui_text_w(UI_BODY,s.message)<=230 ? UI_BODY : UI_SMALL,x,190,230,9,2,s.message,C_GREEN_DARK);
     else if (!player_free()) ui_text(UI_BODY, x, 193, T("(only while you can move)"), C_RED);
-    else ui_text(UI_BODY, x, 193, s.live ? T("Tap: take it out") : T("A  take it out"), C_INK);
-    ui_text(UI_SMALL, x, 205, T("Q  put what you carry in / take the last out"), C_INK_SOFT);
+    else if (s.tool_preview) ui_text(UI_SMALL, x, 193, T("Tap twice to select, or drag to a slot."), C_INK);
+    else ui_text(UI_SMALL, x, 193, T("Tap twice to select, or drag to a slot."), C_INK);
+    if (host_show_button_hints()) ui_text(UI_SMALL, x, 205, T("Q  put what you carry in / take the last out"), C_INK_SOFT);
   } else if (s.tab == 0) {
-    if (s.message[0]) ui_text(UI_BODY, x, 193, s.message, C_GREEN_DARK);
+    if (s.message[0]) ui_text_wrap(ui_text_w(UI_BODY,s.message)<=230 ? UI_BODY : UI_SMALL,x,190,230,9,2,s.message,C_GREEN_DARK);
+    else if (s.cy >= 0 && !g_cfg.remote_tool_shed) ui_text_wrap(UI_SMALL,x,190,230,9,2,T("Go to the tool shed to pick up or store tools."),C_INK);
     else if (!player_free()) ui_text(UI_BODY, x, 193, T("(only while you can move)"), C_RED);
-    else ui_text(UI_BODY, x, 193, s.live ? T("Tap a tool: hold it") : T("A  equip"), C_INK);
+    else if (s.tool_preview) ui_text(UI_SMALL, x, 193, T("Tap twice to select, or drag to a slot."), C_INK);
+    else ui_text(UI_SMALL, x, 193, T("Tap twice to select, or drag to a slot."), C_INK);
     char help[128];
-    snprintf(help, sizeof help, "%s    %s %s", T("X  hand ↔ backpack"), T("Y  put away in"), T("the tool shed"));
+    char store[80]; store_label(store,sizeof store);
+    snprintf(help, sizeof help, "%s    %s", swap_label(), store);
     ui_text(UI_SMALL, x, 205, help, C_INK_SOFT);
   } else if (s.tab == 3) {
     animal_details(x);
@@ -724,7 +1328,7 @@ static void draw_textbox(void)
     ui_text(UI_BODY, x, 196, d, C_INK);
   }
   if (s.live) ui_text(UI_SMALL, x, 214, T("Tap to choose  ·  the game goes on"), C_INK_SOFT);
-  else ui_text(UI_SMALL, x, 214, T("B / M / Esc  close     ·     the game is paused"), C_INK_SOFT);
+  else if (host_show_button_hints()) ui_text(UI_SMALL, x, 214, T("B / M / Esc  close     ·     the game is paused"), C_INK_SOFT);
   /* the blinking-arrow corner of a game text box, standing still */
   for (int j = 0; j < 3; j++) ui_hline(241 + j, 210 + j, 5 - 2 * j, C_WOOD_DARK);
 }
@@ -766,10 +1370,11 @@ static void move(int dx, int dy)
     s.cx = (s.cx + cols + dx) % cols;
   }
 }
-static void tab(int dir) { s.tab = (s.tab + ntabs() + dir) % ntabs(); s.message[0] = 0; }
+static void tab(int dir) { s.moving=false; s.tab = (s.tab + ntabs() + dir) % ntabs(); s.message[0] = 0; }
 
 void pause_action(char a)
 {
+  s.tool_preview = false;
   switch (a) {
     case 'u': move(0, -1); break;
     case 'd': move(0, +1); break;
@@ -779,7 +1384,8 @@ void pause_action(char a)
     case 'R': tab(+1); break;
     case 'A': action_a(); break;
     case 'X': action_x(); break;
-    case 'Y': action_y(); break;
+    case 'Y': if (s.cy<0 && !s.moving) action_y(); else toggle_move(); break;
+    case 'O': toggle_move(); break;
     case 'B': s.open = false; break;
   }
 }
@@ -794,39 +1400,96 @@ static bool text_hit(int mx, int my, int x, int base, const char *t)
 {
   return hit(mx, my, x - 2, base - 9, ui_text_w(UI_SMALL, t) + 4, 12);
 }
-void pause_mouse(int mx, int my, bool moved, bool click, bool rclick, int wheel)
+static int inventory_hit(int mx,int my,int *col,int *row)
 {
-  if (rclick) { s.open = false; return; }
-  if (wheel && s.tab == 3) animals_move(0, -wheel);
-  if (mx < 0 || (!moved && !click)) return;
-  for (int t = 0, x = 8; t < ntabs(); t++) {                    /* the tabs */
-    int w = ui_text_w(UI_SMALL, T(kTabs[t])) + 12;
-    if (hit(mx, my, x, 53, w, 17)) { if (click && s.tab != t) { s.tab = t; s.message[0] = 0; } return; }
-    x += w + 2;
-  }
-  if (click && text_hit(mx, my, 12, 214, T("B / M / Esc  close"))) { s.open = false; return; }
-  if (s.tab == 0) {
     int cx = 0, cy = -9;
     if (hit(mx, my, 104, 8, 26, 26)) { cx = 0; cy = -1; }
     else if (hit(mx, my, 134, 8, 26, 26)) { cx = 1; cy = -1; }
     for (int i = 0; i < NTOOLS && cy == -9; i++)
-      if (hit(mx, my, 12 + (i % GRID_COLS) * 21, 83 + (i / GRID_COLS) * 21, 20, 20)) { cx = i % GRID_COLS; cy = i / GRID_COLS; }
+      if (hit(mx, my, 12 + (i % GRID_COLS) * 21, 83 + (i / GRID_COLS) * grid_pitch(), 20, grid_pitch()-1)) { cx = i % GRID_COLS; cy = i / GRID_COLS; }
     for (int i = 0; i < 9 && cy == -9 && g_cfg.crop_bag; i++)
       if (hit(mx, my, 12 + i * 18, 72 + 11 + GRID_ROWS * 21 + 1, 18, 18)) { cx = i; cy = BAG_ROW; }
+    *col=cx; *row=cy;
+    if (cy==-9) return -1;
+    if (cy==-1) return HAND_SLOT+cx;
+    return cy==BAG_ROW ? NTOOLS+cx : cy*GRID_COLS+cx;
+}
+static struct { int source,x,y,start_x,start_y; bool active; } drag={.source=-1};
+bool pause_drag(int width,int x,int y,int phase)
+{
+  x-=(width-LW)/2;
+  int cx,cy,slot=inventory_hit(x,y,&cx,&cy);
+  if (phase==0) {
+    drag.source=s.tab==0 && slot_item(slot) ? slot : -1;
+    drag.start_x=x; drag.start_y=y; drag.active=false;
+    return false;
+  }
+  if (phase==3 || s.tab!=0) { drag.source=-1; drag.active=false; return false; }
+  if (drag.source<0) return false;
+  drag.x=x; drag.y=y;
+  if (abs(x-drag.start_x)+abs(y-drag.start_y)>=4) drag.active=true;
+  bool active=drag.active;
+  if (phase==2) {
+    if (active) {
+      if (slot>=0) { s.cx=cx; s.cy=cy; transfer(drag.source,slot); }
+      s.moving=s.tool_preview=false; s.source=-1;
+    }
+    drag.source=-1; drag.active=false;
+  }
+  return active;
+}
+void pause_mouse(int width, int mx, int my, bool moved, bool click, bool rclick, int wheel)
+{
+  bool confirm = s.tool_preview;
+  if (click) s.tool_preview = false;
+  if (rclick) { s.open = false; return; }
+  if (wheel && s.tab == 3) animals_move(0, -wheel);
+  if (mx < 0 || (!moved && !click)) return;
+  if (width && show_back_button() && hit(mx,my,width-CLOSE_W-CLOSE_MARGIN,CLOSE_MARGIN,CLOSE_W,CLOSE_H)) {
+    if (click) {
+      if (s.moving) toggle_move();
+      else if (s.tab) { s.tab=0; s.message[0]=0; s.tool_preview=false; }
+      else s.open=false;
+    }
+    return;
+  }
+  if (width) mx -= (width-LW)/2;
+  for (int t = 0, x = 8; t < ntabs(); t++) {                    /* the tabs */
+    int w = ui_text_w(UI_SMALL, T(kTabs[t])) + 12;
+    if (hit(mx, my, x, 53, w, 17)) { if (click && s.tab != t) { s.moving=false; s.tab = t; s.message[0] = 0; } return; }
+    x += w + 2;
+  }
+  if (click && host_show_button_hints() && text_hit(mx, my, 12, 214, T("B / M / Esc  close"))) { s.open = false; return; }
+  if (s.tab == 0) {
+    if (click && hit(mx,my,185,146,58,16)) { toggle_move(); return; }
+    int cx=0,cy=-9;
+    inventory_hit(mx,my,&cx,&cy);
     if (cy != -9) {
-      if (cx != s.cx || cy != s.cy) { s.cx = cx; s.cy = cy; s.message[0] = 0; }
-      if (click) action_a();
+      bool same = cx == s.cx && cy == s.cy;
+      if (!same) { s.tool_preview = false; s.cx = cx; s.cy = cy; s.message[0] = 0; }
+      if (click) {
+        if (s.moving) { move_item(); return; }
+        if (cy >= 0 && !on_bag() && !g_cfg.remote_tool_shed) {
+          say(T("Go to the tool shed to pick up or store tools."));
+          return;
+        }
+        if ((s.open || !on_bag()) && cy >= 0 && !(same && confirm)) {
+          s.tool_preview = slot_item(current_slot()) != 0;
+          s.message[0] = 0;
+        }
+        else action_a();
+      }
       return;
     }
     if (click && !on_bag()) {                                  /* the help line */
-      const char *xs = T("X  hand ↔ backpack");
-      char ys[96]; snprintf(ys, sizeof ys, "%s %s", T("Y  put away in"), T("the tool shed"));
+      const char *xs = swap_label();
+      char ys[96]; store_label(ys,sizeof ys);
       int x2 = 12 + ui_text_w(UI_SMALL, xs) + ui_text_w(UI_SMALL, "    ");
       if (text_hit(mx, my, 12, 205, xs)) action_x();
-      else if (text_hit(mx, my, x2, 205, ys)) action_y();
+      else if (ys[0] && text_hit(mx, my, x2, 205, ys)) { if (host_show_button_hints() && s.cy>=0) toggle_move(); else action_y(); }
     }
   } else if (s.tab == 3) {
-    int sec[COWS + CHICKENS], slot[COWS + CHICKENS];
+    int sec[ANIMAL_CAPACITY], slot[ANIMAL_CAPACITY];
     int n = animal_list(sec, slot);
     for (int r = 0; r < ROWS_SHOWN && s.ar + r < n; r++)
       if (hit(mx, my, 8, 72 + r * 19, 242, 19)) s.ac = s.ar + r;
@@ -859,12 +1522,13 @@ void pause_live_touch(int action, int x, int y)
 {
   static int last_y, acc;
   if (!hm_diary_loaded(g_ram)) return;
-  if (action == 0) {                                  /* down: a click there */
-    last_y = y; acc = 0;
-    bool keep = s.open;
-    pause_mouse(x, y, true, true, false, 0);
-    s.open = keep;                                    /* "close" means nothing here */
-  } else if (action == 1 && s.tab == 3) {             /* a drag on the animals: scroll */
+  if (s.open) return;
+  if (action==0) { last_y=y; acc=0; }
+  if (s.tab==0 && pause_drag(LW,x,y,action)) return;
+  if (action==2) {
+    pause_mouse(0,x,y,true,true,false,0);
+    s.open=false;
+  } else if (action==1 && s.tab==3) {
     acc += y - last_y; last_y = y;
     while (acc <= -12) { animals_move(0, +1); acc += 12; }
     while (acc >= 12) { animals_move(0, -1); acc -= 12; }
@@ -874,6 +1538,9 @@ void pause_live_touch(int action, int x, int y)
 bool pause_can_open(void) { return hm_diary_loaded(g_ram); }
 void pause_open(void)
 {
+  drag.source=-1; drag.active=false;
+  s.moving=false;
+  s.tool_preview = false;
   s.open = true;
   s.message[0] = 0;
   if (s.tab >= ntabs()) s.tab = 0;
@@ -886,6 +1553,10 @@ bool pause_is_open(void) { return s.open; }
 void pause_draw(uint32_t *dst, int dst_w)
 {
   render();
+  if (drag.active) {
+    uint8_t item=slot_item(drag.source);
+    if (item) mods_bag_icon(drag.x-8,drag.y-8,item);
+  }
   int ox = (dst_w - LW) / 2;
   for (int y = 0; y < LH; y++)
     for (int x = 0; x < dst_w; x++) {
@@ -893,4 +1564,19 @@ void pause_draw(uint32_t *dst, int dst_w)
       dst[y * dst_w + x] = (lx >= 0 && lx < LW) ? s_canvas[y * LW + lx]
                          : ((((lx >> 4) ^ (y >> 4)) & 1) ? C_CHECK_B : C_CHECK_A);
     }
+  if (show_back_button()) {
+    int x = dst_w-CLOSE_W-CLOSE_MARGIN, y = CLOSE_MARGIN;
+    ui_target(dst,dst_w,LH);
+    ui_frame(x,y,CLOSE_W,CLOSE_H,C_PAPER);
+    if (s.tab || s.moving) {
+      ui_hline(x+5,y+7,11,C_WOOD_EDGE);
+      for (int i=0;i<5;i++) {
+        ui_px(x+5+i,y+7-i,C_WOOD_EDGE);
+        ui_px(x+5+i,y+7+i,C_WOOD_EDGE);
+      }
+    } else for (int i=0; i<7; i++) {
+      ui_hline(x+6+i,y+4+i,2,C_WOOD_EDGE);
+      ui_hline(x+12-i,y+4+i,2,C_WOOD_EDGE);
+    }
+  }
 }

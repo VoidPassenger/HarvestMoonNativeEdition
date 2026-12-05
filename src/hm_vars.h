@@ -461,6 +461,8 @@
                                             passable */
 #define SLOT_FLAGS               0x01    /* 8b: bit 0 has a sprite, 1 create the object,
                                             2 the sprite changed, 3 wanders, 4 frozen */
+#define HM_HORSE_EVENT_SLOT      (0xB586 + 0x17 * 64)
+#define HM_DOG_EVENT_SLOT        (0xB586 + 0x16 * 64)
 #define SLOT_ANIM_ENTRY          0x02    /* 8b: the entry in its animation table (the way
                                             it faces) */
 #define SLOT_STEP_X              0x03    /* 8b signed: its step */

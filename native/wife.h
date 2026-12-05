@@ -17,6 +17,7 @@ void wife_dialog_draw(uint32_t *dst, int w);
 void wife_reset(void);                      /* a new game, a reset, another ROM */
 void wife_frame(uint8_t *ram);              /* the end of every frame */
 uint16_t wife_pad(uint16_t pad);            /* the buttons the game is given */
+int wife_girl_for_sprite(uint16_t sprite);
 
 /* Someone the game does not know as the wife standing in for one (the male
  * suitors' husband, native/suitors.c): `girl` is whose scripts the game runs

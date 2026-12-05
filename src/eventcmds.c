@@ -451,10 +451,13 @@ void hm_Event_DogFrame(uint8_t *ram, HmRegs *r)
       ram[HM_DOG_TIMER] = lda8(r, (uint8_t)(t + 1));
     } else {
       ram[HM_DOG_TIMER] = 0;
-      dog_mood(ram, r);
+      if (!g_hm_dog_direction) dog_mood(ram, r);
     }
   }
-  if ((r->a = hm_rd16(ram, HM_FLAGS_60) & 0x0010)) dog_called(ram, r);
+  if ((r->a = hm_rd16(ram, HM_FLAGS_60) & 0x0010) && g_hm_dog_whistle != 2) {
+    dog_called(ram, r);
+    if (g_hm_dog_whistle == 1) g_hm_dog_whistle = 2;
+  }
   count_frame(ram, r);
 }
 
@@ -667,6 +670,8 @@ void hm_Event_MoveSlot(uint8_t *ram, HmRegs *r)
   slot_w8(ram, r, SLOT_STEP_TIMER, v);
   slot_w8(ram, r, SLOT_FLAGS, lda8(r, slot8(ram, r, SLOT_FLAGS) | 0x20));
   advance(ram, r, 1);
+  HmRegs motion=*r;
+  hm_road_script_move(ram,&motion);
 }
 
 /* Event_FreeOwnSlot ($84:8CE2): the slot is no longer in use (and

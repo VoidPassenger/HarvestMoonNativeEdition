@@ -1,38 +1,41 @@
 /*
  * touch.c — on-screen controls for touch screens, in the look of the game's
- * menus: a wooden cross for the arrows, A B X Y as parchment coins with the
- * SNES pad's letters, L and R as wooden tabs, Select and Start as little
- * parchment signs, and four small signs: the pause menu, the crop bag, the
- * launcher and fast forward.
+ * menus: parchment buttons with a wooden rim and a switchable directional pad.
  *
  * They are drawn at the game's own pixel size (the screen's height is 224
- * of them). Beside a 4:3 picture they sit in the bars, solid, on the pause
- * menu's checkered floor; when the picture fills the screen (widescreen)
- * they go over its edges, see-through (solid while pressed). Auto (the default): they show when the screen is
+ * of them). Controls are anchored to the full display. Auto (the default): they show when the screen is
  * touched and hide when keys or a gamepad are used (the AYN Thor's own
  * buttons); on a phone with no gamepad they are there from the start.
  *
  * Several fingers at once. A finger that lands on the cross stays on it
  * (it may slide anywhere: the direction is from the cross's middle, eight
- * ways); one on A B X Y may slide from button to button. A touch on the
+ * ways); one on A B X Y holds that action until release. A touch on the
  * field, with mouse controls on, is the mouse: a tap a left click, a drag
  * the left button held (walking after the finger), a long press (half a
  * second, still) a right click.
  */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "touch.h"
+#include "pause.h"
+#include "mods.h"
 #include "config.h"
 #include "ui.h"
+#include "native.h"
+#include "hm_decomp.h"
+#include "hm_ram.h"
+#include "hm_vars.h"
 
 enum { LH = 224, LW_MAX = 720, FINGERS = 10 };
-enum { E_DPAD, E_A, E_B, E_X, E_Y, E_L, E_R, E_SELECT, E_START, E_MENU, E_BAG, E_LAUNCHER, E_FAST, NE };
-enum { R_NONE, R_DPAD, R_FACE, R_BTN, R_MENU, R_LAUNCHER, R_BAG, R_FAST, R_FIELD };
+enum { E_DPAD, E_A, E_B, E_X, E_Y, E_START, E_MENU, E_BAG, E_LAUNCHER, E_FAST, E_MODE, E_L, E_R, E_SELECT, NE };
+enum { R_NONE, R_DPAD, R_FACE, R_BTN, R_MENU, R_LAUNCHER, R_BAG, R_FAST, R_MODE, R_WALK, R_FIELD };
 typedef struct { int x, y, w, h; } Box;            /* the round ones: (x, y) the middle, w the radius */
 typedef struct {
   bool on; SDL_FingerID id; int role; uint16_t mask;
   float lx, ly, lx0, ly0;                          /* overlay pixels */
+  int stick_x, stick_y;
   float wx, wy;                                    /* window pixels */
   uint64_t t0; bool moved, held, right;
 } Finger;
@@ -41,65 +44,203 @@ static struct {
   bool visible;
   TouchFieldFn field;
   int lw, gx0, gx1;                                /* the overlay's width; the picture's columns */
-  float scale;                                     /* output pixels per overlay pixel */
   Box e[NE];
   Finger f[FINGERS];
   int request;
   uint64_t clear_at;
   uint32_t px[LW_MAX * LH];
-  SDL_Texture *tex; int tex_w;
+  SDL_Texture *tex;
+  int tex_w, tex_h;
+  uint32_t previous[LW_MAX * LH];
+  bool uploaded;
 } ts;
 
 static const uint16_t kFace[4] = { B_A, B_B, B_X, B_Y };
 
-static bool show_menu(void) { return g_cfg.pause_menu; }
-static bool show_bag(void) { return g_cfg.pause_menu && g_cfg.crop_bag; }
+static bool snes_layout(void) { return !g_cfg.context_buttons && !g_cfg.classic_touch_hud; }
+static const uint16_t classic_masks[]={B_L,B_R,B_SELECT};
+
+
+static bool touch_walk_enabled(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  return g_cfg.context_buttons && g_cfg.touch_walk;
+#else
+  return false;
+#endif
+}
+
+static bool choice_pad(void)
+{
+  int mode=g_ram[HM_INPUT_STATE];
+  return g_cfg.context_buttons && (mode==3 || mode==5 ||
+         (mode==2 && (g_ram[HM_TEXT_BOX_STATE]&0x10)));
+}
+
+static bool show_bag(void)
+{
+  uint8_t items[9];
+  return g_cfg.crop_bag && mods_bag_items(items)>0;
+}
+
+static int control_size(int i)
+{
+  return (touch_placement(&g_cfg,i)->size*g_cfg.touch_size*105+5000)/10000;
+}
+
+int touch_overlay_width(int out_w,int out_h)
+{
+  return SDL_clamp(out_h>0 ? (int)lroundf((float)out_w*LH/out_h) : 256,256,LW_MAX);
+}
 
 static void layout(int out_w, int out_h, SDL_FRect game)
 {
-  ts.scale = out_h > 0 ? out_h / (float)LH : 1.0f;
-  int lw = (int)(out_w / ts.scale + 0.5f);
-  ts.lw = lw < 256 ? 256 : lw > LW_MAX ? LW_MAX : lw;
-  ts.gx0 = (int)(game.x / ts.scale + 0.5f);
-  ts.gx1 = (int)((game.x + game.w) / ts.scale + 0.5f);
-  if (game.w <= 0) { ts.gx0 = 0; ts.gx1 = ts.lw; }
-  int ml = ts.gx0, mr = ts.lw - ts.gx1;
-  /* in the bars when they are wide enough (a 16:9 screen's are 71), else at the edges, over the picture */
-  int cl = ml >= 70 ? ml / 2 : 44, cr = mr >= 70 ? ts.lw - mr / 2 : ts.lw - 44;
+  ts.lw=touch_overlay_width(out_w,out_h);
+  ts.gx0=out_w>0 ? (int)lroundf(game.x*ts.lw/out_w) : 0;
+  ts.gx1=out_w>0 ? (int)lroundf((game.x+game.w)*ts.lw/out_w) : ts.lw;
+  int cl=44, cr=ts.lw-44;
   Box *e = ts.e;
+  e[E_MODE] = (Box){ cl + 25, 181, 7, 0 };
   e[E_DPAD] = (Box){ cl, 132, 33, 0 };
   e[E_A] = (Box){ cr + 23, 132, 12, 0 };
   e[E_B] = (Box){ cr, 155, 12, 0 };
   e[E_X] = (Box){ cr, 109, 12, 0 };
   e[E_Y] = (Box){ cr - 23, 132, 12, 0 };
-  e[E_L] = (Box){ cl - 30, 10, 60, 18 };
-  e[E_R] = (Box){ cr - 30, 10, 60, 18 };
-  e[E_MENU] = (Box){ cl - 30, 34, 28, 18 };
-  e[E_BAG] = (Box){ cl + 2, 34, 28, 18 };
-  e[E_LAUNCHER] = (Box){ cr - 30, 34, 28, 18 };
-  e[E_FAST] = (Box){ cr + 2, 34, 28, 18 };
-  e[E_SELECT] = (Box){ cl - 24, 190, 48, 16 };
-  e[E_START] = (Box){ cr - 24, 190, 48, 16 };
+  e[E_MENU] = (Box){ cl - 16, 49, 12, 0 };
+  e[E_BAG] = (Box){ cr - 33, 162, e[E_A].w, 0 };
+  float unit=g_cfg.touch_size/100.f;
+  int menu_x=ts.lw-(int)lroundf((41+HUD_SIDE_INSET)*unit);
+  int fast_x=ts.lw-(int)lroundf((15+HUD_SIDE_INSET)*unit);
+  int row=(int)lroundf(15*unit);
+  e[E_L]=(Box){cl,row,12,0};
+  e[E_R]=(Box){cr,row,12,0};
+  if (snes_layout() && (!touch_placement(&g_cfg,E_L)->hidden || !touch_placement(&g_cfg,E_R)->hidden)) {
+    int shoulder_size=SDL_max(touch_placement(&g_cfg,E_L)->hidden ? 0 : control_size(E_L),
+                              touch_placement(&g_cfg,E_R)->hidden ? 0 : control_size(E_R));
+    int shortcut_size=SDL_max(control_size(E_LAUNCHER),control_size(E_FAST));
+    row+=(12*shoulder_size+99)/100+(12*shortcut_size+99)/100+2;
+  }
+  e[E_LAUNCHER] = (Box){ menu_x, row, 12, 0 };
+  e[E_FAST] = (Box){ fast_x, row, 12, 0 };
+  e[E_START] = (Box){ cr, 198, 24, 8 };
+  e[E_SELECT]=(Box){cl,198,24,8};
+  for (int i=0; i<NE; i++) {
+    const struct TouchPlacement *p=touch_placement(&g_cfg,i);
+    int rx=(e[i].w*control_size(i)+99)/100;
+    int ry=(i==E_START || i==E_SELECT) ? (8*control_size(i)+99)/100 : rx;
+    if (p->x>=0) e[i].x=p->x*(ts.lw-1)/1000;
+    if (p->y>=0) e[i].y=p->y*(LH-1)/1000;
+    e[i].x=SDL_clamp(e[i].x,rx,ts.lw-1-rx);
+    e[i].y=SDL_clamp(e[i].y,ry,LH-1-ry);
+  }
 }
 
-static bool round_hit(const Box *b, float x, float y)
+static bool control_hit(int i,float x,float y)
 {
-  float dx = x - b->x, dy = y - b->y, r = b->w + 6.0f;
-  return dx * dx + dy * dy <= r * r;
+  const struct TouchPlacement *p=touch_placement(&g_cfg,i);
+  if (p->hidden) return false;
+  const Box *b=&ts.e[i];
+  float dx=(x-b->x)*100/control_size(i), dy=(y-b->y)*100/control_size(i);
+  if (i==E_START || i==E_SELECT) return fabsf(dx)<=27 && fabsf(dy)<=11;
+  int r=b->w+(i>=E_MENU && i!=E_MODE ? 1 : 6);
+  return dx*dx+dy*dy<=r*r;
 }
-static bool box_hit(const Box *b, float x, float y)
+/* One finger owns the moving base until release. Layout always starts at home. */
+static void follow_stick(void)
 {
-  return x >= b->x - 3 && x < b->x + b->w + 3 && y >= b->y - 3 && y < b->y + b->h + 3;
+  for (int i=0;i<FINGERS;i++) {
+    if (ts.f[i].on && ts.f[i].role==R_DPAD) {
+      ts.e[E_DPAD].x=ts.f[i].stick_x;
+      ts.e[E_DPAD].y=ts.f[i].stick_y;
+      break;
+    }
+  }
 }
+
+enum ActionIcon { HIDDEN, CLASSIC, TALK, HAND, GIFT, BOOT, TOOL, CAST, REEL, ACCEPT, BACK, DIARY, SPRING_IN, SPRING_OUT, BUY };
+
+static enum ActionIcon facing_action(uint16_t state)
+{
+  static const int dx[]={0,0,1,-1}, dy[]={1,-1,0,0};
+  unsigned dir=hm_rd16(g_ram,HM_PLAYER_DIRECTION)&3;
+  int px=hm_rd16(g_ram,HM_PLAYER_X), py=hm_rd16(g_ram,HM_PLAYER_Y);
+  int x=px+dx[dir]*12, y=py+dy[dir]*12;
+  bool carrying=(state&0x0812)!=0;
+  for (int i=0;i<0x31;i++) {
+    const uint8_t *s=g_ram+0xb586+i*64;
+    if (!(s[SLOT_IN_USE]&1) || !(s[SLOT_FLAGS]&1) || (s[SLOT_FLAGS]&0x40)) continue;
+    int sx=hm_rd16(s,SLOT_X)-px, sy=hm_rd16(s,SLOT_Y)-py;
+    if (sx*dx[dir]+sy*dy[dir]<0 ||
+        abs(x-(px+sx))>12 || abs(y-(py+sy))>12) continue;
+    if (i>=0x16 && i<0x30) return HAND;
+    return carrying && g_ram[HM_ITEM_ON_HAND] ? GIFT : TALK;
+  }
+  if (carrying) return HAND;
+  int tx=px+dx[dir]*7, ty=py+dy[dir]*7;
+  int width=g_ram[HM_MAP_WIDTH]==1 ? 16 : g_ram[HM_MAP_WIDTH]==2 ? 32 : 64;
+  int index=(ty/16)*width+tx/16;
+  if (tx<0 || ty<0 || tx/16>=width || index>=4096 || (hm_rd16(g_ram,HM_FLAGS_5C)&8)) return HIDDEN;
+  unsigned type=g_ram[HM_MAP_TILES+index];
+  uint32_t props=hm_rd16(g_ram,HM_TILE_PROPS)+(g_ram[HM_TILE_PROPS_BANK]<<16)+4*type;
+  unsigned sides=hm_bus_rd8(g_ram,props+3), flags=hm_bus_rd8(g_ram,props+1);
+  unsigned season=g_ram[HM_SEASON]&3;
+  if ((hm_rd16(g_ram,HM_FLAGS_60)&6) && !carrying) return type==0xf5 ? SPRING_OUT : HIDDEN;
+  if (!carrying && (sides&(1u<<dir)) && (sides&(16u<<season))) {
+    unsigned interaction=hm_bus_rd8(g_ram,props);
+    if (type>=0xf0 && (flags&1)) {
+      switch (interaction) {
+      case 0x14: case 0x26: case 0x2d: case 0x33: case 0x36: case 0x3f: return DIARY;
+      case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b: case 0x2c:
+      case 0x2f: case 0x30: case 0x31: case 0x32: case 0x34:
+      case 0x37: case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c:
+      case 0x3d: case 0x3e: case 0x51: case 0x52: return BUY;
+      case 0x41: return SPRING_IN;
+      }
+    }
+    if (type<0xc0 && (flags&0x80)) {
+      unsigned item=hm_bus_rd8(g_ram,0x82cfb4+4*type+season);
+      if ((item>=0x44 && item<=0x56) || (item>=0x1b && item<=0x1d)) return BUY;
+    }
+  }
+  if (!(sides&(1u<<dir)) || !(sides&(16u<<season))) return HIDDEN;
+  if (type>=0xf0) return flags&1 ? HAND : HIDDEN;
+  if (type>=0xe0) return HIDDEN;
+  if (type>=0xd0 || (type>=0xc0 && flags)) return TALK;
+  if (season>=2 && ((type&~1u)==0x38 || (type&~1u)==0x52 || (type&~1u)==0x60 || (type&~1u)==0x6e)) return HIDDEN;
+  return type<0xc0 && (flags&0x80) ? HAND : HIDDEN;
+}
+
+static enum ActionIcon face_icon(int i,bool preview)
+{
+  if (!g_cfg.context_buttons) return CLASSIC;
+  if (preview) return i==E_A ? TALK : i==E_B ? BOOT : i==E_Y ? TOOL : CLASSIC;
+  int mode=g_ram[HM_INPUT_STATE];
+  if (mode!=1) {
+    if (i==E_A && (mode==3 || mode==5 || (mode==2 && (g_ram[HM_TEXT_BOX_STATE]&0x3d)))) return ACCEPT;
+    if (i==E_B && mode==5) return BACK;
+    return HIDDEN;
+  }
+  uint16_t state=hm_rd16(g_ram,HM_GAME_STATE), action=hm_rd16(g_ram,HM_PLAYER_ACTION);
+  if (!g_rom || !(state&0x4000) || (state&0x1000) || (hm_rd16(g_ram,HM_FLAGS_5C)&0x20)) return HIDDEN;
+  if (action==0x11 || action==0x12) return i==E_Y ? REEL : HIDDEN;
+  if (action==3 || hm_bus_rd8(g_ram,0x84c7b6+action)) return HIDDEN;
+  if (i==E_B) return BOOT;
+  if (i==E_A) return facing_action(state);
+  if (i!=E_Y || (state&0x812)) return HIDDEN;
+  if (action==0xf) return CAST;
+  return g_ram[HM_TOOL_SELECTED] && !(hm_rd16(g_ram,HM_FLAGS_60)&0x8000) ? TOOL : HIDDEN;
+}
+
 static int face_at(float x, float y)
 {
-  for (int i = 0; i < 4; i++) if (round_hit(&ts.e[E_A + i], x, y)) return i;
+  for (int i = 0; i < 4; i++) if (face_icon(E_A+i,false)!=HIDDEN && control_hit(E_A + i,x,y)) return i;
   return -1;
 }
 static uint16_t dpad_dir(float x, float y)
 {
   float dx = x - ts.e[E_DPAD].x, dy = y - ts.e[E_DPAD].y;
-  if (dx * dx + dy * dy < 36.0f) return 0;                    /* the middle: nothing */
+  float dead=(g_cfg.analog_stick ? 4 : 6)*control_size(E_DPAD)/100.f;
+  if (dx * dx + dy * dy < dead*dead) return 0;                    /* the middle: nothing */
   float ax = fabsf(dx), ay = fabsf(dy);
   uint16_t m = 0;
   if (ax > ay * 0.42f) m |= dx < 0 ? B_LEFT : B_RIGHT;        /* eight ways */
@@ -111,20 +252,52 @@ static uint16_t dpad_dir(float x, float y)
 static void land(Finger *f)
 {
   float x = f->lx, y = f->ly;
-  const Box *e = ts.e;
   f->role = R_NONE; f->mask = 0;
+  if (mods_intro_touch_only() || mods_controls_waiting()) return;
   if (ts.visible) {
-    if (fabsf(x - e[E_DPAD].x) <= 42 && fabsf(y - e[E_DPAD].y) <= 42) { f->role = R_DPAD; f->mask = dpad_dir(x, y); return; }
+    if (!choice_pad() && !touch_walk_enabled() && control_hit(E_MODE,x,y)) {
+      f->role = R_MODE;
+
+      return;
+    }
     int k = face_at(x, y);
+    if (k==0 && g_cfg.context_buttons && g_ram[HM_INPUT_STATE]==2 &&
+        (g_ram[HM_TEXT_BOX_STATE]&0x3d)==1) {
+      hm_reveal_page=true;
+      return;
+    }
     if (k >= 0) { f->role = R_FACE; f->mask = kFace[k]; return; }
-    if (box_hit(&e[E_L], x, y)) { f->role = R_BTN; f->mask = B_L; return; }
-    if (box_hit(&e[E_R], x, y)) { f->role = R_BTN; f->mask = B_R; return; }
-    if (box_hit(&e[E_SELECT], x, y)) { f->role = R_BTN; f->mask = B_SELECT; return; }
-    if (box_hit(&e[E_START], x, y)) { f->role = R_BTN; f->mask = B_START; return; }
-    if (show_menu() && box_hit(&e[E_MENU], x, y)) { f->role = R_MENU; ts.request = 1; return; }
-    if (show_bag() && box_hit(&e[E_BAG], x, y)) { f->role = R_BAG; return; }
-    if (box_hit(&e[E_LAUNCHER], x, y)) { f->role = R_LAUNCHER; ts.request = 2; return; }
-    if (box_hit(&e[E_FAST], x, y)) { f->role = R_FAST; return; }
+    if (snes_layout()) {
+      for (int i=E_L;i<=E_SELECT;i++) if (control_hit(i,x,y)) {
+        f->role=R_BTN; f->mask=classic_masks[i-E_L]; return;
+      }
+    }
+    if (mods_start_available() && control_hit(E_START,x,y)) { f->role = R_BTN; f->mask = B_START; return; }
+    if (show_bag() && control_hit(E_BAG,x,y)) { f->role = R_BAG; return; }
+    if (control_hit(E_LAUNCHER,x,y)) { f->role = R_LAUNCHER; ts.request = 2; return; }
+    if (control_hit(E_FAST,x,y)) { f->role = R_FAST; return; }
+    Box *pad=&ts.e[E_DPAD];
+    float dx=x-pad->x, dy=y-pad->y;
+    float reach=pad->w*control_size(E_DPAD)/100.f;
+    float capture_radius=reach*1.8f;
+    bool near=!g_cfg.placement[E_DPAD].hidden &&
+              dx*dx+dy*dy<=capture_radius*capture_radius;
+    if ((!touch_walk_enabled() || choice_pad()) && (control_hit(E_DPAD,x,y) || near)) {
+      for (int i=0;i<FINGERS;i++)
+        if (ts.f[i].on && ts.f[i].role==R_DPAD) return;
+      if (near && dx*dx+dy*dy>reach*reach) {
+        int radius=(int)ceilf(reach);
+        pad->x=SDL_clamp((int)lroundf(x),radius,ts.lw-1-radius);
+        pad->y=SDL_clamp((int)lroundf(y),radius,LH-1-radius);
+      }
+      f->stick_x=pad->x; f->stick_y=pad->y;
+      f->role=R_DPAD; f->mask=dpad_dir(x,y);
+      return;
+    }
+  }
+  if (touch_walk_enabled() && g_ram[HM_INPUT_STATE]==1 && x>=ts.gx0 && x<ts.gx1 && ts.field) {
+    f->role=R_WALK;
+    return;
   }
   if (g_cfg.mouse && ts.field && x >= ts.gx0 && x < ts.gx1) {
     f->role = R_FIELD;
@@ -153,10 +326,11 @@ void touch_event(const SDL_Event *ev, int win_w, int win_h, int out_w, int out_h
       ev->type != SDL_EVENT_FINGER_UP && ev->type != SDL_EVENT_FINGER_CANCELED) return;
   if (ev->tfinger.touchID == SDL_MOUSE_TOUCHID) return;            /* the mouse, as a finger: not here */
   layout(out_w, out_h, game);
+  follow_stick();
   bool down = ev->type == SDL_EVENT_FINGER_DOWN;
   Finger *f = finger(ev->tfinger.fingerID, down);
   if (!f) return;
-  f->lx = ev->tfinger.x * out_w / ts.scale; f->ly = ev->tfinger.y * out_h / ts.scale;
+  f->lx = ev->tfinger.x * ts.lw; f->ly = ev->tfinger.y * LH;
   f->wx = ev->tfinger.x * win_w; f->wy = ev->tfinger.y * win_h;
   uint64_t now = SDL_GetTicks();
   if (down) {
@@ -170,7 +344,6 @@ void touch_event(const SDL_Event *ev, int win_w, int win_h, int out_w, int out_h
     if (dx * dx + dy * dy > 36.0f) f->moved = true;
     switch (f->role) {
     case R_DPAD: f->mask = dpad_dir(f->lx, f->ly); break;
-    case R_FACE: { int k = face_at(f->lx, f->ly); if (k >= 0) f->mask = kFace[k]; break; }
     case R_FIELD:
       if (f->moved && !f->held && !f->right) { f->held = true; ts.field(f->wx, f->wy, 1, true); }
       else ts.field(f->wx, f->wy, 0, false);
@@ -179,7 +352,16 @@ void touch_event(const SDL_Event *ev, int win_w, int win_h, int out_w, int out_h
     }
     return;
   }
+  /* Commit a short tap on release so holding only hides the switch. */
+  if (f->role==R_MODE && ev->type==SDL_EVENT_FINGER_UP && !f->moved &&
+      control_hit(E_MODE,f->lx,f->ly)) {
+    if (now-f->t0>=650) g_cfg.placement[E_MODE].hidden=1;
+    else g_cfg.analog_stick=!g_cfg.analog_stick;
+    config_save();
+  }
   /* up, or taken away by the system */
+  if (f->role==R_WALK && ev->type==SDL_EVENT_FINGER_UP && !f->moved && g_ram[HM_INPUT_STATE]==1)
+    ts.field(f->wx,f->wy,3,true);
   if (f->role == R_FIELD) {
     if (f->held) ts.field(f->wx, f->wy, 1, false);
     else if (!f->right && ev->type == SDL_EVENT_FINGER_UP) { ts.field(f->wx, f->wy, 1, true); ts.field(f->wx, f->wy, 1, false); }
@@ -194,6 +376,11 @@ void touch_frame(void)
   bool field_down = false;
   for (int i = 0; i < FINGERS; i++) {
     Finger *f = &ts.f[i];
+    if (f->on && f->role==R_MODE && !f->moved && now-f->t0>=650) {
+      g_cfg.placement[E_MODE].hidden=1;
+      f->role=R_NONE;
+      config_save();
+    }
     if (!f->on || f->role != R_FIELD) continue;
     field_down = true;
     if (!f->moved && !f->held && !f->right && now - f->t0 >= 500) {   /* a long press: the right button */
@@ -234,7 +421,7 @@ void touch_release_all(void)
   for (int i = 0; i < FINGERS; i++) ts.f[i].on = false;
   ts.request = 0;
 }
-bool touch_visible(void) { return ts.visible && g_cfg.touch != TOUCH_OFF; }
+bool touch_visible(void) { return ts.visible && g_cfg.touch != TOUCH_OFF && !mods_intro_touch_only() && !mods_controls_waiting(); }
 
 /* ── Drawing ───────────────────────────────────────────────────────────── */
 static void disc(int cx, int cy, int r, uint32_t c)
@@ -243,69 +430,61 @@ static void disc(int cx, int cy, int r, uint32_t c)
     for (int x = -r; x <= r; x++)
       if (x * x + y * y <= r * r + r) ui_px(cx + x, cy + y, c);
 }
-/* A B X Y: a parchment coin on a wooden rim, the letter in the SNES pad's
- * colour; held: the menus' highlight */
-static void coin(const Box *b, const char *letter, uint32_t ink, bool held)
+/* A capsule made of two semicircles and a straight middle. */
+static void capsule(int x,int y,int w,int h,uint32_t color)
 {
-  int cx = b->x, cy = b->y, r = b->w;
-  disc(cx, cy + 1, r, C_WOOD_EDGE);
-  disc(cx, cy, r, C_WOOD_EDGE);
-  disc(cx, cy, r - 1, C_WOOD);
-  disc(cx, cy, r - 3, held ? C_SELECT : C_PAPER);
-  if (!held)
-    for (int y = -r + 3; y <= 0; y++)                         /* a shine on the upper left */
-      for (int x = -r + 3; x <= 0; x++) {
-        int d = x * x + y * y, rr = (r - 3) * (r - 3);
-        if (d <= rr + r && d > (r - 4) * (r - 4)) ui_px(cx + x, cy + y, C_CREAM);
-      }
-  ui_text_c(UI_BODY, cx, cy + 5, letter, ink);
+  int r = (w<h ? w : h)/2;
+  disc(x+r,y+r,r,color);
+  disc(x+w-1-r,y+h-1-r,r,color);
+  if (w>h) ui_rect(x+r,y,w-2*r,h,color);
+  if (h>w) ui_rect(x,y+r,w,h-2*r,color);
 }
-/* the cross: wood, cream arrows; the arm held darker */
+
+static void cross_surface(int cx,int cy,int arm,int reach,uint32_t color)
+{
+  capsule(cx-reach,cy-arm,2*reach+1,2*arm+1,color);
+  capsule(cx-arm,cy-reach,2*arm+1,2*reach+1,color);
+}
+
 static void cross(const Box *b, uint16_t held)
 {
-  int cx = b->x, cy = b->y, R = 31, a = 10;
-  ui_rect(cx - R - 1, cy - a - 1, 2 * R + 2, 2 * a + 3, C_WOOD_EDGE);
-  ui_rect(cx - a - 1, cy - R - 1, 2 * a + 2, 2 * R + 3, C_WOOD_EDGE);
-  ui_rect(cx - R, cy - a, 2 * R, 2 * a, C_WOOD);
-  ui_rect(cx - a, cy - R, 2 * a, 2 * R, C_WOOD);
-  if (held & B_LEFT) ui_rect(cx - R, cy - a, R - a, 2 * a, C_WOOD_DARK);
-  if (held & B_RIGHT) ui_rect(cx + a, cy - a, R - a, 2 * a, C_WOOD_DARK);
-  if (held & B_UP) ui_rect(cx - a, cy - R, 2 * a, R - a, C_WOOD_DARK);
-  if (held & B_DOWN) ui_rect(cx - a, cy + a, 2 * a, R - a, C_WOOD_DARK);
-  ui_hline(cx - R, cy - a, R - a, C_WOOD_LIGHT); ui_hline(cx + a, cy - a, R - a, C_WOOD_LIGHT);
-  ui_hline(cx - a, cy - R, 2 * a, C_WOOD_LIGHT);
-  ui_vline(cx - a, cy - R, R - a, C_WOOD_LIGHT); ui_vline(cx - R, cy - a, 2 * a, C_WOOD_LIGHT);
-  disc(cx, cy, 6, C_WOOD_DARK);
-  disc(cx, cy, 4, C_WOOD);
-  for (int k = 0; k < 5; k++) {
-    uint32_t c;
-    c = (held & B_UP) ? C_SELECT : C_CREAM;    ui_hline(cx - k, cy - R + 5 + k, 2 * k + 1, c);
-    c = (held & B_DOWN) ? C_SELECT : C_CREAM;  ui_hline(cx - k, cy + R - 5 - k, 2 * k + 1, c);
-    c = (held & B_LEFT) ? C_SELECT : C_CREAM;  ui_vline(cx - R + 5 + k, cy - k, 2 * k + 1, c);
-    c = (held & B_RIGHT) ? C_SELECT : C_CREAM; ui_vline(cx + R - 5 - k, cy - k, 2 * k + 1, c);
+  int cx=b->x, cy=b->y;
+  disc(cx,cy,31,C_WOOD_EDGE);
+  disc(cx,cy,29,C_PAPER);
+  disc(cx,cy,5,C_PAPER_DARK);
+  for (int k=0; k<5; k++) {
+    ui_hline(cx-k,cy-24+k,2*k+1,(held&B_UP) ? C_GOLD : C_WOOD_DARK);
+    ui_hline(cx-k,cy+24-k,2*k+1,(held&B_DOWN) ? C_GOLD : C_WOOD_DARK);
+    ui_vline(cx-24+k,cy-k,2*k+1,(held&B_LEFT) ? C_GOLD : C_WOOD_DARK);
+    ui_vline(cx+24-k,cy-k,2*k+1,(held&B_RIGHT) ? C_GOLD : C_WOOD_DARK);
   }
 }
-/* L and R: wooden tabs, as the pause menu's */
-static void tab(const Box *b, const char *t, bool held)
+
+static void stick(const Box *b)
 {
-  ui_rect(b->x + 1, b->y, b->w - 2, b->h, C_WOOD_EDGE);
-  ui_rect(b->x, b->y + 1, b->w, b->h - 1, C_WOOD_EDGE);
-  ui_rect(b->x + 1, b->y + 1, b->w - 2, b->h - 2, held ? C_WOOD_DARK : C_WOOD);
-  if (!held) ui_hline(b->x + 2, b->y + 1, b->w - 4, C_WOOD_LIGHT);
-  ui_text_sh(UI_BODY, b->x + (b->w - ui_text_w(UI_BODY, t)) / 2, b->y + 14, t, C_CREAM);
+  int cx=b->x, cy=b->y;
+  disc(cx,cy,31,C_WOOD_EDGE);
+  disc(cx,cy,29,C_PAPER);
+  disc(cx,cy,22,C_PAPER_DARK);
+  for (int i=0; i<FINGERS; i++) {
+    if (!ts.f[i].on || ts.f[i].role!=R_DPAD) continue;
+    float dx=(ts.f[i].lx-ts.e[E_DPAD].x)*100/control_size(E_DPAD);
+    float dy=(ts.f[i].ly-ts.e[E_DPAD].y)*100/control_size(E_DPAD);
+    float length=sqrtf(dx*dx+dy*dy);
+    float scale=length>19 ? 19/length : 1;
+    cx+=(int)lroundf(dx*scale);
+    cy+=(int)lroundf(dy*scale);
+    break;
+  }
+  ui_badge(cx,cy,C_WOOD_EDGE,C_PAPER);
+  ui_hline(cx-4,cy-6,7,C_CREAM);
 }
-/* the little parchment signs */
-static void sign(const Box *b, bool held)
+
+static void system_button(const Box *b,bool held,const char *label)
 {
-  ui_rect(b->x + 1, b->y, b->w - 2, b->h, C_WOOD_EDGE);
-  ui_rect(b->x, b->y + 1, b->w, b->h - 2, C_WOOD_EDGE);
-  ui_rect(b->x + 1, b->y + 1, b->w - 2, b->h - 2, held ? C_SELECT : C_PAPER);
-  ui_hline(b->x + 2, b->y + b->h - 2, b->w - 4, held ? C_GOLD : C_PAPER_DARK);
-}
-static void sign_text(const Box *b, const char *t, bool held)
-{
-  sign(b, held);
-  ui_text_c(UI_SMALL, b->x + b->w / 2, b->y + b->h - 5, t, C_INK);
+  capsule(b->x,b->y,b->w+1,b->h+1,C_WOOD_EDGE);
+  capsule(b->x+2,b->y+2,b->w-3,b->h-3,held ? C_PAPER_DARK : C_PAPER);
+  ui_text_c(UI_SMALL,b->x+b->w/2,b->y+b->h-5,label,C_WOOD_EDGE);
 }
 static void art(int x, int y, const char *const *rows, int n, uint32_t ink, uint32_t fill)
 {
@@ -314,90 +493,255 @@ static void art(int x, int y, const char *const *rows, int n, uint32_t ink, uint
       if (rows[j][i] == '#') ui_px(x + i, y + j, ink);
       else if (rows[j][i] == 'c') ui_px(x + i, y + j, fill);
 }
+/* An ivory dial with a wooden rim, four hour marks and a pixel pictogram. */
+static void shortcut_dial(const Box *b, bool held)
+{
+  ui_badge(b->x,b->y,C_WOOD_EDGE,held ? C_PAPER_DARK : C_PAPER);
+  for (int side=-1; side<=1; side+=2) {
+    ui_rect(b->x+side*9-1,b->y-1,2,3,C_WOOD_LIGHT);
+    ui_rect(b->x-1,b->y+side*9-1,3,2,C_WOOD_LIGHT);
+  }
+}
 static void icon_menu(const Box *b, bool held)     /* the pause menu: its grid of slots */
 {
-  sign(b, held);
-  int x = b->x + (b->w - 13) / 2, y = b->y + 4;
+  shortcut_dial(b,held);
+  int x = b->x - 7, y = b->y - 4;
   for (int j = 0; j < 2; j++)
     for (int i = 0; i < 3; i++) {
       ui_rect(x + i * 5, y + j * 5, 4, 4, C_INK);
-      ui_rect(x + i * 5 + 1, y + j * 5 + 1, 2, 2, j ? C_BLUE : C_GREEN);
+      ui_rect(x + i * 5 + 1, y + j * 5 + 1, 2, 2, j ? C_WOOD_LIGHT : C_PAPER_DARK);
     }
 }
 static void icon_bag(const Box *b, bool held)      /* the crop bag: a sack */
 {
   static const char *sack[10] = { "...##...", "..#cc#..", "...##...", "..#cc#..", ".#cccc#.",
                                   "#cccccc#", "#cccccc#", "#cccccc#", ".#cccc#.", "..####.." };
-  sign(b, held);
-  art(b->x + (b->w - 8) / 2, b->y + 3, sack, 10, C_INK, C_WOOD_LIGHT);
+  shortcut_dial(b,held);
+  art(b->x-4,b->y-5, sack, 10, C_INK, C_WOOD_LIGHT);
 }
 static void icon_launcher(const Box *b, bool held) /* the launcher: three lines */
 {
-  sign(b, held);
-  int x = b->x + (b->w - 12) / 2;
-  for (int j = 0; j < 3; j++) ui_rect(x, b->y + 4 + j * 3, 12, 2, C_INK);
+  shortcut_dial(b,held);
+  static const char *book[] = {
+    ".####..####.", "######.#####", "#cccc##cccc#", "#cccc##cccc#",
+    "#cccc##cccc#", "#cccc##cccc#", "######.#####", ".####..####."
+  };
+  art(b->x-6,b->y-4,book,8,C_WOOD_EDGE,C_WOOD_LIGHT);
 }
 static void icon_fast(const Box *b, bool held)     /* fast forward: two arrows */
 {
-  sign(b, held);
-  int x = b->x + (b->w - 12) / 2, y = b->y + 8;
-  for (int k = 0; k < 5; k++) { ui_vline(x + k, y - 4 + k, 9 - 2 * k, C_INK); ui_vline(x + 6 + k, y - 4 + k, 9 - 2 * k, C_INK); }
+  shortcut_dial(b,held);
+  static const char *arrows[] = {
+    "#.....#.....","##....##....","#c#...#c#...","#cc#..#cc#..","#ccc#.#ccc#.",
+    "#cc#..#cc#..","#c#...#c#...","##....##....","#.....#....."
+  };
+  art(b->x-5,b->y-4,arrows,9,C_WOOD_EDGE,C_GOLD);
 }
 
-static void draw_controls(bool only_held)
+static void action_art(enum ActionIcon icon,int x,int y)
 {
-  uint16_t held = touch_pad();
-  const Box *e = ts.e;
-  bool menu = role_held(R_MENU), bag = role_held(R_BAG), launcher = role_held(R_LAUNCHER), fast = role_held(R_FAST);
-  if (!only_held || (held & (B_UP | B_DOWN | B_LEFT | B_RIGHT))) cross(&e[E_DPAD], held);
-  if (!only_held || (held & B_A)) coin(&e[E_A], "A", C_RED, held & B_A);
-  if (!only_held || (held & B_B)) coin(&e[E_B], "B", C_GOLD_DARK, held & B_B);
-  if (!only_held || (held & B_X)) coin(&e[E_X], "X", C_BLUE, held & B_X);
-  if (!only_held || (held & B_Y)) coin(&e[E_Y], "Y", C_GREEN_DARK, held & B_Y);
-  if (!only_held || (held & B_L)) tab(&e[E_L], "L", held & B_L);
-  if (!only_held || (held & B_R)) tab(&e[E_R], "R", held & B_R);
-  if (!only_held || (held & B_SELECT)) sign_text(&e[E_SELECT], "SELECT", held & B_SELECT);
-  if (!only_held || (held & B_START)) sign_text(&e[E_START], "START", held & B_START);
-  if (show_menu() && (!only_held || menu)) icon_menu(&e[E_MENU], menu);
-  if (show_bag() && (!only_held || bag)) icon_bag(&e[E_BAG], bag);
-  if (!only_held || launcher) icon_launcher(&e[E_LAUNCHER], launcher);
-  if (!only_held || fast) icon_fast(&e[E_FAST], fast);
+  static const char *const shapes[][11]={
+    [DIARY]={".########..",".#cccccc##.",".#c####c##.",".#cccccc##.",".#c###cc##.",".#cccccc##.",".#########.",".#ccccccc#.",".#########."},
+    [SPRING_IN]={".....#.....",".....#.....","...#c#c#...","....#c#....",".....#.....","...........",".##..##..##","#cc##cc##c#",".#########."},
+    [SPRING_OUT]={".......####",".......#cc#","......##cc#",".....##c###","....##c##.#","...##c##..#","...####...#","..........#","##..##..###"},
+    [BUY]={".....#.....","...#####...","..#cc#cc#..","..#cc#.....","...#####...",".....#cc#..","..#cc#cc#..","...#####...",".....#....."},
+    [TALK]={"..########.","##cccccccc#","#ccccccccc#","#c#cc#cc#c#","#ccccccccc#",".###cc####.","...#c#.....","...##......"},
+    [HAND]={"....##.....","..###c###..","..#c#c#c###","..#cccccc#c","#.#ccccccc#","#c#ccccccc#",".#ccccccc#.","..#ccccc#..","...#####..."},
+    [GIFT]={"..##..##...",".#cc##cc#..","..######...","###########","#ccc###ccc#","###########",".#cc###cc#.",".#cc###cc#.",".#########."},
+    [BOOT]={".######....",".#cccc#....",".#c##c#....",".#cccc#....",".#ccc#.....","#ccccc####.","#ccccccccc#","###########"},
+    [CAST]={".......###.",".....##..#.","....#....#.","...#.....#.","..#......#.",".#.......#.","##.......c.","#........#."},
+    [REEL]={".....#.....","....###....","...##c##...",".....#.....",".....#.....","..##.#.....",".#cc###....","..####....."},
+    [ACCEPT]={".........##","........##.",".......##..",".##...##...","..##.##....","...###.....","....#......"},
+    [BACK]={"....##.....","...##......","..##.......",".#########.","..##.......","...##......","....##....."}
+  };
+  if (icon==TOOL) { tool_icon(x-8,y-8,g_ram[HM_TOOL_SELECTED] ? g_ram[HM_TOOL_SELECTED] : 1); return; }
+  const char *const *rows=shapes[icon];
+  int count=0; while (rows[count]) count++;
+  art(x-5,y-count/2,rows,count,C_WOOD_EDGE,icon==GIFT ? C_GOLD : C_WOOD_LIGHT);
 }
 
-void touch_draw(SDL_Renderer *r, int out_w, int out_h, SDL_FRect game)
+static void control_art(int i,int x,int y,bool pressed,uint16_t held,bool preview)
 {
-  if (!touch_visible() || out_h <= 0) return;
+  Box b={x,y,12,0};
+  static const char *const letters[]={"A","B","X","Y"};
+  switch (i) {
+  case E_DPAD: if (g_cfg.analog_stick && (preview || !choice_pad())) stick(&b); else cross(&b,held); break;
+  case E_MODE:
+    disc(x,y,7,C_WOOD_EDGE);
+    disc(x,y,6,pressed ? C_PAPER_DARK : C_PAPER);
+    if (g_cfg.analog_stick) cross_surface(x,y,1,4,C_WOOD_DARK);
+    else { disc(x,y,3,C_WOOD_EDGE); disc(x,y,2,C_WOOD_LIGHT); }
+    break;
+  case E_L: case E_R:
+    shortcut_dial(&b,pressed);
+    ui_text_c(UI_BODY,x,y+5,i==E_L ? "L" : "R",C_WOOD_EDGE);
+    break;
+  case E_SELECT: case E_START:
+    b=(Box){x-24,y-8,48,16};
+    system_button(&b,pressed,i==E_START ? "START" : "SELECT");
+    break;
+  case E_MENU: icon_menu(&b,pressed); break;
+  case E_BAG: icon_bag(&b,pressed); break;
+  case E_LAUNCHER: icon_launcher(&b,pressed); break;
+  case E_FAST: icon_fast(&b,pressed); break;
+  default:
+    shortcut_dial(&b,pressed);
+    enum ActionIcon icon=face_icon(i,preview);
+    if (icon==CLASSIC) ui_text_c(UI_BODY,x,y+5,letters[i-E_A],C_WOOD_EDGE);
+    else if (icon!=HIDDEN) action_art(icon,x,y);
+  }
+}
+
+static bool control_shown(int i,bool preview)
+{
+  if (!preview && ((i==E_DPAD && touch_walk_enabled() && !choice_pad()) ||
+      (i==E_MODE && (touch_walk_enabled() || choice_pad())))) return false;
+  return (i<E_L || snes_layout()) && !touch_placement(&g_cfg,i)->hidden && i!=E_MENU && (i!=E_BAG || (preview ? g_cfg.crop_bag : show_bag()));
+}
+
+static int preview_field=256;
+
+void touch_center(int i,int *x,int *y)
+{
+  if (i>=HUD_PORTRAIT) {
+    SDL_Rect r=gameplay_badge_rect(i,preview_field,true);
+    *x=r.x+r.w/2; *y=r.y+r.h/2;
+    return;
+  }
+  *x=ts.e[i].x;
+  *y=ts.e[i].y;
+}
+
+void touch_move(int i,int x,int y)
+{
+  if (i>=HUD_PORTRAIT) {
+    SDL_Rect r=gameplay_badge_rect(i,preview_field,true);
+    struct TouchPlacement *p=touch_placement(&g_cfg,i);
+    x=SDL_clamp(x,r.w/2,preview_field-r.w+r.w/2);
+    y=SDL_clamp(y,r.h/2,LH-r.h+r.h/2);
+    p->x=(x*1000+(preview_field-1)/2)/(preview_field-1);
+    p->y=(y*1000+(LH-1)/2)/(LH-1);
+    return;
+  }
+  const Box *b=&ts.e[i];
+  int rx=(b->w*control_size(i)+99)/100;
+  int ry=(i==E_START || i==E_SELECT) ? (8*control_size(i)+99)/100 : rx;
+  struct TouchPlacement *p=touch_placement(&g_cfg,i);
+  p->x=(SDL_clamp(x,rx,ts.lw-1-rx)*1000+(ts.lw-1)/2)/(ts.lw-1);
+  p->y=(SDL_clamp(y,ry,LH-1-ry)*1000+(LH-1)/2)/(LH-1);
+}
+
+int touch_pick(int x,int y)
+{
+  if (g_cfg.context_buttons) {
+    int id=gameplay_badge_pick(x,y,preview_field,true);
+    if (id>=0) return id;
+  }
+  for (int i=NE-1;i>=0;i--) if (control_shown(i,true) && control_hit(i,x,y)) return i;
+  return -1;
+}
+
+/* Composite straight-alpha pixels, including over the opaque sidebars. */
+static void draw_controls(bool preview)
+{
+  static const int roles[]={R_DPAD,R_FACE,R_FACE,R_FACE,R_FACE,R_BTN,R_MENU,R_BAG,R_LAUNCHER,R_FAST,R_MODE};
+  uint16_t held=touch_pad();
+  for (int i=0;i<NE;i++) {
+    if (!control_shown(i,preview) || (i==E_START && !preview && !mods_start_available())) continue;
+    if (i>=E_A && i<=E_Y && face_icon(i,preview)==HIDDEN) continue;
+    bool pressed=i>=E_A && i<=E_Y ? (held & kFace[i-E_A])!=0 : i>=E_L ? (held&classic_masks[i-E_L])!=0 : i==E_START ? (held&B_START)!=0 : role_held(roles[i]);
+    unsigned alpha=255*(100-g_cfg.touch_transparency)*
+                   (100-touch_placement(&g_cfg,i)->transparency)/10000;
+    if (!alpha) continue;
+    int size=control_size(i), cx=ts.e[i].x, cy=ts.e[i].y;
+    if (size==100 && alpha==255) { control_art(i,cx,cy,pressed,held,preview); continue; }
+    uint32_t stamp[65*65]={0};
+    uint32_t *target=g_ui_px;
+    int w=g_ui_w,h=g_ui_h;
+    ui_target(stamp,65,65);
+    control_art(i,32,32,pressed,held,preview);
+    ui_target(target,w,h);
+    int radius=(32*size+50)/100;
+    for (int y=-radius;y<=radius;y++)
+      for (int x=-radius;x<=radius;x++) {
+        int sx=32+(int)lroundf(x*100.f/size), sy=32+(int)lroundf(y*100.f/size);
+        if ((unsigned)sx>=65 || (unsigned)sy>=65 || !stamp[sy*65+sx]) continue;
+        if ((unsigned)(cx+x)>=(unsigned)w || (unsigned)(cy+y)>=(unsigned)h) continue;
+        uint32_t *at=&target[(cy+y)*w+cx+x];
+        *at=ui_over(stamp[sy*65+sx],*at,alpha);
+      }
+  }
+}
+
+void touch_preview(int width,int selected)
+{
+  layout(width,LH,(SDL_FRect){0,0,width,LH});
+  draw_controls(true);
+  preview_field=width;
+  if (g_cfg.context_buttons) gameplay_badges_draw(g_ui_px,width,preview_field,0,true);
+  if (selected>=HUD_PORTRAIT) {
+    int x,y; touch_center(selected,&x,&y); ui_hand(x-8,y);
+  } else if (selected>=0 && control_shown(selected,true)) ui_hand(ts.e[selected].x-8,ts.e[selected].y);
+}
+
+int touch_shortcut_rows(void)
+{
+  return touch_visible() && (!g_cfg.placement[E_LAUNCHER].hidden || !g_cfg.placement[E_FAST].hidden);
+}
+
+void touch_draw(SDL_Renderer *r, int out_w, int out_h, SDL_FRect game,bool show_icons)
+{
+  if ((!touch_visible() && !show_icons) || out_h <= 0) return;
   layout(out_w, out_h, game);
+  follow_stick();
   int lw = ts.lw;
   memset(ts.px, 0, sizeof(uint32_t) * (size_t)lw * LH);
   ui_target(ts.px, lw, LH);
-  if (ts.gx0 >= 70 && lw - ts.gx1 >= 70) {
-    /* bars wide enough beside the picture: there, solid, on the pause
-     * menu's checkered floor (darker) */
-    for (int y = 0; y < LH; y++)
-      for (int x = 0; x < lw; x++)
-        if (x < ts.gx0 || x >= ts.gx1) ts.px[y * lw + x] = (((x >> 4) ^ (y >> 4)) & 1) ? C_CHECK_B : C_CHECK_A;
-    ui_dim(0, 0, ts.gx0, LH, 1);
-    ui_dim(ts.gx1, 0, lw - ts.gx1, LH, 1);
-    draw_controls(false);
-  } else {
-    /* the picture fills the screen (widescreen): see-through over it, so
-     * nothing of the game is hidden; the ones being pressed solid */
-    draw_controls(false);
-    for (int i = 0; i < lw * LH; i++)
-      if (ts.px[i] >> 24) ts.px[i] = (ts.px[i] & 0x00FFFFFFu) | 0x80000000u;
-    draw_controls(true);
-  }
+  if (show_icons) gameplay_corner_icons(ts.px,lw);
+  if (touch_visible()) draw_controls(false);
 
-  if (!ts.tex || ts.tex_w != lw) {
-    if (ts.tex) SDL_DestroyTexture(ts.tex);
-    ts.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, lw, LH);
-    if (!ts.tex) return;
-    SDL_SetTextureBlendMode(ts.tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(ts.tex, SDL_SCALEMODE_NEAREST);
-    ts.tex_w = lw;
+  if (g_cfg.filter == 3) {
+    for (int y=0; y<LH; y++)
+      for (int x=0; x<lw; x++) {
+        uint32_t *pixel = &ts.px[y*lw+x];
+        if (*pixel) *pixel = ui_green_pixel(*pixel,x,y);
+      }
   }
-  SDL_UpdateTexture(ts.tex, NULL, ts.px, lw * 4);
-  SDL_FRect dst = { 0, 0, lw * ts.scale, (float)out_h };
+  int factor = g_cfg.smooth ? 4 : 1;
+  int tw = lw*factor, th = LH*factor;
+  if (!ts.tex || ts.tex_w != tw || ts.tex_h != th) {
+    SDL_DestroyTexture(ts.tex);
+    ts.tex = SDL_CreateTexture(r,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,tw,th);
+    if (!ts.tex) return;
+    SDL_SetTextureBlendMode(ts.tex,SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(ts.tex,g_cfg.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    ts.tex_w = tw;
+    ts.tex_h = th;
+    ts.uploaded = false;
+  }
+  size_t bytes = (size_t)lw*LH*sizeof(uint32_t);
+  if (!ts.uploaded || memcmp(ts.previous,ts.px,bytes)) {
+    bool updated;
+    if (g_cfg.smooth) {
+      static uint32_t *scaled;
+      static size_t capacity;
+      if (capacity < bytes*20) {
+        uint32_t *next = SDL_realloc(scaled,bytes*20);
+        if (!next) return;
+        scaled = next;
+        capacity = bytes*20;
+      }
+      uint32_t *out = scaled + lw*LH*4;
+      ui_scale2x(ts.px,lw,LH,scaled);
+      ui_scale2x(scaled,lw*2,LH*2,out);
+      updated = SDL_UpdateTexture(ts.tex,NULL,out,tw*4);
+    } else {
+      updated = SDL_UpdateTexture(ts.tex,NULL,ts.px,tw*4);
+    }
+    if (!updated) return;
+    memcpy(ts.previous,ts.px,bytes);
+    ts.uploaded = true;
+  }
+  SDL_FRect dst = { 0, 0, (float)out_w, (float)out_h };
   SDL_RenderTexture(r, ts.tex, NULL, &dst);
 }

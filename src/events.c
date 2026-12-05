@@ -278,6 +278,49 @@ static uint8_t slot8(uint8_t *ram, HmRegs *r, uint16_t at)
   return v;
 }
 
+static uint16_t slot16(uint8_t *ram, HmRegs *r, uint16_t at)
+{
+  r->y = at;
+  return r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, at));
+}
+
+/* A scripted horizontal move specifies a world-space endpoint and a
+ * duration. On the extended road schedule enough steps to reach the same
+ * endpoint at the original screen speed, including sub-tile positions. */
+static struct RoadMove {
+  int margin, object, x, end, display, dx;
+} road_moves[0x31];
+
+void hm_road_script_move(uint8_t *ram,HmRegs *r)
+{
+  int slot=(hm_dp_r16(ram,r,HM_EVENT_SLOT)-CC_SLOTS_BASE)/CC_SLOT_SIZE;
+  if ((unsigned)slot>=0x31) return;
+  struct RoadMove *m=&road_moves[slot];
+  m->margin=0;
+  int margin=hm_crossroads_display_x(0,-1), dx=(int8_t)slot8(ram,r,SLOT_STEP_X);
+  int frames=slot16(ram,r,SLOT_FRAMES), delay=slot8(ram,r,SLOT_STEP_DELAY);
+  if (!margin || !dx || slot8(ram,r,SLOT_STEP_Y) || !delay || frames<delay) return;
+  int x=(int16_t)slot16(ram,r,SLOT_X), end=x+dx*(frames/delay);
+  int display=hm_crossroads_display_x(x,-1);
+  int distance=hm_crossroads_display_x(end,-1)-display;
+  int extra=(distance-(end-x))/dx;
+  if ((distance-(end-x))%dx) extra++;
+  if (extra<=0) return;
+  *m=(struct RoadMove){margin,slot16(ram,r,SLOT_OBJECT),x,end,display,dx};
+  hm_bus_wr16(ram,hm_dp_long(ram,r,HM_EVENT_SLOT,SLOT_FRAMES),frames+extra*delay);
+}
+
+int hm_road_script_offset(int object,int x)
+{
+  int margin=hm_crossroads_display_x(0,-1);
+  if (margin) for (int i=0;i<0x31;i++) {
+    struct RoadMove *m=&road_moves[i];
+    if (m->margin==margin && m->object==object && m->x==x)
+      return m->display-hm_crossroads_display_x(x,-1);
+  }
+  return 0;
+}
+
 void hm_StepSlot(uint8_t *ram, HmRegs *r)
 {
   if (!(slot8(ram, r, SLOT_FLAGS) & 0x20)) { r->a &= 0xFF20; return; }  /* AND #$20 */
@@ -288,6 +331,23 @@ void hm_StepSlot(uint8_t *ram, HmRegs *r)
   r->y = SLOT_STEP_TIMER;
   hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_STEP_TIMER), reload);
   int8_t dx = (int8_t)slot8(ram, r, SLOT_STEP_X);
+  int index=(hm_dp_r16(ram,r,HM_EVENT_SLOT)-CC_SLOTS_BASE)/CC_SLOT_SIZE;
+  if ((unsigned)index<0x31 && road_moves[index].margin) {
+    struct RoadMove *m=&road_moves[index];
+    int x=(int16_t)slot16(ram,r,SLOT_X);
+    if (m->margin!=hm_crossroads_display_x(0,-1) || m->x!=x || m->dx!=dx ||
+        m->object!=slot16(ram,r,SLOT_OBJECT)) m->margin=0;
+    else {
+      int end=hm_crossroads_display_x(m->end,-1);
+      m->display+=dx;
+      if ((dx>0 && m->display>=end) || (dx<0 && m->display<=end)) {
+        m->display=end;
+        m->margin=0;
+      }
+      m->x=hm_crossroads_world_x(m->display);
+      dx=(int8_t)(m->x-x);
+    }
+  }
   hm_dp_w16(ram, r, STEP_DX, (uint16_t)(int16_t)dx);
   int8_t dy = (int8_t)slot8(ram, r, SLOT_STEP_Y);
   hm_dp_w16(ram, r, STEP_DY, (uint16_t)(int16_t)dy);
@@ -348,11 +408,7 @@ static void store8(uint8_t *ram, HmRegs *r, uint16_t at)   /* STA [$CC],Y */
   r->y = at;
   hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, at), (uint8_t)r->a);
 }
-static uint16_t slot16(uint8_t *ram, HmRegs *r, uint16_t at)
-{
-  r->y = at;
-  return r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, at));
-}
+
 /* A = 0; LDA (8 bits): the byte zero-extended */
 static uint16_t slot8_ext(uint8_t *ram, HmRegs *r, uint16_t at)
 {
@@ -569,6 +625,68 @@ static void object_call(uint8_t *ram, HmRegs *r, uint16_t ret, void (*fn)(uint8_
   hm_rtl(ram, r);
 }
 
+int g_hm_dog_direction, g_hm_horse_direction;
+int g_hm_dog_whistle;
+
+/* In the widened crossroads a world pixel at an exit can span several
+ * screen pixels. Keep the collision slot on the map grid and draw the
+ * dog's intermediate position between those cells. */
+static int dog_anchor, dog_fine, dog_margin;
+
+int hm_dog_display_offset(int x)
+{
+  return dog_fine && x==dog_anchor && dog_margin==hm_crossroads_display_x(0,-1) ? dog_fine : 0;
+}
+
+void hm_reset_dog_display(void)
+{
+  dog_fine=0;
+}
+
+static void run_called_pet(uint8_t *ram,HmRegs *r,bool horse,int motion)
+{
+  uint8_t *slot=ram+(horse ? HM_HORSE_EVENT_SLOT : HM_DOG_EVENT_SLOT);
+  uint8_t flags=slot[SLOT_FLAGS], delay=slot[SLOT_WALK_DELAY];
+  /* Take one ordinary one-pixel step after checking the map and the player.
+   * The high flag lets called animals leave their normal wandering area. */
+  slot[SLOT_FLAGS]|=0xa8;
+  slot[SLOT_WALK_DELAY]=1;
+  {
+    slot[SLOT_FORCED_DIR]=(uint8_t)motion;
+    /* Keep the walking cycle while travelling in the same direction. */
+    int sx=(int8_t)slot[SLOT_STEP_X], sy=(int8_t)slot[SLOT_STEP_Y];
+    int direction=sx>0 ? 4 : sx<0 ? 8 : sy>0 ? 1 : sy<0 ? 2 : 0;
+    slot[SLOT_STEPS_LEFT]=(direction==motion) ? 2 : 0;
+    slot[SLOT_STEP_DELAY]=slot[SLOT_STEP_TIMER]=1;
+    jsr(ram,r,RET_WANDER,hm_WanderSlot);
+    if (horse) {
+      jsr(ram,r,RET_STEP,hm_StepSlot);
+    } else {
+      int x=hm_rd16(slot,SLOT_X);
+      int dx=(int8_t)slot[SLOT_STEP_X];
+      int fine=hm_dog_display_offset(x);
+      dog_margin=hm_crossroads_display_x(0,-1);
+      if (dog_margin && dx) {
+        int target=hm_crossroads_display_x(x,-1)+fine+dx;
+        if (hm_crossroads_world_x(target)!=x) jsr(ram,r,RET_STEP,hm_StepSlot);
+        dog_anchor=hm_rd16(slot,SLOT_X);
+        dog_fine=target-hm_crossroads_display_x(dog_anchor,-1);
+      } else {
+        jsr(ram,r,RET_STEP,hm_StepSlot);
+        dog_anchor=x;
+        dog_fine=fine;
+      }
+    }
+  }
+  slot[SLOT_FLAGS]=(slot[SLOT_FLAGS]&~0xa8)|(flags&0xa8);
+  slot[SLOT_WALK_DELAY]=delay;
+  slot[SLOT_STEP_TIMER]=slot[SLOT_STEP_DELAY]=delay ? delay : 1;
+  slot[SLOT_FORCED_DIR]=slot[SLOT_STEPS_LEFT]=0;
+  if (horse) return;
+  hm_wr16(ram,HM_DOG_X,hm_rd16(slot,SLOT_X));
+  hm_wr16(ram,HM_DOG_Y,hm_rd16(slot,SLOT_Y));
+}
+
 void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
 {
   if (g_hm_slot_picture)                         /* the native build's (hm_decomp.h) */
@@ -576,15 +694,23 @@ void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
   uint8_t flags = slot8(ram, r, SLOT_FLAGS);
   r->a = (uint16_t)((r->a & 0xFF00) | (flags & 0x10));
   if (!(flags & 0x10)) {
-    uint16_t before = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SPRITE));
-    jsr(ram, r, RET_WANDER, hm_WanderSlot);
-    jsr(ram, r, RET_STEP, hm_StepSlot);
-    /* a walk's turn picks its picture from the slot's walking table: dressed
-     * again before the object takes it (or the other picture shows a frame) */
-    if (g_hm_slot_picture && hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SPRITE)) != before) {
-      uint16_t a = r->a, y = r->y; uint8_t c = r->c;
-      g_hm_slot_picture(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, 0) & 0x1FFFF);
-      r->a = a; r->y = y; r->c = c;                   /* the hook is the host's: the leftovers as they were */
+    int current=hm_dp_r16(ram,r,HM_EVENT_SLOT);
+    bool horse=current==HM_HORSE_EVENT_SLOT;
+    int motion=horse ? g_hm_horse_direction : current==HM_DOG_EVENT_SLOT ? g_hm_dog_direction : 0;
+    if (motion) {
+      if (motion!=16) run_called_pet(ram,r,horse,motion);
+    }
+    else {
+      uint16_t before = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SPRITE));
+      jsr(ram, r, RET_WANDER, hm_WanderSlot);
+      jsr(ram, r, RET_STEP, hm_StepSlot);
+      /* a walk's turn picks its picture from the slot's walking table: dressed
+       * again before the object takes it (or the other picture shows a frame) */
+      if (g_hm_slot_picture && hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SPRITE)) != before) {
+        uint16_t a = r->a, y = r->y; uint8_t c = r->c;
+        g_hm_slot_picture(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, 0) & 0x1FFFF);
+        r->a = a; r->y = y; r->c = c;                   /* the hook is the host's: the leftovers as they were */
+      }
     }
   }
   static const struct { uint8_t field, dp; } to_object[5] = {

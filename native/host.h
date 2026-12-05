@@ -1,5 +1,12 @@
 /* host.h — what the launcher (launcher.c) asks of the program (main.c). */
 #pragma once
+#ifdef __ANDROID__
+enum { MOBILE_MENU = 1 };
+#else
+enum { MOBILE_MENU = 0 };
+#endif
+#include <stdint.h>
+uint32_t host_game_routine(void);
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +29,7 @@ typedef struct {
 void host_apply_video(void);           /* g_cfg's window size, full screen, vsync, picture */
 void host_apply_sound(void);           /* g_cfg's volume */
 void host_apply_language(void);
+bool host_show_button_hints(void);
 int host_gamepad_count(void);
 const char *host_gamepad_name(int i);
 int host_gamepad_current(void);        /* -1: none */
@@ -32,6 +40,8 @@ void host_rom_dialog(void);             /* the system's "open file" window */
 bool host_rom_dialog_result(char *out, size_t n);
 bool host_running(void);               /* a game is going (not before the first Play) */
 const char *host_rom(void);            /* the ROM being played, or "" */
+enum { STATE_PREVIEW_W = 96, STATE_PREVIEW_H = 54 };
+bool host_state_preview(int slot, uint32_t *pixels);
 bool host_state_info(int slot, char *when, size_t n);
 void host_toast(const char *text);
 void host_text_sound(void);         /* the game's text-letter sound (menus drawn by the host) */

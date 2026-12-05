@@ -885,13 +885,28 @@ static void player_sprite(uint8_t *ram, HmRegs *r, uint16_t anim)
   hm_dp_w16(ram, r, HM_OBJ_FLIP, flip);
 }
 
+/* The physical OAM has only nine X bits. A wide road can put
+ * visible pieces 512 pixels apart. Keep their full signed coordinates. */
+static int16_t road_piece_x[128];
+static uint8_t road_piece_y[128];
+static int road_piece_count;
+static int player_anchor_fraction;
+int hm_crossroads_oam_x(int slot,int packed,int y,int fallback)
+{
+  if (slot>=road_piece_count || road_piece_y[slot]!=y ||
+      (road_piece_x[slot]&511)!=packed) return fallback;
+  return road_piece_x[slot];
+}
 void hm_CreatePlayerObject(uint8_t *ram, HmRegs *r)
 {
   uint16_t anim = hm_bus_rd16(ram, abs_db(r, HM_ANIM_REQUEST));
   player_sprite(ram, r, anim);
   r->a = 0;
   hm_dp_w16(ram, r, HM_OBJ_PARAM, 0);
-  hm_dp_w16(ram, r, HM_OBJ_X, hm_dp_r16(ram, r, HM_PLAYER_X));
+  int player_x=hm_dp_r16(ram,r,HM_PLAYER_X);
+  /* Snapshot the fraction together with the sprite coordinate, before movement. */
+  player_anchor_fraction=hm_crossroads_display_x(player_x,player_x)-hm_crossroads_display_x(player_x,-1);
+  hm_dp_w16(ram,r,HM_OBJ_X,player_x);
   hm_dp_w16(ram, r, HM_OBJ_Y, hm_dp_r16(ram, r, HM_PLAYER_Y));
   r->a = hm_dp_r16(ram, r, HM_PLAYER_Y);
   hm_jsl(ram, r, 0xCFDD, 0x85);
@@ -918,7 +933,10 @@ void hm_ReadPlayerObjectTimer(uint8_t *ram, HmRegs *r)
 void hm_UpdatePlayerObject(uint8_t *ram, HmRegs *r)
 {
   hm_dp_w16(ram, r, HM_OBJ_NUMBER, hm_bus_rd16(ram, abs_db(r, HM_PLAYER_GOBJ)));
-  hm_dp_w16(ram, r, HM_OBJ_X, hm_dp_r16(ram, r, HM_PLAYER_X));
+  int player_x=hm_dp_r16(ram,r,HM_PLAYER_X);
+  /* Snapshot the fraction together with the sprite coordinate, before movement. */
+  player_anchor_fraction=hm_crossroads_display_x(player_x,player_x)-hm_crossroads_display_x(player_x,-1);
+  hm_dp_w16(ram,r,HM_OBJ_X,player_x);
   hm_dp_w16(ram, r, HM_OBJ_Y, hm_dp_r16(ram, r, HM_PLAYER_Y));
   r->a = hm_bus_rd16(ram, abs_db(r, HM_PLAYER_FLIP));
   hm_dp_w16(ram, r, HM_OBJ_FLIP, r->a);
@@ -1117,6 +1135,7 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
   push16(ram, r, 0x8401); hm_ClearOAMCopyAgain(ram, r); pull16(ram, r);
   push16(ram, r, 0x8404); hm_GetOBJOrderToDraw(ram, r); pull16(ram, r);
 
+  road_piece_count=0;
   ordered(ram, r, 0);
   hm_dp_w16(ram, r, OBJ_INDEX, 0);
   hm_dp_w16(ram, r, OAM_USED, 0);
@@ -1147,6 +1166,15 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
     hm_dp_w16(ram, r, HM_OBJ_Y, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_Y, obj)));
     *hm_dp(ram, r, PIECES_LEFT) = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, obj));
     *hm_dp(ram, r, PIECES_LEFT + 1) = 0;
+    int anchor=(int16_t)hm_dp_r16(ram,r,HM_OBJ_X);
+    int screen_anchor=hm_crossroads_display_x(anchor,-1)+hm_road_script_offset(obj/GOBJ_SIZE,anchor);
+    if (player_anchor_fraction && hm_crossroads_display_x(0,-1)!=0 &&
+        obj==GOBJ_SIZE*hm_bus_rd16(ram,abs_db(r,HM_PLAYER_GOBJ)))
+      screen_anchor+=player_anchor_fraction;
+    int dog_offset=hm_dog_display_offset(anchor);
+    if (dog_offset && (ram[HM_DOG_EVENT_SLOT+SLOT_IN_USE]&1) &&
+        obj==GOBJ_SIZE*hm_rd16(ram,HM_DOG_EVENT_SLOT+SLOT_OBJECT))
+      screen_anchor+=dog_offset;
     /* the last piece's entry: list + 1 + 5 (n - 1) */
     hm_dp_w16(ram, r, PIECE_LIST, (uint16_t)(hm_dp_r16(ram, r, PIECE_LIST) + 1));
     uint16_t n1 = (uint16_t)(hm_dp_r16(ram, r, PIECES_LEFT) - 1);
@@ -1168,7 +1196,7 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
       uint8_t slot = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_SLOTS, r->x));
       if (slot != 0xFF) {
         uint16_t dx = piece_offset(ram, r, PIECE_DX, 0x84D6, hm_InvertIfFlippedX);
-        hm_dp_w16(ram, r, SCREEN_X, (uint16_t)(dx + hm_dp_r16(ram, r, HM_OBJ_X) - hm_dp_r16(ram, r, HM_CAMERA_X)));
+        hm_dp_w16(ram, r, SCREEN_X, (uint16_t)(dx + screen_anchor - hm_dp_r16(ram, r, HM_CAMERA_X)));
         uint16_t dy = piece_offset(ram, r, PIECE_DY, 0x84F7, hm_InvertIfFlippedY);
         uint32_t fy = (uint32_t)(uint16_t)(dy + hm_dp_r16(ram, r, HM_OBJ_Y)) - hm_dp_r16(ram, r, HM_CAMERA_Y);
         hm_dp_w16(ram, r, SCREEN_Y, (uint16_t)fy);
@@ -1191,6 +1219,11 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
         uint16_t fyv = hm_dp_r16(ram, r, SCREEN_Y);
         bool on_screen = (fx < g_hm_oam_right || fx >= g_hm_oam_left) && (fyv < 0x00F0 || fyv >= 0xFFF0);
         if (on_screen) {
+          if (g_hm_oam_right>384 && hm_crossroads_display_x(0,128)!=0 && at/4<128) {
+            road_piece_x[at/4]=(int16_t)fx;
+            road_piece_y[at/4]=(uint8_t)fyv;
+            road_piece_count=at/4+1;
+          }
           r->x = at;
           hm_bus_wr8(ram, (WRAM_LONG(HM_OAM_COPY) + at) & 0xFFFFFF, (uint8_t)fx);
           hm_bus_wr8(ram, (WRAM_LONG(HM_OAM_COPY) + OAM_Y_BYTE + at) & 0xFFFFFF, (uint8_t)fyv);

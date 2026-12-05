@@ -725,3 +725,27 @@ void wife_dialog_draw(uint32_t *dst, int w)
     }
   }
 }
+int wife_girl_for_sprite(uint16_t sprite) {
+ for (int i=0;i<5;i++) for(int j=0;j<6;j++) if(kGirl[i][j]==sprite) return i;
+ if(sprite>=0x2e2 && sprite<=0x2e7)return wife_of();
+ switch(sprite){
+ case 548: return 0;
+ case 549: return 0;
+ case 556: return 1;
+ case 557: return 1;
+ case 560: return 0;
+ case 561: return 0;
+ case 562: return 0;
+ case 565: return 1;
+ case 566: return 1;
+ case 567: return 1;
+ case 578: return 3;
+ case 579: return 3;
+ case 593: return 2;
+ case 594: return 2;
+ case 597: return 4;
+ case 598: return 4;
+ case 599: return 4;
+ default:return -1;
+ }
+}

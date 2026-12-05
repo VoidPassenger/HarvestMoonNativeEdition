@@ -1075,6 +1075,25 @@ static bool PpuViewportAllows(Ppu *ppu, uint layer, int screen_x,
 }
 
 // Draw a whole line of a 4bpp background layer into bgBuffers
+/* Near the ends of the 64-column streaming window, fine scroll and
+ * pending DMA can leave a slot holding a different world column. */
+static inline uint16 PpuWorldMarginTile(const Ppu *ppu, unsigned layer,
+                                        int sx, unsigned y, uint16 tile) {
+  if (layer || !ppu->worldMap || PPU_bgTilemapAdr(ppu, layer) != 0x6000)
+    return tile;
+  int scroll = ppu->hScroll[0] & 1023;
+  int x = scroll + sx;
+  int col = x >> 3;
+  int relative = col - (scroll >> 3);
+  if (relative >= -15 && relative < 47)
+    return tile;
+  unsigned stride = ppu->worldMapRowBytes;
+  if (x < 0 || (unsigned)col >= stride / 2)
+    return tile;
+  unsigned offset = ((y & 1023) >> 3) * stride + col * 2;
+  return ppu->worldMap[offset] | (ppu->worldMap[offset + 1] << 8);
+}
+
 static void PpuDrawBackground_4bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
                                    uint y, bool sub, uint layer,
                                    PpuZbufType zhi, PpuZbufType zlo) {
@@ -1110,7 +1129,7 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
   int tileadr1 = tileadr + 7 - (y & 0x7), tileadr0 = tileadr + (y & 0x7);
   const uint16 *addr;
   bool ws_shadow = WsShadowLayerActive(layer);
-#define WS_TILE(t, sx) (ws_shadow ? WsShadowTile(layer, (sx), y, (uint16_t)ppu->hScroll[layer], (uint16_t)(tp - PpuRenderVram(ppu)), (uint16_t)(t)) : (uint32)(t))
+#define WS_TILE(t, sx) (ws_shadow ? WsShadowTile(layer, (sx), y, (uint16_t)ppu->hScroll[layer], (uint16_t)(tp - PpuRenderVram(ppu)), (uint16_t)(t)) : PpuWorldMarginTile(ppu, layer, (sx), y, (t)))
   for (size_t windex = 0; windex < win.nr; windex++) {
     if (win.bits & (1 << windex))
       continue;  // layer is disabled for this window part
@@ -1591,7 +1610,7 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, b
       continue;  // layer is disabled for this window part
     uint x = win.edges[windex] + ppu->hScroll[layer] + ws_bias[windex];
     uint w = win.edges[windex + 1] - win.edges[windex];
-    PpuZbufType *dstz = dstbuf->data + win.edges[windex] + kPpuExtraLeftRight;
+    PpuZbufType *dstz = dstbuf->data + win.edges[windex] + (layer == 2 ? ppu->dialogueOffset : 0) + kPpuExtraLeftRight;
     const uint16 *tp = tps[x >> 8 & 1] + ((x >> 3) & 0x1f);
     const uint16 *tp_last = tps[x >> 8 & 1] + 31;
     const uint16 *tp_next = tps[(x >> 8 & 1) ^ 1];
@@ -1690,7 +1709,7 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu,
   int tileadr1 = tileadr + 7 - (y & 0x7), tileadr0 = tileadr + (y & 0x7);
   const uint16 *addr;
   bool ws_shadow = WsShadowLayerActive(layer);
-#define WS_TILE(t, sx) (ws_shadow ? WsShadowTile(layer, (sx), y, (uint16_t)ppu->hScroll[layer], (uint16_t)(tp - PpuRenderVram(ppu)), (uint16_t)(t)) : (uint32)(t))
+#define WS_TILE(t, sx) (ws_shadow ? WsShadowTile(layer, (sx), y, (uint16_t)ppu->hScroll[layer], (uint16_t)(tp - PpuRenderVram(ppu)), (uint16_t)(t)) : PpuWorldMarginTile(ppu, layer, (sx), y, (t)))
   for (size_t windex = 0; windex < win.nr; windex++) {
     if (win.bits & (1 << windex))
       continue;  // layer is disabled for this window part
@@ -1732,32 +1751,173 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu,
 #undef VIEWPORT_ALLOWED
 }
 
+/* Fixed crossroads: extend each landscape band independently. Work in
+ * aligned 16px terrain cells. The lower hedge at the left occupies more
+ * than three cells, while the pedestal sits in the upper fence band. */
+/* Lay out complete groups on the tile grid. If a group would cross the
+ * outer viewport edge, leave that space as grass. Negative source means
+ * the plain grass metatile (also used between the native clumps). */
+static int RoadMarginColumn(Ppu *ppu, int x, unsigned line, int width) {
+  if (ppu->introRoad) {
+    /* The intro has a continuous upper fence instead of a junction. Between
+     * the two grassy areas, repeat complete posts at their native phase. */
+    unsigned y = (ppu->vScroll[0] + line) & 255;
+    if (y < 160) return 16 + (x & 15);
+    /* The first five metatiles contain a complete stand of vegetation.
+     * Finish the thicket at the east edge before starting that strip. */
+    if (x < 0) return (x % 80 + 80) % 80;
+    int offset = x - 256;
+    return offset < 64 ? 223 - offset : (offset - 64) % 80;
+  }
+  int right = x >= 256;
+  int distance = right ? x - 256 : -1 - x;
+  if (line >= 64 && line < 176)
+    return right ? 224 + (x & 31) : 16 + (x & 15);
+  if (line >= 176 && right && distance < 32)
+    return 191 - distance; /* finish the thicket that reaches the native edge */
+  if (line >= 176 && !right) {
+    /* One intact 64px shrub, centred in the western extension. */
+    int col = x + width - (width - 64) / 2;
+    if (width >= 64 && col >= 0 && col < 64) return 8 + col;
+    return line < 192 ? 16 + (x & 15) : -1;
+  }
+  int start = line < 32 ? (right ? 24 : 16) : (right ? 8 : 24);
+  int length = 32;
+  int source = line < 32 ? 192 : (right ? 48 : 16);
+  if (line >= 176) {
+    start = right ? 36 : 4;
+    int room = width - start;
+    int groups = (room + 5) / 33;
+    if (groups && distance >= start) {
+      int pos = distance - start;
+      int group = pos * groups / room;
+      int begin = (group * room + groups - 1) / groups;
+      int end = ((group + 1) * room + groups - 1) / groups;
+      int shrub = end - begin - 5;
+      if (shrub > 64) shrub = 64;
+      int col = pos - begin;
+      if (col < shrub) {
+        /* Sample the complete shrub, including both tips and its shadow. */
+        return 8 + (right ? col : shrub - 1 - col) * 63 / (shrub - 1);
+      }
+    }
+    return line < 192 ? 16 + (x & 15) : -1;
+  }
+  int pos = distance - start;
+  if (pos >= 0) {
+    int offset = pos % 112;
+    if (offset < length && distance-offset+length <= width)
+      return source + (right ? offset : length-1-offset);
+  }
+  if (line >= 176 && line < 192) return 16 + (x & 15);
+  return -1;
+}
+
+static unsigned TerrainPixel(Ppu *ppu, int x, int y);
+
+/* Sample both SNES terrain planes at the same patch, including relative
+ * scroll, tile priority and transparent ink used by weather blending. */
+static unsigned TerrainLayerPixel(Ppu *ppu, unsigned layer, int x, int y, unsigned *entry);
+static PpuZbufType RoadGrassPixel(Ppu *ppu, int x, unsigned line, unsigned layer,
+                                  PpuZbufType low, PpuZbufType high) {
+  if (layer > 1) return 0;
+  unsigned tile;
+  int sx = 48 + (x & 15) + ppu->hScroll[layer] - ppu->hScroll[0];
+  int sy = ((ppu->vScroll[0]+line) & 15) + ppu->vScroll[layer] - ppu->vScroll[0];
+  unsigned pixel = TerrainLayerPixel(ppu,layer,sx & 1023,sy & 1023,&tile);
+  return (pixel & 15) ? ((tile & 0x2000) ? high : low) + pixel : 0;
+}
+
+/* Assemble the upper verge from complete patches of the intro tilemap. Each
+ * one has a grass gutter above and below, even on the first visible line. */
+static void DrawIntroVerge(Ppu *ppu, PpuZbufType *dst, int left, int right,
+                           unsigned y, PpuZbufType low) {
+  static const struct { int x, y, w, h, sx, sy; } patches[] = {
+    {  0,  4, 16, 16, 176,  8}, /* pebble */
+    { 48,  5, 16, 16, 240, 32}, /* compact plant */
+    {112,  8, 16, 16, 176,  8},
+    {152,  4, 16, 16, 240, 32},
+    { 16, 16, 32, 32,  16, 16}, /* three blades of grass, including their tips */
+    { 80, 28, 16, 16, 240, 32},
+    {144, 16, 32, 32,  16, 16}
+  };
+  unsigned ground[16];
+  PpuZbufType colors[kPpuBufWidth];
+  for (int i = 0; i < 16; i++)
+    ground[i] = TerrainPixel(ppu, i, 32 + (y & 15));
+  for (int x = -left; x < 256 + right; x++)
+    colors[x+left] = low + ground[x & 15];
+  for (int base = -((left + 191) / 192) * 192; base < 256 + right; base += 192) {
+    for (unsigned i = 0; i < sizeof(patches) / sizeof(patches[0]); i++) {
+      int x = base + patches[i].x, row = (int)y - patches[i].y;
+      if (row < 0 || row >= patches[i].h || x < -left || x + patches[i].w > 256 + right) continue;
+      for (int col = 0; col < patches[i].w; col++) {
+        int sx = patches[i].sx + col, sy = patches[i].sy + row;
+        unsigned pixel = TerrainPixel(ppu, sx, sy);
+        /* Copy foliage and rocks only, keeping the ground texture continuous. */
+        if (pixel == TerrainPixel(ppu, sx & 15, 32 + (sy & 15))) continue;
+        colors[x+left+col] = low + pixel;
+      }
+    }
+  }
+  for (int x = -left; x < 256 + right; x++)
+    if (colors[x+left] > dst[x]) dst[x] = colors[x+left];
+}
+
+static PpuZbufType IntroFoliagePixel(Ppu *ppu, const PpuZbufType *src,
+                                     int sx, unsigned y, unsigned layer, PpuZbufType low) {
+  int sy = y;
+  if (y >= 176 && y <= 224 && sx < 80) {
+    /* Show the base of the shrub as well as the top, using its offscreen tiles. */
+    sy += (y - 176) / 4;
+  }
+  if ((int)y == sy) return src[kPpuExtraLeftRight + sx];
+  return layer == 0 ? low + TerrainPixel(ppu, sx + ppu->hScroll[0], sy) : 0;
+}
+
 // Merge one isolated layer into the live priority buffer, padding only that
 // layer's side margins so transparent pixels never duplicate lower layers or
 // sprites. `repeat` selects cyclic continuation; otherwise reflect the edge.
 static void PpuMergePaddedBackground(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
                                      const PpuPixelPrioBufs *layerbuf,
-                                     bool repeat, bool full_budget) {
+                                     bool repeat, bool full_budget, unsigned line, unsigned layer, PpuZbufType low, PpuZbufType high) {
   PpuZbufType *dst = dstbuf->data;
   const PpuZbufType *src = layerbuf->data;
   int left_extra = full_budget ? ppu->extraLeftRight : ppu->extraLeftCur;
   int right_extra = full_budget ? ppu->extraLeftRight : ppu->extraRightCur;
+  bool intro = ppu->roadEdgeTiles && ppu->introRoad && (left_extra || right_extra);
+  unsigned terrain_y = (ppu->vScroll[0] + line) & 255;
+  if (intro && terrain_y < 48 && layer == 0) {
+    DrawIntroVerge(ppu, dst + kPpuExtraLeftRight, left_extra, right_extra, terrain_y, low);
+    return;
+  }
   for (int x = 0; x < kPpuXPixels; x++) {
     int i = x + kPpuExtraLeftRight;
-    if (src[i] > dst[i]) dst[i] = src[i];
+    PpuZbufType value = src[i];
+    if (intro && terrain_y >= 176)
+      value = IntroFoliagePixel(ppu, src, x, terrain_y, layer, low);
+    if (value > dst[i]) dst[i] = value;
   }
   for (int x = -left_extra; x < 0; x++) {
     int di = x + kPpuExtraLeftRight;
-    int sx = repeat ? kPpuXPixels + x : -x;
-    int si = sx + kPpuExtraLeftRight;
-    if (src[si] > dst[di]) dst[di] = src[si];
+    int sx = repeat ? (x & 255) : -x;
+    if (sx >= 256) sx = 510 - sx;
+    if (ppu->roadEdgeTiles) sx = RoadMarginColumn(ppu, x, line, left_extra);
+    PpuZbufType value = sx >= 0 ? src[sx + kPpuExtraLeftRight] :
+        RoadGrassPixel(ppu,x,line,layer,low,high);
+    if (intro && sx >= 0) value = IntroFoliagePixel(ppu, src, sx, terrain_y, layer, low);
+    if (value > dst[di]) dst[di] = value;
   }
   for (int x = kPpuXPixels;
        x < kPpuXPixels + right_extra; x++) {
     int di = x + kPpuExtraLeftRight;
-    int sx = repeat ? x - kPpuXPixels : kPpuXPixels * 2 - 2 - x;
-    int si = sx + kPpuExtraLeftRight;
-    if (src[si] > dst[di]) dst[di] = src[si];
+    int sx = repeat ? (x & 255) : kPpuXPixels * 2 - 2 - x;
+    if (sx < 0) sx = -sx;
+    if (ppu->roadEdgeTiles) sx = RoadMarginColumn(ppu, x, line, right_extra);
+    PpuZbufType value = sx >= 0 ? src[sx + kPpuExtraLeftRight] :
+        RoadGrassPixel(ppu,x,line,layer,low,high);
+    if (intro && sx >= 0) value = IntroFoliagePixel(ppu, src, sx, terrain_y, layer, low);
+    if (value > dst[di]) dst[di] = value;
   }
 }
 
@@ -1854,10 +2014,91 @@ static void PpuMergeStretchedBackground(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
   }
 }
 
+/* Summit silhouette in world pixels. Short ledges alternate with steep
+ * faces, like the original outline above the fence. */
+typedef struct { short distance, height; } SummitPoint;
+static int SummitHeight(int side, int d) {
+  static const SummitPoint profile[2][17] = {
+    {{0,373},{4,375},{7,381},{8,390},{17,391},{23,395},{24,402},{33,409},
+     {44,411},{46,415},{47,428},{54,432},{63,433},{67,439},{68,448},{84,457},{145,518}},
+    {{0,395},{5,397},{13,397},{16,401},{17,409},{22,413},{32,416},{36,421},
+     {37,431},{42,434},{52,435},{58,440},{60,450},{65,455},{77,457},{81,468},{130,519}}
+  };
+  const SummitPoint *points = profile[side];
+  for (int i = 1; i < 17; i++) {
+    if (d <= points[i].distance) {
+      SummitPoint a = points[i-1], b = points[i];
+      return a.height + (d-a.distance)*(b.height-a.height)/(b.distance-a.distance);
+    }
+  }
+  return 512;
+}
+
+static unsigned TerrainLayerPixel(Ppu *ppu, unsigned layer, int x, int y, unsigned *entry) {
+  unsigned tile = PpuReadTilemapEntry(ppu, layer, x >> 3, y >> 3);
+  if (entry) *entry = tile;
+  unsigned row = (tile & 0x8000) ? 7 - (y & 7) : y & 7;
+  unsigned bit = (tile & 0x4000) ? x & 7 : 7 - (x & 7);
+  unsigned addr = (PPU_bgTileAdr(ppu, layer) + (tile & 1023) * 16 + row) & 32767;
+  const uint16 *vram = PpuRenderVram(ppu);
+  unsigned a = vram[addr] >> bit, b = vram[(addr+8)&32767] >> bit;
+  return ((tile & 0x1c00)>>6) + ((a&1) | ((a>>7)&2) | ((b<<2)&4) | ((b>>5)&8));
+}
+
+static unsigned TerrainPixel(Ppu *ppu, int x, int y) {
+  return TerrainLayerPixel(ppu,0,x,y,NULL);
+}
+
+static void DrawSummitSlopes(Ppu *ppu, PpuPixelPrioBufs *dst, unsigned line,
+                             PpuZbufType priority) {
+  int worldY = (ppu->vScroll[0] + line) & 511;
+  for (int side = 0; side < 2; side++) {
+    int width = side ? ppu->extraRightCur : ppu->extraLeftCur;
+    for (int d = 0; d < width; d++) {
+      int depth = worldY - SummitHeight(side, d);
+      if (depth < 0) break;
+      /* Sample whole earth tiles inside the posts. Keep texture horizontal
+       * even on the steep faces. The narrow rim uses the original rock ramp. */
+      /* Take a continuous swath of shaded earth, turning back in the
+       * interior rather than restarting a square patch every 32 pixels. */
+      int phase = d % 88;
+      int span = phase < 44 ? phase : 87 - phase;
+      int sx = side ? 246 - span : 9 + span;
+      int sy = IntMin(worldY, 444);
+      if (worldY > 444) sy -= (worldY - 444) % 40;
+      /* Sample the actual top of a rock column, including its outline,
+       * bevel and stippling. Measure into vertical faces horizontally too. */
+      int inward = d;
+      while (inward < width + 12 && inward - d < 12 &&
+             worldY >= SummitHeight(side, inward + 1)) inward++;
+      int rim = IntMin(depth, 2 * (inward - d));
+      if (rim < 9) {
+        /* The native rim at the western toe is a continuous ramp from
+         * outline to shaded earth. Its darker inner tones match this face
+         * on both sides, including the narrow upright rock steps. */
+        static const short top[] = {373,371,368,365,360,359,359,359,358,357,356,356};
+        int phase = d % 22;
+        sx = phase < 12 ? phase : 22 - phase;
+        sy = top[sx] + rim;
+      } else if (worldY >= 464 && d < 32) {
+        /* The native edge cuts through this shrub. Resume at its matching
+         * interior tile and follow the leaves out to the bare ground. */
+        sx = side ? 160+d : 95-d;
+        sy = worldY;
+      }
+      unsigned color = TerrainPixel(ppu,sx,sy);
+      if (!(color & 15)) continue;
+      int x = side ? 256+d : -1-d;
+      PpuZbufType *out = &dst->data[kPpuExtraLeftRight+x];
+      if (priority + color > *out) *out = priority + color;
+    }
+  }
+}
 static void PpuDrawBackground_4bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
                                           uint y, bool sub,
                                           uint layer, PpuZbufType zhi,
                                           PpuZbufType zlo, bool mosaic) {
+  if (!IS_SCREEN_ENABLED(ppu, sub, layer)) return;
   uint8_t padding = ppu->wsLayerMirror | ppu->wsLayerRepeat;
   bool repeat_band = PpuWidescreenLayerRepeatBandActive(ppu, layer, y);
   bool stretch_band = PpuWidescreenLayerStretchBandActive(ppu, layer, y);
@@ -1873,6 +2114,9 @@ static void PpuDrawBackground_4bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
     else
       PpuDrawBackground_4bpp(ppu, dstbuf, y, sub, layer,
                              zhi, zlo);
+    if (layer == 0 && ppu->summitSlopes && ppu->worldMap && ppu->worldMapRowBytes == 64 &&
+        IS_SCREEN_ENABLED(ppu, sub, layer))
+      DrawSummitSlopes(ppu, dstbuf, y, zhi);
     return;
   }
 
@@ -1904,7 +2148,7 @@ static void PpuDrawBackground_4bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
     PpuMergePaddedBackground(ppu, dstbuf, &layerbuf,
                              repeat_band ||
                              (ppu->wsLayerRepeat & (1u << layer)) != 0,
-                             repeat_band);
+                             repeat_band, y, layer, zlo, zhi);
   }
 }
 
@@ -1960,7 +2204,7 @@ static void PpuDrawBackground_2bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
     PpuMergePaddedBackground(ppu, dstbuf, &layerbuf,
                              repeat_band ||
                              (ppu->wsLayerRepeat & (1u << layer)) != 0,
-                             repeat_band);
+                             repeat_band, y, layer, zlo, zhi);
   }
 }
 
@@ -2551,6 +2795,15 @@ static void PpuHdMarkWindow(uint8_t visibility[kPpuBufWidth],
   }
 }
 
+/* Redraw only the picture. Scanline timing, sprite evaluation and HDMA
+ * have already run for this line. The host composites BG3 after zoom. */
+void PpuDrawWorldWithoutText(Ppu *ppu, unsigned line) {
+  uint8_t mask = g_snes_ppu_dbg_layer_mask;
+  g_snes_ppu_dbg_layer_mask &= ~(1u << 2);
+  PpuDrawWholeLine(ppu,line);
+  g_snes_ppu_dbg_layer_mask = mask;
+}
+
 static void PpuDrawMode7HdLine(Ppu *ppu, unsigned line) {
   const PpuMode7HdSurface *surface = &ppu->mode7Hd;
   if (!line || line > surface->height) return;
@@ -2679,6 +2932,7 @@ static int PpuAdjustWidescreenHudOamX(Ppu *ppu, uint8_t index, uint8_t y,
   return x;
 }
 
+extern int hm_crossroads_oam_x(int slot,int packed,int y,int fallback);
 static int PpuDecodeOamX(Ppu *ppu, uint8_t index) {
   int x = ppu->oam[index] & 0xff;
   x |= ((ppu->highOam[index >> 3] >> (index & 7)) & 1) << 8;
@@ -2689,6 +2943,8 @@ static int PpuDecodeOamX(Ppu *ppu, uint8_t index) {
     if (!(ppu->wsOamRightHint[slot >> 3] & (1u << (slot & 7))))
       x -= 512;
   }
+  if (ppu->extraRightCur>128)
+    return hm_crossroads_oam_x(index>>1,x&511,ppu->oam[index]>>8,x);
   return x;
 }
 

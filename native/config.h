@@ -17,18 +17,22 @@ extern const ButtonInfo kButtons[NBUTTONS];
 
 enum { WEATHER_STOCK, WEATHER_SUNNY, WEATHER_RAIN, WEATHER_NO_STORMS };
 
+enum { WIDESCREEN_OFF, WIDESCREEN_16_9, WIDESCREEN_UNLIMITED };
+
 typedef struct {
   /* games */
   char rom[1024];                    /* the one to play */
   char games[MAX_GAMES][1024];       /* more ROM files picked by hand */
   int ngames;
   /* video and sound */
-  bool fullscreen, vsync, sprite_limits, widescreen, exact_pixels, smooth;
+  bool fullscreen, vsync, sprite_limits, exact_pixels, smooth;
+  int zoom; /* 0..3: 100%, 125%, 150%, 200% */
+  int widescreen;                    /* WIDESCREEN_*; saved as 0, 1 or 2 */
   int scale;                         /* window: 1..6 times the picture */
   int filter;                        /* the picture's look: 0 plain, 1 scanlines, 2 CRT, 3 green (smooth pixels: `smooth`) */
   int volume;                        /* 0..100 */
   int ff_speed;                      /* fast forward: 2, 3, 4, 6 */
-  char language[8];                  /* "es", "en", "it" */
+  char language[8];                  /* interface locale code, e.g. "pt-BR" */
   bool show_launcher;                /* the launcher first, at start */
   char last_seen_version[16];        /* update.c: "what's new" shows once past this */
   /* improvements (the recompilation's quality-of-life package) */
@@ -38,15 +42,34 @@ typedef struct {
   bool money, stamina, freeze_clock, stock, bags;
   int weather;                       /* WEATHER_* */
   /* controls */
+  char tool_order[25];
+  struct TouchPlacement { int x, y, size, hidden, transparency; } placement[11];
+  int touch_transparency;
+  bool hide_dog, hide_horse;
+  bool analog_stick;
   int touch;                         /* on-screen controls: TOUCH_AUTO, _ALWAYS, _OFF (touch.h) */
   bool second_screen;                /* a second screen (the AYN Thor's): the pause menu, live */
   /* the community's mods turned on (mods/<folder>): their folders, ';' between */
   char mods_on[2048];
   SDL_Scancode keys[NBUTTONS];
   SDL_GamepadButton pad[NBUTTONS];
+  bool remote_tool_shed, context_buttons;
+  bool classic_touch_hud, keyboard_hud, gamepad_hud;
+  struct TouchPlacement classic_placement[3];
+  int touch_size;
+  struct TouchPlacement hud_placement[6];
+  bool water, livestock_feed, affection, joy, shipments, walls;
+  bool touch_walk;
+  bool follow_system_language;
+  int border_background;
 } Config;
 
+enum { TOUCH_ORIGINAL_COUNT = 11, HUD_PORTRAIT = 14, HUD_CLOCK, HUD_HAND, HUD_PACK, HUD_DOG, HUD_HORSE, TOUCH_BUTTON_COUNT };
+/* Keep existing button offsets stable for the native platform modules. */
+#define touch_placement(c,i) ((i)<TOUCH_ORIGINAL_COUNT ? &(c)->placement[i] : (i)<HUD_PORTRAIT ? &(c)->classic_placement[(i)-TOUCH_ORIGINAL_COUNT] : &(c)->hud_placement[(i)-HUD_PORTRAIT])
+
 extern Config g_cfg;
+extern const char *const kLangs[7];
 void config_defaults(Config *c);
 void config_default_keys(Config *c);
 void config_default_pad(Config *c);

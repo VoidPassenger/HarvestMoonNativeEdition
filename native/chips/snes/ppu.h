@@ -384,6 +384,12 @@ struct Ppu {
   uint16_t vram[0x8000];
   // -- END OF SNAPSHOT
 
+  // Optional full BG1 map for tiles outside its streamed VRAM window.
+  const uint8_t *worldMap;
+  unsigned worldMapRowBytes;
+  bool roadEdgeTiles, introRoad, summitSlopes;
+  int dialogueOffset;
+
 
 };
 
@@ -662,6 +668,7 @@ void ppu_wlog_note_reg(uint16_t reg, uint8_t val);
 void ppu_wlog_position(uint32_t *frame, int16_t *line);
 
 void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli);
+void PpuDrawWorldWithoutText(Ppu *ppu, unsigned line);
 void PpuBeginDrawing(Ppu *ppu, uint8_t *pixels, size_t pitch, uint32_t render_flags);
 void PpuResetWidescreenOamHistory(Ppu *ppu);
 

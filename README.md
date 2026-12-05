@@ -1,6 +1,43 @@
-# HarvestMoonSnesDecomp — Harvest Moon (SNES) rewritten in C
+# Harvest Moon: Native Edition
 
-**English** · [Español](README.es.md)
+**Native Edition is an independent fork of [HarvestMoonSnesDecomp](https://github.com/RodoLy/HarvestMoonSnesDecomp)**, the native C reimplementation of Harvest Moon for SNES.
+
+> [!IMPORTANT]
+> **Please report bugs found in Native Edition to the maintainer of this fork. Do not open reports for this fork on the original project's issue tracker.** Include your platform, the scene where the problem occurred and the steps to reproduce it.
+
+**English** · [Español](README.es.md) · [Português do Brasil](README.pt-BR.md)
+
+## What's new in Native Edition
+
+### Widescreen and camera
+
+- Choose **4:3**, **16:9** or **Without limit** to follow the display's aspect ratio. The introductory road, three-way crossroads and mountain lookout have scenery extending into the wider view. At the crossroads, the player enters and exits at the visible edges, and the hitchhiking truck moves through the extended area at a consistent speed.
+- The lookout extends the mountain slopes, sky and forest. Roadside fixes address clipped bushes, repeated objects, fence seams and grass that kept its dry color in the rain. Fades on supported maps cover the wider scene.
+- Player-centered zoom offers **100%, 125%, 150% and 200%**. Dialogue boxes stay horizontally centered near map edges and keep their reading size with zoom enabled. Camera fixes also cover cutscene and menu transitions.
+
+### Touch controls and menus
+
+- **Contextual buttons** show actions as they become available, including talking, picking up or giving an item, using tools, fishing, reading a diary, and entering or leaving the hot spring. At a shop, **$** starts the purchase and **✓** advances or confirms the dialogue. Tapping while dialogue is being written reveals the page.
+- Use the analog stick or circular D-pad, or switch to classic SNES buttons. A touch near the stick brings it within reach. An action stays held when the finger slides off its button and releases when the finger lifts. On Android, optional **Tap to walk** moves the player toward a tapped spot and shows a directional pad for choices.
+- Drag controls to reposition them, drag or pinch to resize them, change individual or global opacity, hide controls or restore the default layout. Contextual mode also lets you position the player portrait, clock, equipment and animal shortcuts.
+- The title and save-selection screens support touch, including skipping the attract demo, choosing a save and going back. Starting a new game over an occupied slot asks for confirmation. The launcher places the Native Edition logo beside the menu over the animated clouds. In-game settings support clicking, tapping and scrolling. On mobile, controller hints appear when a controller is connected.
+- Under **Options → Language**, choose English, Spanish, Italian, Brazilian Portuguese, French, German or Russian for the native menus, inventory and hints. Original story dialogue uses the language of the loaded ROM.
+
+### Gameplay HUD, animals and inventory
+
+- The analog clock shows the time underneath. The player portrait has a stamina ring that changes from green to orange and then red as energy falls. On touch screens, tap the portrait to open the enabled inventory menu or the clock to use Select.
+- Hand and backpack items appear side by side, with the equipped slot highlighted. The pair disappears when both slots are empty. On Android, tapping a slot swaps equipment. Nearby marriage candidates have affection indicators above them, prioritized by proximity, with up to three on desktop and one on mobile.
+- Dog and horse portraits appear when the animal is owned and on the current map. Tap its portrait on Android to whistle. The dog portrait uses its original yellow sprite colors. Both the dog and the adult horse can find a route around obstacles to reach the player when called.
+- The **Harvest Moon 64-style menu** (**M**) supports mouse and touch. Click or tap once to inspect an item and again to select it, or hold and drag it between supported slots. You can rearrange tools and move eligible items between the hand, backpack and optional nine-slot crop bag. Disabling the bag removes its grid. With **Remote tool shed** off, stored tools remain visible and the menu directs you to the shed to collect them. The Animals tab includes the dog and horse.
+- Save states include a screenshot preview focused on the player, making it easier to recognize a location before loading.
+
+### Cheats and defaults
+
+- **Stop the clock** freezes daytime progression while sleeping still advances the day. The cheat menu also offers unlimited water, full feed troughs, maximum hearts and happiness, 999 shipments of each crop, walking through walls, and controls for money, stamina, supplies and weather.
+- With a diary loaded, you can upgrade the house overnight, fill the tool shed, grant ten power berries, equip a chosen tool in the hand or backpack, set the time or change the next wake-up date.
+- Fresh desktop installations start in **fullscreen 16:9**. Android starts in **Without limit** with contextual buttons and an analog stick. Smooth picture mode, gameplay icons and the Harvest Moon 64-style menu start enabled. Remote tool shed, crop bag and Android tap-to-walk start disabled. Existing installations keep their saved preferences.
+
+## About the upstream reimplementation
 
 <!-- progress -->
 ![Rewritten in C: 100.00%](https://img.shields.io/badge/rewritten%20in%20C-100.00%25-2f855a)
@@ -30,7 +67,9 @@ DasK) and is a sister project of
 > ROM and nothing taken from it is included: the first time, the program
 > asks for your copy, checks it and remembers it. Please don't ask for ROMs.
 
-**[⬇ Download v1.0.0](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/tag/v1.0.0)** (all versions: [Releases](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases)) · What's new: [CHANGELOG.md](CHANGELOG.md)
+For Native Edition, use a build supplied by this fork or [build from source](#building-and-checking). The downloads and RecompLauncher listing below are for the original project.
+
+**[⬇ Upstream v1.0.0](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/tag/v1.0.0)** · [Upstream releases](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases) · [Original changelog](CHANGELOG.md)
 
 | | Download | Or build it yourself |
 |---|---|---|
@@ -61,20 +100,25 @@ game's menus (they hide when you use a gamepad or the device's buttons).
 On a two-screen device like the **AYN Thor**, the pause menu stays live on
 the lower screen, used by touch (launch the app on the top screen).
 
-| Touch controls | The AYN Thor's two screens |
+| Classic buttons in widescreen | Classic buttons in 4:3 |
 |---|---|
-| ![Touch controls](docs/screenshots/android_touch.png) | ![Two screens](docs/screenshots/android_two_screens.png) |
+| ![Classic buttons in widescreen](docs/screenshots/android_classic_wide.jpg) | ![Classic buttons in 4:3](docs/screenshots/android_classic_4_3.jpg) |
+
+In contextual mode, buttons appear for the actions available to the player, such as using a tool or picking up an animal.
+
+| Widescreen | 4:3 with a tool | 4:3 with an interaction available |
+|---|---|---|
+| <img src="docs/screenshots/android_context_wide.jpg" alt="Widescreen" width="260"> | <img src="docs/screenshots/android_context_tools.jpg" alt="4:3 with a tool" width="260"> | <img src="docs/screenshots/android_context_dog.jpg" alt="4:3 with an interaction available" width="260"> |
 
 ## What it brings
 
-**Everything starts off**, so the game is exactly the console's: turn on
-what you like in the launcher.
+Native Edition also includes the following features from the original project.
 
 ### A launcher in the look of the game
 
 The program's first screen, drawn at the SNES's resolution with the game's
 wooden frames; in the game it opens with **Esc** (or L3 / Guide), with the
-game paused. In English, Spanish and Italian.
+game paused.
 
 - **Options**: full screen, window size, sharp or exact pixels, vsync,
   widescreen, sprites without flicker, volume, fast-forward speed, language.
@@ -83,14 +127,18 @@ game paused. In English, Spanish and Italian.
   button and key can still be changed.
 - **Save states**: 10 slots (F1–F10 load, Shift+F1–F10 save).
 
-| Launcher | Options | Controls | Gamepad |
-|---|---|---|---|
-| ![Launcher](docs/screenshots/launcher.png) | ![Options](docs/screenshots/options.png) | ![Controls](docs/screenshots/controls.png) | ![Gamepad](docs/screenshots/gamepad.png) |
+| Launcher | Title screen settings button | Options |
+|---|---|---|
+| ![Launcher](docs/screenshots/launcher.png) | ![Title screen settings button](docs/screenshots/title_options.png) | ![Options](docs/screenshots/options.png) |
+
+| Keyboard | Gamepad |
+|---|---|
+| ![Keyboard](docs/screenshots/controls.png) | ![Gamepad](docs/screenshots/gamepad.png) |
 
 ### Widescreen
 
-More of the map at the sides instead of black bars, as wide as your screen
-(16:9 or 16:10), the start screens included.
+The original project added widescreen map and title rendering. Native Edition's
+additional scene coverage and aspect ratio settings are described above.
 
 | Original (4:3) | Widescreen |
 |---|---|
@@ -100,7 +148,7 @@ More of the map at the sides instead of black bars, as wide as your screen
 
 Date, money and stamina; your tools and the tool shed; each girl's hearts;
 the farm's status; and every cow and chicken with its own sprite, hearts
-and today's care. All pictures are the game's own, read from your ROM.
+and today's care. The menu uses sprites from your ROM alongside custom HUD artwork.
 
 | Inventory | Hearts | Farm | Animals |
 |---|---|---|---|
@@ -117,24 +165,15 @@ and today's care. All pictures are the game's own, read from your ROM.
   before the wedding.
 - **Walk through crops** (they sway as you pass) and **one seed at a time**.
 - **Mouse controls**: click to use a tool, walk or talk.
-- **Endless game**, **fast text**, **longer days**, **OPTIONS on the title
-  screen**, **fast forward** (Tab) and **cheats**.
-
-| Crop bag | Your wife offers to help | Her old clothes |
-|---|---|---|
-| ![Crop bag](docs/screenshots/crop_bag.png) | ![Your wife helps](docs/screenshots/wife_help.png) | ![Her old clothes](docs/screenshots/wife_clothes.png) |
-
-| Improvements | Cheats | OPTIONS on the title |
-|---|---|---|
-| ![Improvements](docs/screenshots/improvements.png) | ![Cheats](docs/screenshots/cheats.png) | ![OPTIONS](docs/screenshots/title_options.png) |
+- **Endless game**, **fast text**, **longer days**, **fast forward** (Tab) and **cheats**.
 
 ### Mods from the community
+
+Open **Improvements → Mods** to enable **The Goddess of Spring** or **Male suitors**. Both built-in mods are off by default.
 
 New pictures, text, maps or music as IPS / BPS patches, in a folder inside
 `mods/`; the launcher's **Mods** page turns each one on or off. Your ROM
 file is never changed. How to make one: [docs/MODS.md](docs/MODS.md).
-
-![The Mods page](docs/screenshots/mods.png)
 
 ### Keys
 
@@ -180,7 +219,9 @@ tools/build.sh --rom /path/to/your/rom.sfc
 HM_ROM=/path/to/your/rom.sfc tools/check.sh 2000 10
 ```
 
-## Why it exists
+## Why the original project exists
+
+The upstream author describes the original project below.
 
 Harvest Moon is one of my favourite games. After the recompilation I
 wanted to go further: understand the game routine by routine, and have it

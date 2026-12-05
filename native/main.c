@@ -53,6 +53,8 @@
 enum { W = 256, W_MAX = 256 + 2 * WS_BUDGET, H = 224, SRAM_SIZE = 0x2000 };
 
 static uint8_t s_pixels[W_MAX * H * 4];   /* the game's picture, s_fw wide */
+static uint32_t s_dialogue[W_MAX * H];
+static bool s_dialogue_visible;
 static uint32_t s_ui[W_MAX * H];          /* a menu, or the picture with a message over it */
 static uint32_t s_bg[W_MAX * H];          /* the game's last picture behind the launcher */
 static int s_fw = W;                      /* the picture's width: 256, or wider for widescreen */
@@ -73,6 +75,12 @@ static SDL_Renderer *s_renderer;
 static SDL_Texture *s_texture; static int s_tex_w;
 static SDL_AudioStream *s_audio;
 static SDL_Gamepad *s_gamepad;
+static enum { INPUT_KEYS, INPUT_PAD, INPUT_TOUCH } hud_input;
+bool host_gameplay_icons(void)
+{
+  if (hud_input==INPUT_TOUCH && g_cfg.touch!=TOUCH_OFF) return g_cfg.context_buttons || g_cfg.classic_touch_hud;
+  return hud_input==INPUT_PAD && s_gamepad ? g_cfg.gamepad_hud : g_cfg.keyboard_hud;
+}
 static uint64_t s_next_tick;
 static SDL_Texture *s_up; static int s_up_k, s_up_w;   /* the picture enlarged by a whole number */
 static SDL_FRect s_dst;                   /* where the picture went on the window */
@@ -119,6 +127,8 @@ typedef struct {
   char tag[64];
 } Step;
 static Step *s_steps; static int s_nsteps, s_step, s_phase, s_count;
+
+static bool title_pointer(int x, int y);
 
 static uint16_t button(const char *name)
 {
@@ -325,7 +335,8 @@ static uint16_t script_tick(void)
       }
       if (e->kind == S_MOUSE) {
         if (e->width < 0) mods_mouse((int)e->addr, e->value, 1, false);
-        else mods_mouse((int)e->addr, e->value, e->width, e->width != 0);
+        else if (e->width != 1 || !s_mods || !title_pointer((int)e->addr, e->value))
+          mods_mouse((int)e->addr, e->value, e->width, e->width != 0);
       }
       if (e->kind == S_QUIT) { fprintf(stderr, "script f=%llu quit\n", (unsigned long long)s_frame); s_quit = true; }
       if (++s_step < s_nsteps) { s_phase = 1; s_count = s_steps[s_step].wait; }
@@ -468,6 +479,15 @@ void host_gamepad_select(int i)
   }
   SDL_free(ids);
 }
+bool host_show_button_hints(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  return s_gamepad && SDL_GamepadConnected(s_gamepad);
+#else
+  return true;
+#endif
+}
+
 bool host_gamepad_down(SDL_GamepadButton b) { return s_gamepad && SDL_GetGamepadButton(s_gamepad, b); }
 const char *host_gamepad_label(SDL_GamepadButton b)
 {
@@ -577,15 +597,59 @@ static void toggle_fullscreen(void)
   config_save();
 }
 
+uint32_t host_game_routine(void) { return s_cur_pc; }
+
 /* the pointer over the game (mouse controls, mods.c): window -> field */
+static uint16_t s_hud_pad;
+
+static bool hud_shortcut(int x, int y,int width)
+{
+  if (!gameplay_hud(NULL,width)) return false;
+  if (touch_visible() && g_cfg.context_buttons) {
+    int id=gameplay_badge_pick(x,y,width,false);
+    if (id==HUD_PORTRAIT && g_cfg.pause_menu) s_want_pause=true;
+    if (id==HUD_CLOCK) s_hud_pad |= B_SELECT;
+    return id==HUD_PORTRAIT || id==HUD_CLOCK;
+  }
+  gameplay_icon_coords(width,false,&x,&y);
+  int dx = x-HUD_SIDE_INSET-15, dy = y-15;
+  if (dx*dx+dy*dy <= 13*13) { if (g_cfg.pause_menu) s_want_pause = true; return true; }
+  dx = x-HUD_SIDE_INSET-42; dy = y-14;
+  if (dx*dx+dy*dy <= 12*12) { s_hud_pad |= B_SELECT; return true; }
+  return false;
+}
+static bool title_pointer(int x, int y)
+{
+  if (mods_title_settings_hit(x, y)) {
+    s_want_launcher = true;
+    return true;
+  }
+  uint16_t button = mods_title_button(x, y, s_fw);
+  if (button) {
+    s_hud_pad |= button;
+    return true;
+  }
+  return mods_intro_touch_only();
+}
 static void game_mouse(float mx, float my, int button, bool down)
 {
-  if (!s_mods || !g_cfg.mouse || s_dst.w <= 0) return;
+  if (!s_mods || s_dst.w <= 0) return;
   if (mx < 0) { mods_mouse(-1, -1, 0, false); return; }      /* a finger lifted a while ago */
   float rx = mx, ry = my;
   SDL_RenderCoordinatesFromWindow(s_renderer, mx, my, &rx, &ry);
   float cx = (rx - s_dst.x) * s_fw / s_dst.w, cy = (ry - s_dst.y) * H / s_dst.h;
   bool in = cx >= 0 && cy >= 0 && cx < s_fw && cy < H;
+  int ow,oh;
+  SDL_GetCurrentRenderOutputSize(s_renderer,&ow,&oh);
+  int width=touch_overlay_width(ow,oh);
+  if (button == 1 && down && ((ow>0 && oh>0 && hud_shortcut((int)(rx*width/ow),(int)(ry*H/oh),width)) ||
+      (in && title_pointer((int)cx,(int)cy)))) {
+    return;
+  }
+  if (button!=3 && !g_cfg.mouse) return;
+  SDL_Rect view = gameplay_view(s_fw);
+  cx = view.x + cx*view.w/s_fw; cy = view.y + cy*view.h/H;
+  if (button==3) { if (in) mods_walk_to((int)cx,(int)cy); return; }
   mods_mouse(in ? (int)cx : -1, in ? (int)cy : -1, button, down);
 }
 static void poll_events(void)
@@ -595,9 +659,12 @@ static void poll_events(void)
     switch (ev.type) {
     case SDL_EVENT_QUIT: s_quit = true; break;
     case SDL_EVENT_KEY_DOWN: {
+      hud_input=INPUT_KEYS;
       SDL_Keycode k = ev.key.key;
       if (ev.key.repeat) break;
-      if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) s_want_launcher = true;   /* Android: the back button */
+      if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) {
+        if (!mods_title_back()) s_want_launcher = true;
+      }   /* Android: the back button */
       else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) toggle_fullscreen();
       else if (k == SDLK_M) {
         bool bound = false;
@@ -609,8 +676,12 @@ static void poll_events(void)
       }
       break;
     }
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+      if (s_gamepad && ev.gaxis.which==SDL_GetGamepadID(s_gamepad) && abs(ev.gaxis.value)>16000) hud_input=INPUT_PAD;
+      break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       if (s_gamepad && ev.gbutton.which == SDL_GetGamepadID(s_gamepad)) {
+        hud_input=INPUT_PAD;
         SDL_GamepadButton b = (SDL_GamepadButton)ev.gbutton.button;
         if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_GUIDE) && !pad_bound(b)) s_want_launcher = true;
         if (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !pad_bound(b)) s_want_pause = true;
@@ -629,6 +700,24 @@ static void poll_events(void)
       int ww = 0, wh = 0, ow = 0, oh = 0;
       SDL_GetWindowSize(s_window, &ww, &wh);
       SDL_GetCurrentRenderOutputSize(s_renderer, &ow, &oh);
+      if (ev.type == SDL_EVENT_FINGER_DOWN && ev.tfinger.touchID != SDL_MOUSE_TOUCHID) {
+        if (g_cfg.touch!=TOUCH_OFF) hud_input=INPUT_TOUCH;
+        float rx, ry;
+        SDL_RenderCoordinatesFromWindow(s_renderer, ev.tfinger.x * ww, ev.tfinger.y * wh, &rx, &ry);
+        int width=touch_overlay_width(ow,oh);
+        int hx=(int)(ev.tfinger.x*width), hy=(int)(ev.tfinger.y*H);
+        if (s_mods && s_dst.w>0) {
+#ifdef SDL_PLATFORM_ANDROID
+          uint16_t whistle=gameplay_pet_tap(hx,hy,width);
+          if (whistle) { s_hud_pad |= whistle; break; }
+#endif
+          if (gameplay_slot_tap(hx,hy,width,&s_hud_pad) || hud_shortcut(hx,hy,width)) break;
+        }
+        if (s_mods && s_dst.w > 0 && s_dst.h > 0 &&
+            title_pointer((int)((rx-s_dst.x)*s_fw/s_dst.w), (int)((ry-s_dst.y)*H/s_dst.h))) {
+          break;
+        }
+      }
       touch_event(&ev, ww, wh, ow, oh, s_dst);
       break;
     }
@@ -636,6 +725,7 @@ static void poll_events(void)
       sram_save();                                                 /* a phone may close us any time now */
       break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: if (s_mods) mods_mouse(-1, -1, 0, false); break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED: host_apply_video(); break;   /* another screen, maybe another shape */
     default: break;
     }
@@ -776,28 +866,14 @@ static void draw_filter(SDL_FRect dst)
   SDL_FRect at = { dst.x, dst.y, (float)mw, (float)mh };
   SDL_RenderTexture(s_renderer, s_mask, NULL, &at);
 }
-/* Filter "Smooth": Scale2x (EPX) twice, so 4 times the picture with its
- * diagonals rounded and its edges kept sharp (no blur across a colour
- * change), then a soft scale to the screen. */
-static void scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
-{
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++) {
-      uint32_t p = src[y * w + x];
-      uint32_t a = y > 0 ? src[(y - 1) * w + x] : p, d = y < h - 1 ? src[(y + 1) * w + x] : p;
-      uint32_t c = x > 0 ? src[y * w + x - 1] : p, b = x < w - 1 ? src[y * w + x + 1] : p;
-      uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
-      if (a != d && c != b) {
-        if (c == a) e0 = c;
-        if (a == b) e1 = b;
-        if (c == d) e2 = c;
-        if (d == b) e3 = b;
-      }
-      uint32_t *o = dst + (size_t)(2 * y) * (2 * w) + 2 * x;
-      o[0] = e0; o[1] = e1; o[2 * w] = e2; o[2 * w + 1] = e3;
-    }
-}
 static SDL_Texture *s_smooth; static int s_smooth_w;
+static void set_border_color(void)
+{
+  static const SDL_Color colors[]={{0,0,0,255},{194,157,105,255},{39,65,48,255}};
+  SDL_Color c=colors[g_cfg.border_background];
+  SDL_SetRenderDrawColor(s_renderer,c.r,c.g,c.b,c.a);
+}
+
 static bool present_smooth(const void *pixels, int w, SDL_FRect dst, int ow, int oh)
 {
   static uint32_t *b2, *b4; static int bw;
@@ -814,14 +890,14 @@ static bool present_smooth(const void *pixels, int w, SDL_FRect dst, int ow, int
     SDL_SetTextureScaleMode(s_smooth, SDL_SCALEMODE_LINEAR);
     s_smooth_w = w;
   }
-  scale2x(pixels, w, H, b2);
-  scale2x(b2, w * 2, H * 2, b4);
+  ui_scale2x(pixels, w, H, b2);
+  ui_scale2x(b2, w * 2, H * 2, b4);
   SDL_UpdateTexture(s_smooth, NULL, b4, w * 4 * 4);
-  SDL_SetRenderDrawColor(s_renderer, 0, 0, 0, 255);
+  set_border_color();
   SDL_RenderClear(s_renderer);
   SDL_RenderTexture(s_renderer, s_smooth, NULL, &dst);
+  if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
   draw_filter(dst);
-  if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst);
   test_shot();
   SDL_RenderPresent(s_renderer);
   return true;
@@ -839,16 +915,9 @@ static void present(const void *pixels, int w)
     size_t n = (size_t)w * H;
     if (n > gb_n) { free(gb); gb = malloc(n * 4); gb_n = gb ? n : 0; }
     if (gb) {
-      static const uint32_t shade[4] = { 0x0F380F, 0x306230, 0x8BAC0F, 0x9BBC0F };
-      static const uint8_t bayer[4] = { 0, 8, 12, 4 };
       const uint32_t *src = pixels;
-      for (int y = 0; y < H; y++)
-        for (int x = 0; x < w; x++) {
-          uint32_t c = src[(size_t)y * w + x];
-          int l = (int)(((c >> 16) & 255) * 30 + ((c >> 8) & 255) * 59 + (c & 255) * 11) / 100;
-          int v = (l * 3 + bayer[(x & 1) | (y & 1) << 1] * 3) / 255;
-          gb[(size_t)y * w + x] = shade[v > 3 ? 3 : v];
-        }
+      for (int y=0; y<H; y++)
+        for (int x=0; x<w; x++) gb[y*w+x] = ui_green_pixel(src[y*w+x],x,y);
       pixels = gb;
     }
   }
@@ -863,12 +932,12 @@ static void present(const void *pixels, int w)
   SDL_FRect dst = { (float)(int)((ow - w * scale) / 2), (float)(int)((oh - H * scale) / 2), w * scale, H * scale };
   s_dst = dst;
   if (g_cfg.smooth && present_smooth(pixels, w, dst, ow, oh)) return;
-  SDL_SetRenderDrawColor(s_renderer, 0, 0, 0, 255);
+  set_border_color();
   if (s_soft || (float)k == scale) {
     SDL_RenderClear(s_renderer);
     SDL_RenderTexture(s_renderer, s_texture, NULL, &dst);
+    if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
     draw_filter(dst);
-    if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst);
     test_shot();
     SDL_RenderPresent(s_renderer);
     return;
@@ -888,26 +957,37 @@ static void present(const void *pixels, int w)
     SDL_RenderClear(s_renderer);
     SDL_RenderTexture(s_renderer, s_texture, NULL, &dst);
   }
+  if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
   draw_filter(dst);
-  if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst);
   test_shot();
   SDL_RenderPresent(s_renderer);
 }
+static void copy_game_view(uint32_t *dst, SDL_Rect view)
+{
+  if (view.w == s_fw) memcpy(dst,s_pixels,(size_t)s_fw*H*4);
+  else {
+    int columns[W_MAX];
+    for (int x=0; x<s_fw; x++) columns[x] = view.x+x*view.w/s_fw;
+    for (int y=0; y<H; y++) {
+      const uint32_t *row = (const uint32_t *)(const void *)s_pixels + (view.y+y*view.h/H)*s_fw;
+      for (int x=0; x<s_fw; x++) dst[y*s_fw+x] = row[columns[x]];
+    }
+  }
+  if (s_dialogue_visible) {
+    for (int i=0; i<s_fw*H; i++) if (s_dialogue[i]) dst[i] = s_dialogue[i] & 0xffffff;
+  }
+}
 static void present_game(void)
 {
-  bool hud = s_mods && mods_hud(NULL, s_fw);
-  if (hud || toast_on()) {
-    memcpy(s_ui, s_pixels, (size_t)s_fw * H * 4);
-    if (hud) mods_hud(s_ui, s_fw);
-  }
-  if (toast_on()) {
-    draw_toast(s_ui, s_fw);
-    present(s_ui, s_fw);
-  } else if (hud) {
-    present(s_ui, s_fw);
-  } else {
-    present(s_pixels, s_fw);
-  }
+  SDL_Rect view = s_mods ? gameplay_view(s_fw) : (SDL_Rect){0,0,s_fw,H};
+  bool hud = (s_mods || hm_overwrite_choice) && mods_hud(NULL,s_fw);
+  bool pointer = s_mods && mods_mouse_hud(NULL,s_fw);
+  if (view.w == s_fw && !s_dialogue_visible && !hud && !pointer && !toast_on()) { present(s_pixels,s_fw); return; }
+  if (pointer) mods_mouse_hud((uint32_t *)(void *)s_pixels,s_fw);
+  copy_game_view(s_ui,view);
+  if (hud) mods_hud(s_ui,s_fw);
+  if (toast_on()) draw_toast(s_ui,s_fw);
+  present(s_ui,s_fw);
 }
 
 /* ── Applying the settings ─────────────────────────────────────────────── */
@@ -923,6 +1003,12 @@ static void screen_shape(SDL_DisplayID d)
 {
   const SDL_DisplayMode *m = d ? SDL_GetDesktopDisplayMode(d) : NULL;
   if (m && m->w > 0 && m->h > 0) mods_screen_aspect((float)m->w / (float)m->h);
+#ifdef SDL_PLATFORM_ANDROID
+  /* The drawable area follows Android rotation and multi-window resizing. */
+  int aw = 0, ah = 0;
+  if (s_window && SDL_GetWindowSizeInPixels(s_window, &aw, &ah) && aw > 0 && ah > 0)
+    mods_screen_aspect((float)aw / (float)ah);
+#endif
   int tw, th; const char *e = getenv("HM_TEST_WINDOW");             /* tests: a phone's shape */
   if (e && sscanf(e, "%dx%d", &tw, &th) == 2 && th > 0) mods_screen_aspect((float)tw / (float)th);
 }
@@ -1087,6 +1173,41 @@ bool host_state_info(int slot, char *when, size_t n)
   }
   return true;
 }
+typedef struct {
+  char magic[4];
+  uint32_t pixels[STATE_PREVIEW_W * STATE_PREVIEW_H];
+} StatePreview;
+
+bool host_state_preview(int slot, uint32_t *pixels)
+{
+  char path[1200];
+  state_path(slot, path, sizeof path);
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  StateHeader h;
+  StatePreview preview;
+  bool ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "HMNATST1", 8)
+         && h.size == native_state_size() && h.crc == s_rom_crc
+         && fseek(f, (long)h.size, SEEK_CUR) == 0
+         && fread(&preview, sizeof preview, 1, f) == 1 && !memcmp(preview.magic, "PIC1", 4);
+  fclose(f);
+  if (ok) memcpy(pixels, preview.pixels, sizeof preview.pixels);
+  return ok;
+}
+
+static void capture_state_preview(StatePreview *preview)
+{
+  SDL_Rect view = state_portrait_view(s_fw);
+  for (int y = 0; y < STATE_PREVIEW_H; y++) {
+    int sy = view.y + y * view.h / STATE_PREVIEW_H;
+    for (int x = 0; x < STATE_PREVIEW_W; x++) {
+      int sx = view.x + x * view.w / STATE_PREVIEW_W;
+      uint32_t pixel;
+      memcpy(&pixel, s_pixels + 4*(sy*s_fw+sx), sizeof pixel);
+      preview->pixels[y*STATE_PREVIEW_W+x] = pixel | 0xff000000u;
+    }
+  }
+}
 static void state_save_file(int slot)
 {
   size_t size = native_state_size();
@@ -1095,9 +1216,15 @@ static void state_save_file(int slot)
   StateHeader h; memset(&h, 0, sizeof h);
   memcpy(h.magic, "HMNATST1", 8); h.crc = s_rom_crc; h.size = (uint32_t)size; h.regs = s_regs;
   char path[1200]; state_path(slot, path, sizeof path);
-  FILE *f = fopen(path, "wb");
-  bool ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(buf, 1, size, f) == size;
-  if (f) fclose(f);
+  StatePreview preview = { "PIC1", {0} };
+  capture_state_preview(&preview);
+  char temp[1210]; snprintf(temp, sizeof temp, "%s.tmp", path);
+  FILE *f = fopen(temp, "wb");
+  bool ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(buf, 1, size, f) == size
+              && fwrite(&preview, sizeof preview, 1, f) == 1;
+  if (f && fclose(f) != 0) ok = false;
+  if (ok) ok = SDL_RenamePath(temp, path);
+  if (!ok) SDL_RemovePath(temp);
   free(buf);
   char t[96]; snprintf(t, sizeof t, ok ? T("State saved in slot %d.") : T("The state could not be saved."), slot);
   host_toast(t);
@@ -1143,10 +1270,62 @@ static bool state_read_file(int slot)
 }
 
 /* ── The menus: the game stands still, the music goes on ──────────────── */
-static bool s_menu_mouse;
+static bool s_menu_mouse, s_menu_down, s_menu_drag;
+static float s_menu_press_y;
 static uint16_t s_test_press;
 static int s_test_mx = -1, s_test_my = -1, s_test_click;   /* HM_UI_TEST's pointer (@x,y ! ~) */
-static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames)
+/* Edit in the same coordinates as the menu canvas. Raw finger events keep
+ * both pinch contacts, while real mouse events share the one-contact path. */
+static bool editor_event(const SDL_Event *e,UiInput *in)
+{
+  static SDL_FingerID tap_id;
+  static bool pending;
+  static float tap_x,tap_y;
+  if (!launcher_editing_touch()) { pending=false; return false; }
+  if (e->type==SDL_EVENT_WINDOW_FOCUS_LOST) {
+    launcher_editor_release(); pending=false; return false;
+  }
+  SDL_FingerID id=0;
+  int phase;
+  float x,y;
+  switch (e->type) {
+  case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION:
+  case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: {
+    if (e->tfinger.touchID==SDL_MOUSE_TOUCHID) return true;
+    int w,h; SDL_GetWindowSize(s_window,&w,&h);
+    x=e->tfinger.x*w; y=e->tfinger.y*h;
+    id=e->tfinger.fingerID; phase=e->type;
+    break;
+  }
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (e->button.which==SDL_TOUCH_MOUSEID) return true;
+    if (e->button.button!=SDL_BUTTON_LEFT) return false;
+    x=e->button.x; y=e->button.y;
+    phase=e->type==SDL_EVENT_MOUSE_BUTTON_DOWN ? SDL_EVENT_FINGER_DOWN : SDL_EVENT_FINGER_UP;
+    break;
+  case SDL_EVENT_MOUSE_MOTION:
+    if (e->motion.which==SDL_TOUCH_MOUSEID) return true;
+    x=e->motion.x; y=e->motion.y; phase=SDL_EVENT_FINGER_MOTION;
+    break;
+  default: return false;
+  }
+  if (s_dst.w<=0 || s_dst.h<=0) return true;
+  float rx,ry;
+  SDL_RenderCoordinatesFromWindow(s_renderer,x,y,&rx,&ry);
+  x=(rx-s_dst.x)*s_fw/s_dst.w; y=(ry-s_dst.y)*H/s_dst.h;
+  if (launcher_editor_pointer(id,phase,x,y)) return true;
+  if (phase==SDL_EVENT_FINGER_DOWN && !pending) {
+    pending=true; tap_id=id; tap_x=x; tap_y=y;
+  } else if (pending && tap_id==id && phase!=SDL_EVENT_FINGER_MOTION) {
+    pending=false;
+    if (phase==SDL_EVENT_FINGER_UP && SDL_fabsf(x-tap_x)<6 && SDL_fabsf(y-tap_y)<6) {
+      in->click=true; in->mouse_x=(int)x; in->mouse_y=(int)y;
+    }
+  }
+  return true;
+}
+
+static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool inventory)
 {
   memset(in, 0, sizeof *in);
   in->key = SDL_SCANCODE_UNKNOWN; in->pad_button = -1; in->mouse_x = in->mouse_y = -1;
@@ -1154,6 +1333,25 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames)
   bool tab_l = false, tab_r = false;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
+    if (inventory && s_dst.w>0 && s_dst.h>0) {
+      bool motion=ev.type==SDL_EVENT_MOUSE_MOTION;
+      bool button=(ev.type==SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type==SDL_EVENT_MOUSE_BUTTON_UP) && ev.button.button==SDL_BUTTON_LEFT;
+      if (motion || button) {
+        float rx,ry;
+        SDL_RenderCoordinatesFromWindow(s_renderer,motion ? ev.motion.x : ev.button.x,motion ? ev.motion.y : ev.button.y,&rx,&ry);
+        int x=(int)((rx-s_dst.x)*s_fw/s_dst.w), y=(int)((ry-s_dst.y)*H/s_dst.h);
+        if (pause_drag(s_fw,x,y,motion ? 1 : ev.type==SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : 2)) {
+          s_menu_down=s_menu_drag=false;
+          in->mouse_moved=false;
+          continue;
+        }
+      }
+      if (ev.type==SDL_EVENT_WINDOW_FOCUS_LOST) { pause_drag(s_fw,0,0,3); s_menu_down=false; }
+    }
+    if (editor_event(&ev,in)) {
+      if (in->click) break;
+      continue;
+    }
     switch (ev.type) {
     case SDL_EVENT_QUIT: s_quit = true; break;
     case SDL_EVENT_KEY_DOWN:
@@ -1166,6 +1364,9 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames)
       if (ev.key.key == SDLK_PAGEUP || ev.key.key == SDLK_Q) tab_l = true;
       if (ev.key.key == SDLK_PAGEDOWN || ev.key.key == SDLK_E || ev.key.key == SDLK_TAB) tab_r = true;
       break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+      if (s_gamepad && ev.gaxis.which==SDL_GetGamepadID(s_gamepad) && abs(ev.gaxis.value)>16000) hud_input=INPUT_PAD;
+      break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       if (s_gamepad && ev.gbutton.which == SDL_GetGamepadID(s_gamepad)) {
         if (in->pad_button < 0) in->pad_button = ev.gbutton.button;
@@ -1176,20 +1377,44 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames)
       break;
     case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED: gamepad_event(&ev); break;
     case SDL_EVENT_MOUSE_MOTION:
+      if (s_menu_down && s_dst.h > 0) {
+        float rx, ry;
+        SDL_RenderCoordinatesFromWindow(s_renderer, ev.motion.x, ev.motion.y, &rx, &ry);
+        int steps = (int)((ry - s_menu_press_y) * H / (14 * s_dst.h));
+        if (steps) {
+          s_menu_drag = true;
+          s_menu_press_y += steps * 14 * s_dst.h / H;
+          in->wheel += steps;
+        }
+        if (s_menu_drag) { in->mouse_moved = false; break; }
+      }
       mx = ev.motion.x; my = ev.motion.y; in->mouse_moved = true; s_menu_mouse = true;
       if (ev.motion.which == SDL_TOUCH_MOUSEID) in->touch = true;
       break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
       mx = ev.button.x; my = ev.button.y; s_menu_mouse = true;
       if (ev.button.which == SDL_TOUCH_MOUSEID) in->touch = true;
-      if (ev.button.button == SDL_BUTTON_LEFT) in->click = true;
+      if (ev.button.button == SDL_BUTTON_LEFT) {
+        float rx;
+        SDL_RenderCoordinatesFromWindow(s_renderer, mx, my, &rx, &s_menu_press_y);
+        s_menu_down = true; s_menu_drag = false;
+      }
       if (ev.button.button == SDL_BUTTON_RIGHT) in->rclick = true;
+      break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+      if (ev.button.button == SDL_BUTTON_LEFT && s_menu_down) {
+        mx = ev.button.x; my = ev.button.y;
+        in->touch = ev.button.which == SDL_TOUCH_MOUSEID;
+        in->click = !s_menu_drag;
+        s_menu_down = s_menu_drag = false;
+      }
       break;
     case SDL_EVENT_MOUSE_WHEEL: in->wheel += ev.wheel.y > 0 ? 1 : ev.wheel.y < 0 ? -1 : 0; break;
     default: break;
     }
+    if (in->click) break; /* Keep successive taps and their positions distinct. */
   }
-  if (s_menu_mouse && mx >= 0 && s_dst.w > 0) {
+  if (!launcher_editing_touch() && s_menu_mouse && mx >= 0 && s_dst.w > 0) {
     float rx = mx, ry = my;
     SDL_RenderCoordinatesFromWindow(s_renderer, mx, my, &rx, &ry);
     float cx = (rx - s_dst.x) * s_fw / s_dst.w, cy = (ry - s_dst.y) * H / s_dst.h;
@@ -1221,6 +1446,45 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames)
   }
   if (pressed & (B_A | B_START)) in->accept = true;
   if (pressed & B_B) in->back = true;
+}
+
+/* A capture of the cartridge's title music, including its opening phrase.
+ * Samples and the game share the same signed 16-bit stereo 32 kHz stream. */
+typedef struct { Uint8 *samples; Uint32 bytes, cursor; } TitleMusic;
+
+static void load_title_music(TitleMusic *music)
+{
+  SDL_AudioSpec spec;
+#ifdef SDL_PLATFORM_ANDROID
+  const char *path = "title.wav"; /* packaged Android asset */
+#else
+  char path[2048];
+  const char *base = SDL_GetBasePath();
+  snprintf(path, sizeof path, "%sassets/title.wav", base ? base : "");
+#endif
+  if (!SDL_LoadWAV(path, &spec, &music->samples, &music->bytes)) {
+    SDL_Log("Title music: %s", SDL_GetError());
+    return;
+  }
+  if (spec.freq != 32000 || spec.channels != 2 || spec.format != SDL_AUDIO_S16LE || music->bytes <= 7 * 32000 * 4) {
+    SDL_free(music->samples);
+    music->samples = NULL;
+  }
+}
+
+static void queue_title_music(TitleMusic *music)
+{
+  if (!music->samples) return;
+  int queued = SDL_GetAudioStreamQueued(s_audio);
+  if (queued < 0) return;
+  int needed = 4096 * 4 - queued;
+  while (needed > 0) {
+    Uint32 count = SDL_min((Uint32)needed, music->bytes - music->cursor);
+    if (!SDL_PutAudioStreamData(s_audio, music->samples + music->cursor, count)) break;
+    music->cursor += count;
+    needed -= (int)count;
+    if (music->cursor == music->bytes) music->cursor = 7 * 32000 * 4;
+  }
 }
 
 enum { MENU_LAUNCHER, MENU_PAUSE, MENU_WIFE, MENU_GODDESS, MENU_SUITOR };
@@ -1260,21 +1524,23 @@ static int run_menu(int kind, bool in_game)
   uint16_t prev = read_pad();
   uint32_t held_frames = 0;
   int result = LA_NONE;
+  TitleMusic music = {0};
+  if (s_audio && kind == MENU_LAUNCHER && !in_game) load_title_music(&music);
   if (kind == MENU_LAUNCHER) launcher_open(in_game);
   else if (kind == MENU_WIFE) wife_dialog_open();
   else if (kind == MENU_GODDESS) goddess_dialog_open();
   else if (kind == MENU_SUITOR) suitors_dialog_open();
   else pause_open();
-  if (in_game) { memcpy(s_bg, s_pixels, (size_t)s_fw * H * 4); s_bg_w = s_fw; }
+  if (in_game) { copy_game_view(s_bg,s_mods ? gameplay_view(s_fw) : (SDL_Rect){0,0,s_fw,H}); s_bg_w = s_fw; }
   set_fast(false);
-  s_menu_mouse = false;
+  s_menu_mouse = s_menu_down = s_menu_drag = false;
   SDL_ShowCursor();
   touch_release_all();
   s_in_menu = true;
   uint32_t t = 0;
   for (;;) {
     UiInput in;
-    menu_input(&in, &prev, &held_frames);
+    menu_input(&in, &prev, &held_frames, kind == MENU_PAUSE);
     if (s_quit) quit_now();
     if (in_game) second_frame();
     if (kind == MENU_WIFE) {
@@ -1294,6 +1560,7 @@ static int run_menu(int kind, bool in_game)
       if (done) break;
     } else if (kind == MENU_PAUSE) {
       if (in.back || in.key == SDL_SCANCODE_M) pause_action('B');
+      else if (in.key==SDL_SCANCODE_O) pause_action('O');
       else {
         if (in.accept) pause_action('A');
         if (in.pressed & B_X) pause_action('X');
@@ -1304,8 +1571,8 @@ static int run_menu(int kind, bool in_game)
         if (in.pressed & B_DOWN) pause_action('d');
         if (in.pressed & B_LEFT) pause_action('l');
         if (in.pressed & B_RIGHT) pause_action('r');
-        if (s_mods && (g_cfg.mouse || in.touch) && (in.mouse_moved || in.click || in.rclick || in.wheel))
-          pause_mouse(in.mouse_x < 0 ? -1 : in.mouse_x - (s_fw - 256) / 2, in.mouse_y, in.mouse_moved, in.click, in.rclick, in.wheel);
+        if (in.mouse_moved || in.click || in.rclick || in.wheel)
+          pause_mouse(s_fw,in.mouse_x, in.mouse_y, in.mouse_moved, in.click, in.rclick, in.wheel);
       }
       if (!pause_is_open()) break;
       pause_draw(s_ui, s_fw);
@@ -1331,9 +1598,14 @@ static int run_menu(int kind, bool in_game)
     if (toast_on()) draw_toast(s_ui, s_fw);
     ui_test(&t, kind);
     present(s_ui, s_fw);
-    if (s_booted) run_sound();
+    if (music.samples) queue_title_music(&music);
+    else if (s_booted) run_sound();
     pace(false);
     t++;
+  }
+  if (music.samples) {
+    SDL_ClearAudioStream(s_audio);
+    SDL_free(music.samples);
   }
   if (g_cfg.fullscreen && !g_cfg.mouse) SDL_HideCursor();
   s_in_menu = false;
@@ -1435,7 +1707,8 @@ static void end_of_frame(uint8_t *ram)
   if (s_mods) mods_frame(ram);
   int ml = 0, mr = 0;
   if (s_mods) mods_ws_margins(&ml, &mr);
-  native_draw_frame(s_pixels, s_fw, ml, mr);
+  s_dialogue_visible = s_mods && g_cfg.zoom && mods_shows_game_map();
+  native_draw_frame(s_pixels, s_fw, ml, mr, s_dialogue_visible ? s_dialogue : NULL);
   if (s_headless) video_frame(s_pixels);
   s_frame++;
   run_sound();
@@ -1493,7 +1766,9 @@ static void end_of_frame(uint8_t *ram)
     }
   }
   if (s_nsteps) pad |= script_tick();
-  if (s_mods) { bool open = false; pad = mods_pad(pad, &open); if (open) s_want_launcher = true; }
+  if (s_mods && mods_title_navigation(&pad)) s_want_launcher=true;
+  pad |= s_hud_pad;
+  s_hud_pad = 0;
   if (s_mods) pad = mods_mouse_pad(pad);
   if (s_mods) { bool key = s_bag_key || s_script_bag > 0; if (s_script_bag > 0) s_script_bag--; pad = mods_bag_pad(pad, key); }
   if (s_mods) pad = wife_pad(pad);
@@ -1545,7 +1820,8 @@ static void end_of_frame(uint8_t *ram)
   if (s_mods && suitors_dialog_wanted()) { run_menu(MENU_SUITOR, true); native_set_pads(0, 0); }
   if (s_want_pause) {
     s_want_pause = false;
-    if (g_cfg.pause_menu && pause_can_open()) { run_menu(MENU_PAUSE, true); native_set_pads(0, 0); }
+    bool open = pause_can_open();
+    if (open) { run_menu(MENU_PAUSE, true); native_set_pads(0, 0); }
   }
   if (s_want_launcher) {
     s_want_launcher = false;
@@ -1733,22 +2009,11 @@ bool host_rom_dialog_result(char *out, size_t n)
   return true;
 }
 
-/* a window icon: the harvest moon over a hill, drawn here */
+#include "window_icon_png.h"
 static void window_icon(void)
 {
-  static uint32_t px[32 * 32];
-  ui_target(px, 32, 32);
-  ui_rect(0, 0, 32, 32, UI_RGB(0x18204C));
-  for (int y = 0; y < 32; y++)
-    for (int x = 0; x < 32; x++) {
-      int dx = x - 18, dy = y - 12;
-      if (dx * dx + dy * dy <= 81) ui_px(x, y, dy > 3 ? UI_RGB(0xF2A23A) : UI_RGB(0xFFE28C));
-      if (y > 24 - (int)(4 * SDL_sin(x * 0.2))) ui_px(x, y, UI_RGB(0x2E5426));
-    }
-  ui_rect(5, 18, 8, 7, UI_RGB(0x7E2620));
-  for (int j = 0; j < 5; j++) ui_rect(4 + j, 17 - j, 10 - 2 * j, 1, UI_RGB(0x4A1614));
-  SDL_Surface *s = SDL_CreateSurfaceFrom(32, 32, SDL_PIXELFORMAT_ARGB8888, px, 32 * 4);
-  if (s) { SDL_SetWindowIcon(s_window, s); SDL_DestroySurface(s); }
+  SDL_Surface *s = SDL_LoadPNG_IO(SDL_IOFromConstMem(window_icon_png,sizeof window_icon_png),true);
+  if (s) { SDL_SetWindowIcon(s_window,s); SDL_DestroySurface(s); }
 }
 
 static void boot(void)
@@ -1813,7 +2078,7 @@ int main(int argc, char **argv)
   if (cli_full) g_cfg.fullscreen = true;
   if (cli_limits) g_cfg.sprite_limits = true;
   i18n_set(g_cfg.language);
-  find_rom(rom_arg);
+  if (rom_arg || s_headless || no_launcher || !g_cfg.show_launcher) find_rom(rom_arg);
   if (script) script_load(script);
   { const char *e = getenv("HM_PPU_FLAGS"); if (e) g_native_ppu_flags = (uint32_t)strtoul(e, NULL, 0); }
   if (g_cfg.sprite_limits) g_native_ppu_flags &= ~8u;
@@ -1840,7 +2105,7 @@ int main(int argc, char **argv)
 #endif
     int win_w = s_fw * g_cfg.scale, win_h = H * g_cfg.scale;
     { const char *e = getenv("HM_TEST_WINDOW"); if (e) sscanf(e, "%dx%d", &win_w, &win_h); }   /* tests: a phone's shape */
-    if (!SDL_CreateWindowAndRenderer("Harvest Moon", win_w, win_h, wflags,
+    if (!SDL_CreateWindowAndRenderer("Harvest Moon : Native Edition", win_w, win_h, wflags,
                                      &s_window, &s_renderer)) {
       fprintf(stderr, "SDL: %s\n", SDL_GetError());
       return 1;
@@ -1877,8 +2142,10 @@ int main(int argc, char **argv)
     if (ids && n) s_gamepad = SDL_OpenGamepad(ids[0]);
     SDL_free(ids);
 #ifdef SDL_PLATFORM_ANDROID
+    hud_input=s_gamepad ? INPUT_PAD : INPUT_TOUCH;
     touch_init(s_gamepad == NULL, game_mouse);   /* a phone: the controls from the start */
 #else
+    hud_input=s_gamepad ? INPUT_PAD : INPUT_KEYS;
     touch_init(false, game_mouse);               /* a touch screen: when it is touched */
 #endif
     second_init();
@@ -1929,6 +2196,7 @@ int main(int argc, char **argv)
   case J_STATE:
   case J_ENDLESS:
     native_state_load(s_load_buf, s_load_len);
+    mods_reset_dog_call();
     if (s_jump == J_ENDLESS) mods_endless_restored();
     s_regs = s_load_regs;
     g_hm_next = 0x808083;

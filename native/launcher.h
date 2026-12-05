@@ -1,6 +1,9 @@
 /* launcher.h — the native build's launcher: games, options, controls,
  * gamepads and the improvements, in the look of the game (launcher.c). */
 #pragma once
+#include <stdint.h>
+#include <stdbool.h>
+int launcher_title_text(const char *label,int height,int x,int y,uint32_t fill,bool draw);
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -16,6 +19,9 @@ enum LauncherAction {
   LA_LOAD_STATE,
 };
 
+bool launcher_editing_touch(void);
+bool launcher_editor_pointer(SDL_FingerID id,int phase,float x,float y);
+void launcher_editor_release(void);
 void launcher_open(bool in_game);
 int launcher_update(const UiInput *in);          /* an LA_* */
 int launcher_slot(void);                         /* 1..10, for LA_SAVE_STATE / LA_LOAD_STATE */

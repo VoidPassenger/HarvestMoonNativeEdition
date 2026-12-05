@@ -225,9 +225,17 @@ static void story(uint8_t *ram, HmRegs *r)
   if (r->a) flag_on(ram, r, WRAM_LONG(HM_FLAGS_60), 0x0001);
 }
 
+int g_hm_wake_day, g_hm_wake_year, g_hm_wake_season, g_hm_wake_weekday;
 void hm_NightReset(uint8_t *ram, HmRegs *r)
 {
-  new_date(ram, r);
+  if (g_hm_wake_day) {
+    if (ram[HM_SEASON]!=g_hm_wake_season) ram[HM_WEATHER_TOMORROW]=0;
+    ram[HM_DAY]=g_hm_wake_day;
+    ram[HM_WEEKDAY]=g_hm_wake_weekday;
+    ram[HM_YEAR]=g_hm_wake_year;
+    ram[HM_SEASON]=g_hm_wake_season;
+    g_hm_wake_day=0;
+  } else new_date(ram, r);
   set_a8(r, 0xFF);
   wr8(ram, r, HM_PLAYING_SONG, 0xFF);
   jsl(ram, r, 0x8301, 0x83, hm_FadeOutSongSlowly);
@@ -349,6 +357,8 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
  *    start (StartMapColourAnimations).
  * Leftovers: those of the routines called, or of the tests.
  * ───────────────────────────────────────────────────────────────────────── */
+int g_hm_freeze_clock;
+
 void hm_UpdateTime(uint8_t *ram, HmRegs *r)
 {
   uint8_t clock = rd8(ram, r, HM_TIME_RUNNING);            /* SEP #$20; REP #$10 */
@@ -358,7 +368,7 @@ void hm_UpdateTime(uint8_t *ram, HmRegs *r)
   if (!(clock & 0x01)) return;
   r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & 0x0400); /* REP #$20 */
   if (r->a) { hm_ShippingSceneDialogue(ram, r); return; }  /* JMP */
-  if (count8(ram, r, WRAM_LONG(HM_SECONDS), 60)) {
+  if (!g_hm_freeze_clock && count8(ram, r, WRAM_LONG(HM_SECONDS), 60)) {
     set_a8(r, 0);
     hm_bus_wr8(ram, WRAM_LONG(HM_SECONDS), 0);
     if (count8(ram, r, WRAM_LONG(HM_MINUTES), 15)) {
@@ -433,6 +443,7 @@ static void zero_dp16(uint8_t *ram, HmRegs *r, const uint8_t *a, unsigned n)
 
 void hm_FirstNightReset(uint8_t *ram, HmRegs *r)
 {
+  g_hm_wake_day=0;
   static const uint16_t w1[] = { HM_TEXT_NUMBER, HM_TEXT_X, HM_TEXT_CODE_AT };
   static const uint16_t b1[] = { HM_TEXT_BOX_STATE, HM_INPUT_STATE };
   static const uint8_t dpw1[] = { PALETTE_TARGET, COLOUR_LIST_0, COLOUR_LIST_1, COLOUR_LIST_2 };
