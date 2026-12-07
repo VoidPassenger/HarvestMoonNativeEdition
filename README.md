@@ -48,7 +48,7 @@ Computed with `python3 tools/progress.py --decomp ../HM-Decomp` over the HM-Deco
 ![platform: Windows / macOS / Linux / Android](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Windows%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)
 ![ROM: not included](https://img.shields.io/badge/ROM-not%20included-red)
 
-[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com)
+[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
 The whole game rewritten, routine by routine, as C a person can read and
 change, and **playable on that C alone**. Every routine was checked against

@@ -31,7 +31,7 @@ Se calcula con `python3 tools/progress.py --decomp ../HM-Decomp` sobre el desens
 ![plataforma: Windows / macOS / Linux / Android](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Windows%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)
 ![ROM: no incluida](https://img.shields.io/badge/ROM-no%20incluida-red)
 
-[![Consíguelo en RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com)
+[![Consíguelo en RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
 Todo el juego reescrito, rutina por rutina, en C que una persona puede leer
 y modificar, y **jugable solo sobre ese C**. Cada rutina se comprobó contra

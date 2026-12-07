@@ -15,6 +15,8 @@ No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pa
 
 ### Downloads
 
+[![Baixe no RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
+
 **[⬇ Baixar a v1.0.0](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v1.0.0)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
 
 | Plataforma | Download |
