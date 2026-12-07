@@ -134,8 +134,8 @@ $EE81-$EEA5: el que dice el texto $128), en `kSuitors` como `script_from` /
 
 ## Para seguir en otra sesión
 
-Abre la rama `male-suitors` (que sale de `harvest-goddess`) de
-RodoLy/HarvestMoonSnesDecomp y pide que primero lea `docs/suitors/PLAN.es.md`.
+Abre la rama `main` (el trabajo de los pretendientes ya está integrado) de
+VoidPassenger/HarvestMoonNativeEdition y pide que primero lea `docs/suitors/PLAN.es.md`.
 
 ## Para probarlo
 

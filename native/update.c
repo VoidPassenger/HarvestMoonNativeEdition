@@ -2,7 +2,7 @@
  *
  * The check talks to GitHub's own API (api.github.com), never anything
  * else, and only ever reads: it asks for
- * /repos/RodoLy/HarvestMoonSnesDecomp/releases/latest, which GitHub
+ * /repos/VoidPassenger/HarvestMoonNativeEdition/releases/latest, which GitHub
  * already answers with the newest *full* release (never a beta, never a
  * draft), so there is no version logic to get wrong about pre-releases.
  * Windows asks it with WinHTTP (already part of Windows, so nothing new
@@ -26,7 +26,7 @@
 /* the repository's current name (it was RodriLoy/harvestmoonsnesdecomp;
  * GitHub still redirects that, but only until the old name is taken) --
  * one place, so the Windows and the curl check can't ask different ones */
-#define REPO_PATH "/repos/RodoLy/HarvestMoonSnesDecomp/releases/latest"
+#define REPO_PATH "/repos/VoidPassenger/HarvestMoonNativeEdition/releases/latest"
 #define REPO_API  "https://api.github.com" REPO_PATH
 #define USER_AGENT "HarvestMoonNative"
 

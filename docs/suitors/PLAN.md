@@ -128,8 +128,8 @@ lost on the mountain path, and you walk him back (or tease him).
 
 ## To continue in another session
 
-Open the `male-suitors` branch (started from `harvest-goddess`) of
-RodoLy/HarvestMoonSnesDecomp and ask to read `docs/suitors/PLAN.md` first.
+Open the `main` branch (the male-suitors work is merged there) of
+VoidPassenger/HarvestMoonNativeEdition and ask to read `docs/suitors/PLAN.md` first.
 
 ## To try it
 

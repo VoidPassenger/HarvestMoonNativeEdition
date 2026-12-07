@@ -39,7 +39,7 @@ The first full version. / La primera versión completa.
 - **[RecompLauncher](https://recomplauncher.com)**: cada descarga trae un `recomplauncher.json`, para que RecompLauncher pueda instalar el juego, revisar tu ROM y arrancarlo, con pantalla completa, panorámica y tamaño de ventana en la página del juego. El programa también acepta la ROM como `--game <ruta>`.
 - **Controles**: la línea de abajo del launcher dice qué botones de tu control eligen y regresan, y la ventana se pone al frente al abrir, para que el control funcione de inmediato.
 
-Everything from the betas is still here: see [CHANGELOG.md](https://github.com/RodoLy/HarvestMoonSnesDecomp/blob/main/CHANGELOG.md). / Todo lo de las betas sigue aquí: ver [CHANGELOG.md](https://github.com/RodoLy/HarvestMoonSnesDecomp/blob/main/CHANGELOG.md).
+Everything from the betas is still here: see [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md). / Todo lo de las betas sigue aquí: ver [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md).
 
 ### What's in it / Qué trae
 - The whole game in C, with the console's picture and sound. / Todo el juego en C, con la imagen y el sonido de la consola.

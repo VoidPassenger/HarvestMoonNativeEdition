@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Harvest Moon (SNES) Native",
-  "repo": "RodoLy/HarvestMoonSnesDecomp",
+  "repo": "VoidPassenger/HarvestMoonNativeEdition",
   "game": {
     "kind": "iso",
     "label": "Your Harvest Moon (USA) SNES ROM (.sfc or .smc, not zipped)",

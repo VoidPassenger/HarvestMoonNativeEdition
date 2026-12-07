@@ -41,7 +41,7 @@ F11 full screen, F1-F10 load a state, Shift+F1-F10 save one.
 A gamepad works too. Everything can be changed in Controls.
 
 The source, and scripts to build it yourself:
-https://github.com/RodoLy/HarvestMoonSnesDecomp
+https://github.com/VoidPassenger/HarvestMoonNativeEdition
 Found a problem? Please report it in the repository's Issues.
 
 ----------------------------------------------------------------------
@@ -88,5 +88,5 @@ F11 pantalla completa, F1-F10 cargar un estado, Shift+F1-F10 guardarlo.
 Tambien funciona un mando. Todo se puede cambiar en Controles.
 
 El codigo, y los scripts para compilarlo tu:
-https://github.com/RodoLy/HarvestMoonSnesDecomp
+https://github.com/VoidPassenger/HarvestMoonNativeEdition
 ¿Encontraste un problema? Repórtalo en los Issues del repositorio.

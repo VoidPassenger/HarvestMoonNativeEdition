@@ -45,27 +45,27 @@ DasK) y es proyecto hermano de
 
 ## Jugarlo
 
-Usa una compilación de Native Edition o [compila este fork](#compilar-y-comprobar). Las descargas de la v1.0.0 y la ficha de RecompLauncher que figuran a continuación corresponden al proyecto original.
+Descarga una compilación de Native Edition desde las releases de este fork o [compila este fork](#compilar-y-comprobar).
 
 > [!IMPORTANT]
 > **Necesitas tu propia copia legal de Harvest Moon (USA).** No se incluye
 > la ROM ni nada sacado de ella: la primera vez el programa te pide tu
 > copia, la revisa y la recuerda. Por favor no pidas ROMs.
 
-**[⬇ Descargar la v1.0.0](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/tag/v1.0.0)** (todas las versiones: [Releases](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases)) · Novedades: [CHANGELOG.md](CHANGELOG.md)
+**[⬇ Descargar la v1.0.0](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v1.0.0)** (todas las versiones: [Releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)) · Novedades: [CHANGELOG.md](CHANGELOG.md)
 
 | | Descarga | O compílalo tú |
 |---|---|---|
-| **Windows** 10/11 | [**HarvestMoon-1.0.0-Windows.zip**](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/download/v1.0.0/HarvestMoon-1.0.0-Windows.zip): descomprime y abre `HarvestMoonNative.exe` | `build.bat` |
-| **Mac** (macOS 11+) | [**HarvestMoon-1.0.0-Mac.zip**](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/download/v1.0.0/HarvestMoon-1.0.0-Mac.zip): descomprime y doble clic en `Harvest Moon.command` | `build_mac.command` |
-| **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): ábrelo en el equipo para instalarlo | `build_android.bat` (en Windows) |
-| **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/RodoLy/HarvestMoonSnesDecomp/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): descomprime y ejecuta `./HarvestMoonNative` | [ver abajo](#compilar-y-comprobar) |
+| **Windows** 10/11 | [**HarvestMoon-1.0.0-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Windows.zip): descomprime y abre `HarvestMoonNative.exe` | `build.bat` |
+| **Mac** (macOS 11+) | [**HarvestMoon-1.0.0-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Mac.zip): descomprime y doble clic en `Harvest Moon.command` | `build_mac.command` |
+| **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): ábrelo en el equipo para instalarlo | `build_android.bat` (en Windows) |
+| **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): descomprime y ejecuta `./HarvestMoonNative` | [ver abajo](#compilar-y-comprobar) |
 
 **O desde [RecompLauncher](https://recomplauncher.com)** (Windows, Mac,
 Linux): instala el juego, te pide tu ROM una vez, la revisa y arranca el
 juego directo, con pantalla completa, panorámica y tamaño de ventana en la
 página del juego. El archivo que le dice cómo es
-[`recomplauncher.json`](recomplauncher.json), en cada descarga. A mano, el
+[`recomplauncher.json`](recomplauncher.json), en cada descarga (apunta a las releases de este fork; la ficha propia de RecompLauncher puede seguir mostrando el proyecto original). A mano, el
 mismo arranque es `HarvestMoonNative --no-launcher --game "ruta/a/rom.sfc"`.
 Solo con control: **L3** (o Guía) abre el menú del juego, y la línea de
 abajo dice qué botones de tu control eligen y regresan.

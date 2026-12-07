@@ -9,9 +9,20 @@
 
 ## Como jogar
 
-Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Extraia o arquivo antes se estiver compactado. O jogo lembra a ROM escolhida na próxima vez que você abrir. As versões publicadas no repositório original são do projeto de origem.
+Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Extraia o arquivo antes se estiver compactado. O jogo lembra a ROM escolhida na próxima vez que você abrir.
 
 No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pasta. No Android, instale o APK do fork e selecione a ROM no aparelho. A interface aceita teclado, mouse, controle USB ou Bluetooth e tela sensível ao toque, conforme o dispositivo.
+
+### Downloads
+
+**[⬇ Baixar a v1.0.0](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v1.0.0)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
+
+| Plataforma | Download |
+|---|---|
+| **Windows** 10/11 | [**HarvestMoon-1.0.0-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
+| **Mac** (macOS 11+) | [**HarvestMoon-1.0.0-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Mac.zip): extraia e abra `Harvest Moon.command` |
+| **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): abra no aparelho para instalar |
+| **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
 
 | Menu inicial | Configurações na tela de título | Opções |
 |---|---|---|
