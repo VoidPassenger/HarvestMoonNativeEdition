@@ -9,7 +9,11 @@
 
 ## Como jogar
 
-Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Extraia o arquivo antes se estiver compactado. O jogo lembra a ROM escolhida na próxima vez que você abrir.
+Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Você também pode selecionar um ZIP com a ROM dentro. O jogo extrai a ROM e inicia automaticamente. O jogo lembra a ROM escolhida na próxima vez que você abrir.
+
+Durante o jogo, use **Opções → Fazer backup dos diários** para exportar os dois diários do cartucho em um arquivo .srm. **Restaurar diários** importa esse arquivo e reinicia o jogo. Os estados salvos numerados ficam separados.
+
+O novo pacote Android, `io.github.voidpassenger.hmnative`, é instalado como outro aplicativo. Para migrar, copie o arquivo .srm da instalação anterior antes de desinstalá-la e use **Restaurar diários** na nova.
 
 No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pasta. No Android, instale o APK do fork e selecione a ROM no aparelho. A interface aceita teclado, mouse, controle USB ou Bluetooth e tela sensível ao toque, conforme o dispositivo.
 

@@ -8,9 +8,10 @@
  * the keys' focus, so the device's buttons keep playing the game; a key
  * that reaches it anyway is handed back to the game.
  */
-package io.github.rodriloy.harvestmoon;
+package io.github.voidpassenger.hmnative;
 
 import android.content.Context;
+import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -32,6 +33,15 @@ public class HarvestMoonActivity extends SDLActivity {
         @Override public void onDisplayRemoved(int id) { updateSecond(); }
         @Override public void onDisplayChanged(int id) { updateSecond(); }
     };
+
+    // SDL's Android save picker omits the suggested filename.
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode) {
+        if (Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE)) {
+            intent.putExtra(Intent.EXTRA_TITLE, "HarvestMoon-backup.srm");
+        }
+        super.startActivityForResult(intent, requestCode);
+    }
 
     @Override
     protected String[] getLibraries() {

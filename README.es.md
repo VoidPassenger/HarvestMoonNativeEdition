@@ -61,6 +61,10 @@ Descarga una compilación de Native Edition desde las releases de este fork o [c
 | **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): ábrelo en el equipo para instalarlo | `build_android.bat` (en Windows) |
 | **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): descomprime y ejecuta `./HarvestMoonNative` | [ver abajo](#compilar-y-comprobar) |
 
+El selector del juego también admite un ZIP con una ROM .sfc o .smc e inicia el juego tras extraerla. Durante la partida, **Opciones → Exportar diarios** guarda ambos diarios del cartucho en un archivo .srm. **Restaurar diarios** importa ese archivo y reinicia el juego. Los estados numerados se guardan por separado.
+
+Android instala el nuevo paquete `io.github.voidpassenger.hmnative` como otra aplicación. Para migrar, copia el .srm anterior antes de desinstalar la aplicación antigua y usa **Restaurar diarios** en la nueva.
+
 **O desde [RecompLauncher](https://recomplauncher.com)** (Windows, Mac,
 Linux): instala el juego, te pide tu ROM una vez, la revisa y arranca el
 juego directo, con pantalla completa, panorámica y tamaño de ventana en la

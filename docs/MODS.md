@@ -11,7 +11,7 @@ you turn on are applied to a copy in memory when the game starts (and on
 ## What a mod is
 
 A folder inside `mods/`, next to the program (on Android, in the app's
-folder on the shared storage, `Android/data/io.github.rodriloy.harvestmoon/files/mods/`,
+folder on the shared storage, `Android/data/io.github.voidpassenger.hmnative/files/mods/`,
 beside `config.ini`):
 
 ```

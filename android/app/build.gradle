@@ -11,12 +11,12 @@ if (!sdlDir || !file("${sdlDir}/android-project/app/src/main/java/org/libsdl/app
     throw new GradleException("SDL3's source folder is needed: set HM_SDL3_SOURCE_DIR (or -PsdlDir=...)")
 
 android {
-    namespace = "io.github.rodriloy.harvestmoon"
+    namespace = "io.github.voidpassenger.hmnative"
     compileSdk 35
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId "io.github.rodriloy.harvestmoon"
+        applicationId "io.github.voidpassenger.hmnative"
         minSdk 26
         targetSdk 35
         versionCode 3

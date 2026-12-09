@@ -3,7 +3,7 @@
  * the game's 256 x 224 picture of it, enlarged with sharp pixels, and the
  * touches on it sent back to the game in the menu's own pixels.
  */
-package io.github.rodriloy.harvestmoon;
+package io.github.voidpassenger.hmnative;
 
 import android.app.Activity;
 import android.app.Presentation;

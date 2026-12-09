@@ -9,6 +9,16 @@
 typedef struct { const char *en, *tr; } Pair;
 
 static const Pair kEs[] = {
+  { "Back up diaries", "Exportar diarios" },
+  { "Restore diaries", "Restaurar diarios" },
+  { "Export the current ROM's diaries to a .srm file.", "Exporta los diarios de esta ROM a un archivo .srm." },
+  { "Import a .srm file and restart the game.", "Importa un archivo .srm y reinicia el juego." },
+  { "Replace both diaries and restart?", "¿Reemplazar ambos diarios y reiniciar?" },
+  { "Save in a diary first.", "Guarda primero en un diario." },
+  { "Diary backup saved.", "Copia de los diarios guardada." },
+  { "Could not save the backup.", "No se pudo guardar la copia." },
+  { "Could not restore the diaries.", "No se pudieron restaurar los diarios." },
+  { "No readable Harvest Moon ROM was found in the ZIP.", "No se encontró una ROM válida de Harvest Moon en el ZIP." },
   { "Screen borders", "Bordes de pantalla" },
   { "Background outside the game picture.", "Fondo alrededor de la imagen del juego." },
   { "Black", "Negro" },
@@ -475,6 +485,16 @@ static const Pair kEs[] = {
   { "OK", "Aceptar" },
 };
 static const Pair kIt[] = {
+  { "Back up diaries", "Esporta diari" },
+  { "Restore diaries", "Ripristina diari" },
+  { "Export the current ROM's diaries to a .srm file.", "Esporta i diari di questa ROM in un file .srm." },
+  { "Import a .srm file and restart the game.", "Importa un file .srm e riavvia il gioco." },
+  { "Replace both diaries and restart?", "Sostituire entrambi i diari e riavviare?" },
+  { "Save in a diary first.", "Salva prima in un diario." },
+  { "Diary backup saved.", "Backup dei diari salvato." },
+  { "Could not save the backup.", "Impossibile salvare il backup." },
+  { "Could not restore the diaries.", "Impossibile ripristinare i diari." },
+  { "No readable Harvest Moon ROM was found in the ZIP.", "Nessuna ROM leggibile di Harvest Moon nello ZIP." },
   { "Screen borders", "Bordi dello schermo" },
   { "Background outside the game picture.", "Sfondo attorno all’immagine di gioco." },
   { "Black", "Nero" },

@@ -31,6 +31,7 @@
 #include "config.h"
 #include "i18n.h"
 #include "launcher.h"
+#include "romfile.h"
 #include "mods.h"
 #include "pause.h"
 #include "hm_decomp.h"
@@ -47,7 +48,7 @@ enum { P_MAIN, P_GAMES, P_OPTIONS, P_CONTROLS, P_MODS, P_STATES, NPAGES };
 enum { K_ACTION, K_TOGGLE, K_CHOICE, K_SLIDER, K_KEY, K_PAD };
 enum {
   A_PLAY = 1, A_GAMES, A_OPTIONS, A_CONTROLS, A_MODS, A_STATES, A_RESET, A_QUIT, A_BROWSE,
-  A_DEFAULT_OPTIONS, A_DEFAULT_KEYS, A_DEFAULT_PAD, A_HOTKEYS, A_PADHELP, A_PACKDIR, A_PACKHELP,
+  A_BACKUP, A_RESTORE, A_DEFAULT_OPTIONS, A_DEFAULT_KEYS, A_DEFAULT_PAD, A_HOTKEYS, A_PADHELP, A_PACKDIR, A_PACKHELP,
   A_POSITION, A_RESTORE_TOUCH,
   A_GRANT_HAND,A_GRANT_PACK,A_SHED,A_BERRIES,A_DATE,A_TIME,A_UPGRADE,
   A_GAME = 100, A_SLOT = 200,
@@ -77,7 +78,7 @@ typedef struct {
   char path[1024], file[256], title[24];
   uint32_t size, crc;
   int verdict;            /* 2 the known ROM, 1 another Harvest Moon, 0 another game, -1 unreadable,
-                             -2 a compressed file (.zip, .7z, .rar, .gz): to extract first */
+                             -2 a ZIP without a readable game */
 } Game;
 
 static struct {
@@ -127,38 +128,23 @@ static void inspect(Game *g)
   if (b2 > b) b = b2;
   snprintf(g->file, sizeof g->file, "%s", b ? b + 1 : g->path);
   g->verdict = -1; g->title[0] = 0; g->size = 0; g->crc = 0;
-  FILE *f = fopen(g->path, "rb");
-  if (!f) return;
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  if (n < 8 || n > 64 << 20) { fclose(f); g->verdict = 0; return; }
-  uint8_t *d = malloc((size_t)n);
-  if (!d) { fclose(f); return; }
-  size_t got = fread(d, 1, (size_t)n, f);
-  fclose(f);
-  if (got != (size_t)n) { free(d); return; }
-  /* a ROM still in its download's archive: say so instead of "not Harvest Moon" */
-  if ((d[0] == 'P' && d[1] == 'K' && d[2] == 3 && d[3] == 4) || !memcmp(d, "7z\xBC\xAF\x27\x1C", 6) ||
-      !memcmp(d, "Rar!", 4) || (d[0] == 0x1F && d[1] == 0x8B)) {
-    g->verdict = -2; g->size = (uint32_t)n; free(d); return;
-  }
-  if (n < 0x8000 || n > 8 << 20) { free(d); g->verdict = 0; return; }
-  long skip = (n % 1024) == 512 ? 512 : 0;
-  const uint8_t *rom = d + skip;
-  g->size = (uint32_t)(n - skip);
+  bool zipped;
+  uint8_t *rom = romfile_read(g->path, &g->size, &zipped);
+  if (!rom) { if (zipped) g->verdict = -2; return; }
   g->crc = crc32(rom, g->size);
   int k = 0;
   for (int i = 0; i < 21; i++) { uint8_t c = rom[0x7FC0 + i]; g->title[k++] = (c >= 32 && c < 127) ? (char)c : ' '; }
   while (k && g->title[k - 1] == ' ') k--;
   g->title[k] = 0;
   g->verdict = g->crc == KNOWN_CRC ? 2 : !strncmp(g->title, "HARVEST MOON", 12) ? 1 : 0;
-  free(d);
+  free(rom);
 }
 static const char *verdict_text(int v)
 {
   return v == 2 ? T("Harvest Moon (USA): checked, ready to play.")
        : v == 1 ? T("Another version of Harvest Moon: it may work (the program follows the USA one).")
        : v == 0 ? T("Not Harvest Moon: this program only plays Harvest Moon (SNES).")
-       : v == -2 ? T("A compressed file (.zip / .7z): extract it first and choose the .sfc or .smc inside.")
+       : v == -2 ? T("No readable Harvest Moon ROM was found in the ZIP.")
        : T("The file could not be read.");
 }
 bool launcher_rom_ok(const char *path, char *out, size_t n)
@@ -404,6 +390,8 @@ static void build(void)
     choice(V_LANG, "Language", "The language of these menus and of the pause menu (the game's own text is the ROM's).",
            SDL_arraysize(kLangs), "English", "Español", "Italiano", "Português (Brasil)", "Français", "Deutsch", "Русский");
     toggle(V_SHOWLAUNCHER, "Show this menu at start", host_show_button_hints() ? "Off: the game starts at once with the chosen ROM (this menu is still on Escape)." : "Open the menu before playing.");
+    add(K_ACTION, A_BACKUP, T("Back up diaries"), T("Export the current ROM's diaries to a .srm file."))->dim = !L.in_game;
+    add(K_ACTION, A_RESTORE, T("Restore diaries"), T("Import a .srm file and restart the game."))->dim = !L.in_game;
     add(K_ACTION, A_DEFAULT_OPTIONS, T("Default options"), T("Put every option on this page back as it first was."));
     break;
   case P_CONTROLS:
@@ -660,6 +648,8 @@ static void activate(Item *it, int dir)
   case A_STATES: go(P_STATES); return;
   case A_RESET: confirm(A_RESET, 0); return;
   case A_QUIT: if (L.in_game) confirm(A_QUIT, 0); else act_result = LA_QUIT; return;
+  case A_BACKUP: if (L.in_game) host_diary_dialog(false); return;
+  case A_RESTORE: if (L.in_game) confirm(A_RESTORE, 0); return;
   case A_BROWSE: host_rom_dialog(); return;
   case A_DEFAULT_OPTIONS: {
     Config d; config_defaults(&d);
@@ -834,6 +824,18 @@ int launcher_update(const UiInput *in)
 {
   L.frame++;
   act_result = LA_NONE;
+  char picked[1024];
+  PickResult pick = host_poll_file(picked, sizeof picked);
+  if (pick == PICK_WAIT) return LA_NONE;
+  if (pick == PICK_RESTORED) return LA_RESET;
+  if (pick == PICK_ROM || pick == PICK_ZIP) {
+    snprintf(L.picked_game.path, sizeof L.picked_game.path, "%s", picked);
+    inspect(&L.picked_game);
+    if (L.picked_game.verdict >= 1) config_add_game(picked);
+    choose_game();
+    if (pick == PICK_ZIP && !L.in_game && L.picked_game.verdict >= 1) return LA_PLAY;
+    return LA_NONE;
+  }
   bool root=!L.positioning && !L.wait && !L.confirm &&
             (L.page==P_MAIN || (L.page==P_GAMES && !have_rom()));
   bool gear=!L.in_game && !L.wait && !L.confirm && !L.positioning &&
@@ -886,14 +888,6 @@ int launcher_update(const UiInput *in)
     }
     return LA_NONE;
   }
-  char picked[1024];
-  if (host_rom_dialog_result(picked, sizeof picked)) {
-    snprintf(L.picked_game.path, sizeof L.picked_game.path, "%s", picked);
-    inspect(&L.picked_game);
-    if (L.picked_game.verdict >= 1) config_add_game(picked);
-    choose_game();
-    return LA_NONE;
-  }
   if (L.wait == 2 && !host_show_button_hints()) L.wait = 0;
   if (L.wait) { capture(in); return LA_NONE; }
   if (L.confirm) {
@@ -911,6 +905,7 @@ int launcher_update(const UiInput *in)
     int what = L.confirm;
     L.confirm = 0;
     if (!yes) return LA_NONE;
+    if (what == A_RESTORE) { host_diary_dialog(true); return LA_NONE; }
     if (what == A_RESET) return LA_RESET;
     if (what == A_QUIT) return LA_QUIT;
     if (what == A_GAME) {
@@ -1438,7 +1433,8 @@ static void draw_confirm(void)
   int x = s_ox + 28, y = 70, w = 200, h = 66;
   ui_dim(0, 0, g_ui_w, g_ui_h, 1);
   menu_panel(x,y,w,h,249);
-  const char *q = L.confirm == A_RESET ? T("Restart the game?")
+  const char *q = L.confirm == A_RESTORE ? T("Replace both diaries and restart?")
+                : L.confirm == A_RESET ? T("Restart the game?")
                 : L.confirm == A_QUIT ? T("Quit the game?")
                 : T("Play this other ROM? The game starts again.");
   const char *note = L.confirm == A_GAME ? "" : T("What was not saved in a diary is lost.");

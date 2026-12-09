@@ -35,7 +35,7 @@ static jmethodID s_m_frame, s_m_enable;
 static jintArray s_arr;
 static uint32_t s_px[SW * SH];
 
-JNIEXPORT void JNICALL Java_io_github_rodriloy_harvestmoon_HarvestMoonActivity_nativeSecondTouch(JNIEnv *env, jclass cls, jint a, jint x, jint y)
+JNIEXPORT void JNICALL Java_io_github_voidpassenger_hmnative_HarvestMoonActivity_nativeSecondTouch(JNIEnv *env, jclass cls, jint a, jint x, jint y)
 {
   (void)env; (void)cls;
   if (!s_mx) return;
@@ -44,13 +44,13 @@ JNIEXPORT void JNICALL Java_io_github_rodriloy_harvestmoon_HarvestMoonActivity_n
   else if (s_qn < QMAX) { s_q[s_qn].a = a; s_q[s_qn].x = x; s_q[s_qn].y = y; s_qn++; }
   SDL_UnlockMutex(s_mx);
 }
-JNIEXPORT void JNICALL Java_io_github_rodriloy_harvestmoon_HarvestMoonActivity_nativeSecondShown(JNIEnv *env, jclass cls, jboolean on)
+JNIEXPORT void JNICALL Java_io_github_voidpassenger_hmnative_HarvestMoonActivity_nativeSecondShown(JNIEnv *env, jclass cls, jboolean on)
 {
   (void)env; (void)cls;
   SDL_SetAtomicInt(&s_shown, on ? 1 : 0);
 }
 
-JNIEXPORT void JNICALL Java_io_github_rodriloy_harvestmoon_HarvestMoonActivity_nativeSecondAvailable(JNIEnv *env, jclass cls, jboolean on)
+JNIEXPORT void JNICALL Java_io_github_voidpassenger_hmnative_HarvestMoonActivity_nativeSecondAvailable(JNIEnv *env, jclass cls, jboolean on)
 {
   (void)env; (void)cls;
   SDL_SetAtomicInt(&s_available, on ? 1 : 0);

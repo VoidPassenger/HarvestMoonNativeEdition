@@ -12,7 +12,7 @@ iniciar el juego (y al **Reiniciar**).
 
 Una carpeta dentro de `mods/`, junto al programa (en Android, en la
 carpeta de la app en el almacenamiento compartido,
-`Android/data/io.github.rodriloy.harvestmoon/files/mods/`, junto a
+`Android/data/io.github.voidpassenger.hmnative/files/mods/`, junto a
 `config.ini`):
 
 ```

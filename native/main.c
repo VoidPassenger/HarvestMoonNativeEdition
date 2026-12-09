@@ -38,6 +38,7 @@
 #include "native.h"
 #include "config.h"
 #include "host.h"
+#include "romfile.h"
 #include "i18n.h"
 #include "launcher.h"
 #include "modpack.h"
@@ -1929,20 +1930,6 @@ static Fn *routine_at(uint32_t pc)
 }
 
 /* ── The ROM ───────────────────────────────────────────────────────────── */
-static uint8_t *load_rom(const char *path, uint32_t *size)
-{
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  if (n <= 0) { fclose(f); return NULL; }
-  uint8_t *d = malloc((size_t)n);
-  if (!d || fread(d, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(d); return NULL; }
-  fclose(f);
-  long skip = (n % 1024) == 512 ? 512 : 0;       /* a copier's header */
-  if (skip) memmove(d, d + skip, (size_t)(n - skip));
-  *size = (uint32_t)(n - skip);
-  return d;
-}
 static uint32_t crc32_of(const uint8_t *d, size_t n)
 {
   uint32_t c = 0xFFFFFFFFu;
@@ -1953,7 +1940,7 @@ static uint32_t crc32_of(const uint8_t *d, size_t n)
 static bool use_rom(const char *path)
 {
   uint32_t size = 0;
-  uint8_t *rom = load_rom(path, &size);
+  uint8_t *rom = romfile_read(path, &size, NULL);
   if (!rom) return false;
   /* the community's mods (mods/), on this copy in memory */
   char why[300];
@@ -1979,34 +1966,117 @@ const char *host_rom(void) { return s_rom_path; }
 
 /* the system's file window (its answer may come on another thread) */
 static SDL_AtomicInt s_dialog_done;
-static char s_dialog_path[1024];
+static enum { FILE_IDLE, FILE_ROM, FILE_BACKUP, FILE_RESTORE } s_picker;
+static char s_dialog_path[4096];
 static void SDLCALL dialog_done(void *u, const char *const *files, int filter)
 {
   (void)u; (void)filter;
-  if (files && files[0]) { snprintf(s_dialog_path, sizeof s_dialog_path, "%s", files[0]); SDL_SetAtomicInt(&s_dialog_done, 1); }
+  const char *path = files && files[0] ? files[0] : "";
+  size_t len = SDL_strlcpy(s_dialog_path, path, sizeof s_dialog_path);
+  SDL_SetAtomicInt(&s_dialog_done, !files || len >= sizeof s_dialog_path ? -1 : 1);
 }
+
 void host_rom_dialog(void)
 {
-  static const SDL_DialogFileFilter filters[] = { { "SNES ROM (*.sfc, *.smc)", "sfc;smc" }, { "*", "*" } };
+  static const SDL_DialogFileFilter filters[] = { { "SNES ROM / ZIP", "sfc;smc;zip" }, { "*", "*" } };
+  if (s_picker != FILE_IDLE) return;
+  s_picker = FILE_ROM;
   SDL_ShowOpenFileDialog(dialog_done, NULL, s_window, filters, 2, config_dir(), false);
 }
-bool host_rom_dialog_result(char *out, size_t n)
+
+/* Each 4 KiB diary uses the signature and word sum checked by src/save.c. */
+static bool valid_diary(const uint8_t *slot)
 {
-  if (!SDL_GetAtomicInt(&s_dialog_done)) return false;
-  snprintf(out, n, "%s", s_dialog_path);
+  if (memcmp(slot + 0x3c, "FARM", 4)) return false;
+  uint16_t sum = 0;
+  for (int i = 0; i < 0x1000; ++i)
+    if (i < 0x2e || i > 0x30) sum += (uint16_t)(slot[i] << ((i & 1) * 8));
+  return sum == (slot[0x2f] | (slot[0x30] << 8));
+}
+static bool has_diary(const uint8_t *data)
+{
+  return valid_diary(data) || valid_diary(data + 0x1000);
+}
+
+void host_diary_dialog(bool restore)
+{
+  static const SDL_DialogFileFilter filters[] = { { "SNES SRAM", "srm" }, { "*", "*" } };
+  if (s_picker != FILE_IDLE || !s_booted) return;
+  if (!restore && !has_diary(s_sram)) { host_toast(T("Save in a diary first.")); return; }
+  s_picker = restore ? FILE_RESTORE : FILE_BACKUP;
+  if (restore) SDL_ShowOpenFileDialog(dialog_done, NULL, s_window, filters, 2, NULL, false);
+  else SDL_ShowSaveFileDialog(dialog_done, NULL, s_window, filters, 2, "HarvestMoon-backup.srm");
+}
+
+static bool replace_file(const char *path, const void *data, size_t size)
+{
+  char tmp[1200];
+  if (SDL_snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return false;
+  if (SDL_SaveFile(tmp, data, size) && SDL_RenamePath(tmp, path)) return true;
+  SDL_RemovePath(tmp);
+  return false;
+}
+
+static bool restore_diaries(const char *path)
+{
+  uint8_t data[SRAM_SIZE + 1];
+  SDL_IOStream *io = SDL_IOFromFile(path, "rb");
+  if (!io) return false;
+  size_t got = 0;
+  while (got < sizeof data) {
+    size_t count = SDL_ReadIO(io, data + got, sizeof data - got);
+    got += count;
+    if (!count) break;
+  }
+  bool full = got == SRAM_SIZE && SDL_GetIOStatus(io) == SDL_IO_STATUS_EOF;
+  SDL_CloseIO(io);
+  if (!full || !has_diary(data) || !replace_file(s_sram_path, data, SRAM_SIZE)) return false;
+  memcpy(s_sram, data, SRAM_SIZE);
+  memcpy(s_sram_saved, data, SRAM_SIZE);
+  return true;
+}
+
+PickResult host_poll_file(char *out, size_t n)
+{
+  if (s_picker == FILE_IDLE) return PICK_IDLE;
+  int done = SDL_GetAtomicInt(&s_dialog_done);
+  if (!done) return PICK_WAIT;
+  int kind = s_picker;
+  s_picker = FILE_IDLE;
   SDL_SetAtomicInt(&s_dialog_done, 0);
+  if (done < 0) { host_toast(T("The file could not be read.")); return PICK_WAIT; }
+  if (!s_dialog_path[0]) return PICK_WAIT;
+  if (kind == FILE_RESTORE) {
+    if (restore_diaries(s_dialog_path)) return PICK_RESTORED;
+    host_toast(T("Could not restore the diaries."));
+    return PICK_WAIT;
+  }
+  if (kind == FILE_BACKUP) {
+    bool ok = !strncmp(s_dialog_path, "content://", 10)
+              ? SDL_SaveFile(s_dialog_path, s_sram, SRAM_SIZE)
+              : replace_file(s_dialog_path, s_sram, SRAM_SIZE);
+    host_toast(ok ? T("Diary backup saved.") : T("Could not save the backup."));
+    return PICK_WAIT;
+  }
+  bool zipped;
+  uint32_t size;
+  uint8_t *rom = romfile_read(s_dialog_path, &size, &zipped);
+  if (!rom || memcmp(rom + 0x7fc0, "HARVEST MOON", 12)) {
+    free(rom);
+    host_toast(zipped ? T("No readable Harvest Moon ROM was found in the ZIP.")
+                      : T("Not Harvest Moon: this program only plays Harvest Moon (SNES)."));
+    return PICK_WAIT;
+  }
+  bool ok = SDL_strlcpy(out, s_dialog_path, n) < n;
 #ifdef SDL_PLATFORM_ANDROID
-  /* Android answers with a content:// address, which only SDL can open: a
-   * copy goes into the app's folder as rom.sfc (the diaries beside it) */
-  if (!strncmp(out, "content://", 10)) {
-    size_t size = 0;
-    void *data = SDL_LoadFile(out, &size);
-    char path[1100]; snprintf(path, sizeof path, "%srom.sfc", config_dir());
-    if (data && size && SDL_SaveFile(path, data, size)) snprintf(out, n, "%s", path);
-    SDL_free(data);
+  if (!strncmp(s_dialog_path, "content://", 10)) {
+    ok = SDL_snprintf(out, n, "%srom-%08x.sfc", config_dir(), crc32_of(rom, size)) < (int)n;
+    if (ok) ok = replace_file(out, rom, size);
   }
 #endif
-  return true;
+  free(rom);
+  if (!ok) { host_toast(T("That ROM could not be opened.")); return PICK_WAIT; }
+  return zipped ? PICK_ZIP : PICK_ROM;
 }
 
 #include "window_icon_png.h"

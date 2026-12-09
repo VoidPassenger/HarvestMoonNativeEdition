@@ -37,7 +37,9 @@ void host_gamepad_select(int i);
 bool host_gamepad_down(SDL_GamepadButton b);
 const char *host_gamepad_label(SDL_GamepadButton b);   /* "A", "Cross", "LB"... */
 void host_rom_dialog(void);             /* the system's "open file" window */
-bool host_rom_dialog_result(char *out, size_t n);
+void host_diary_dialog(bool restore);
+typedef enum { PICK_IDLE, PICK_WAIT, PICK_ROM, PICK_ZIP, PICK_RESTORED } PickResult;
+PickResult host_poll_file(char *out, size_t n);
 bool host_running(void);               /* a game is going (not before the first Play) */
 const char *host_rom(void);            /* the ROM being played, or "" */
 enum { STATE_PREVIEW_W = 96, STATE_PREVIEW_H = 54 };
