@@ -11,7 +11,7 @@
 
 ## 2.3.1
 
-Use o botão de cartucho no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos e então o seletor de arquivos do sistema abre.
+Use o botão de globo no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM ou o idioma da interface. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos com uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
 
 A sacola comporta nove pilhas de dez, inclusive forragem. Selecione um espaço para retirar ou vender seus itens. A alimentação manual é opcional e a aba Animais mostra quem comeu hoje. Há suporte às ROMs americana, europeia e japonesa, a hacks de código, à pasta de saves do RecompLauncher e a backups dos diários.
 

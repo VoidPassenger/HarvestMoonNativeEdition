@@ -1087,9 +1087,14 @@ void mods_rom_badge(int width,bool focused)
 {
   int cx=width-TITLE_INSET, cy=TITLE_INSET;
   ui_badge(cx,cy,C_WOOD_EDGE,C_PAPER);
-  ui_rect(cx-7,cy-8,14,15,C_WOOD_EDGE);
-  ui_rect(cx-5,cy-6,10,7,C_PAPER);
-  for (int x=cx-4;x<=cx+4;x+=2) ui_rect(x,cy+4,1,3,C_PAPER);
+  static const char globe[][16]={
+    ".....#####.....","...##..#..##...","..#..#.#.#..#..",".#...#.#.#...#.",
+    ".#############.","#...#..#..#...#","#...#..#..#...#","###############",
+    "#...#..#..#...#","#...#..#..#...#",".#############.",".#...#.#.#...#.",
+    "..#..#.#.#..#..","...##..#..##...",".....#####....."
+  };
+  for (int y=0;y<15;y++) for (int x=0;x<15;x++)
+    if (globe[y][x]=='#') ui_px(cx+x-7,cy+y-7,C_WOOD_EDGE);
   if (focused) ui_hand(cx-22,cy-3);
 }
 

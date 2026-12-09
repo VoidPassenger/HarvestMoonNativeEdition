@@ -11,7 +11,7 @@
 
 ## 2.3.1
 
-Usa el botón del cartucho en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos.
+Usa el botón del globo en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM o de idioma de la interfaz. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos. Pulsa **OK** para abrirlo de inmediato.
 
 La mochila admite nueve pilas de diez, incluido el forraje. Selecciona una casilla para sacar o enviar sus unidades. Puedes activar la alimentación manual y consultar en Animales quién ha comido hoy. Se admiten las ROM de EE. UU., Europa y Japón, parches de código, la carpeta de partidas de RecompLauncher y copias de los diarios.
 

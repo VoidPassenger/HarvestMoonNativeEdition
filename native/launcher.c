@@ -45,7 +45,7 @@
 #include "ui.h"
 #include "title_art.h"
 
-enum { P_MAIN, P_GAMES, P_OPTIONS, P_CONTROLS, P_MODS, P_STATES, NPAGES };
+enum { P_MAIN, P_GAMES, P_OPTIONS, P_CONTROLS, P_MODS, P_STATES, P_WORLD, NPAGES };
 enum { K_ACTION, K_TOGGLE, K_CHOICE, K_SLIDER, K_KEY, K_PAD };
 enum {
   A_PLAY = 1, A_GAMES, A_OPTIONS, A_CONTROLS, A_MODS, A_STATES, A_RESET, A_QUIT, A_BROWSE,
@@ -85,6 +85,7 @@ typedef struct {
 static struct {
   bool positioning,gear_focus;
   bool from_rom_picker;
+  int current_region;
   Uint64 rom_notice_until;
   enum { EDIT_MOVE, EDIT_SIZE, EDIT_OPACITY } edit_mode;
   struct { bool down; SDL_FingerID id; float x,y; } contact[2];
@@ -376,6 +377,12 @@ static Item *choice(int id, const char *label, const char *desc, int n, ...)
   return it;
 }
 
+static void language_choice(const char *label)
+{
+  choice(V_LANG, label, "The language of these menus and of the pause menu (the game's own text is the ROM's).",
+           SDL_arraysize(kLangs), "English", "Español", "Italiano", "Português (Brasil)", "Français", "Deutsch", "Русский");
+}
+
 static const char *key_name(SDL_Scancode k)
 {
   switch (k) {
@@ -489,6 +496,10 @@ static void build(void)
     add(K_ACTION, A_BROWSE, T("Select your ROM"), NULL);
     add(K_ACTION, A_QUIT, T("Quit"), NULL);
     break;
+  case P_WORLD:
+    add(K_ACTION,A_BROWSE,T("Change ROM"),NULL);
+    language_choice("Change language");
+    break;
   case P_OPTIONS:
 #ifndef SDL_PLATFORM_ANDROID
     toggle(V_FULLSCREEN, "Full screen", "The game over the whole screen (also F11 or Alt+Enter).");
@@ -510,8 +521,7 @@ static void build(void)
     add(K_SLIDER, V_VOLUME, T("Volume"), T("The sound's volume."))->n = 10;
     choice(V_FF, host_show_button_hints() ? "Fast forward (Tab)" : "Fast forward", host_show_button_hints() ? "How fast the game goes while Tab (or the gamepad's right trigger) is held. The music speeds up with it." : "Choose the fast-forward speed.",
            4, "×2", "×3", "×4", "×6");
-    choice(V_LANG, "Language", "The language of these menus and of the pause menu (the game's own text is the ROM's).",
-           SDL_arraysize(kLangs), "English", "Español", "Italiano", "Português (Brasil)", "Français", "Deutsch", "Русский");
+    language_choice("Language");
     toggle(V_SHOWLAUNCHER, "Show this menu at start", host_show_button_hints() ? "Off: the game starts at once with the chosen ROM (this menu is still on Escape)." : "Open the menu before playing.");
     add(K_ACTION, A_BACKUP, T("Back up diaries"), T("Export the current ROM's diaries to a .srm file."))->dim = !L.in_game;
     add(K_ACTION, A_RESTORE, T("Restore diaries"), T("Import a .srm file and restart the game."))->dim = !L.in_game;
@@ -682,6 +692,13 @@ static int act_result;
 static void go(int page)
 {
   L.page = page;
+  if (page == P_WORLD) {
+    uint32_t size=0;
+    uint8_t *rom=romfile_read(L.in_game ? host_rom() : g_cfg.rom,&size,NULL);
+    L.current_region=hm_rom_identify(rom,size);
+    free(rom);
+    L.sel[page]=0;
+  }
   if (page == P_GAMES) scan_games();
   if (L.sel[page] < 0) L.sel[page] = 0;
   if (page == P_GAMES) {
@@ -847,7 +864,8 @@ void launcher_open(bool in_game,bool open_rom)
   L.page = P_MAIN;
   L.sel[P_MAIN] = 0;
   L.wait = 0; L.confirm = 0;
-  if (open_rom || (!in_game && !have_rom())) go(P_GAMES);
+  if (open_rom) go(P_WORLD);
+  else if (!in_game && !have_rom()) go(P_GAMES);
 }
 int launcher_slot(void) { return L.slot; }
 
@@ -957,12 +975,16 @@ bool launcher_editor_pointer(SDL_FingerID id,int phase,float x,float y)
   return true;
 }
 
+static SDL_Rect notice_ok(int w) { return (SDL_Rect){w/2-30,141,60,20}; }
+
 int launcher_update(const UiInput *in)
 {
   L.frame++;
   act_result = LA_NONE;
   if (L.rom_notice_until) {
-    if (SDL_GetTicks()>=L.rom_notice_until) { L.rom_notice_until=0; host_rom_dialog(); }
+    SDL_Rect ok=notice_ok(L.screen_width);
+    SDL_Point point={in->mouse_x,in->mouse_y};
+    if (SDL_GetTicks()>=L.rom_notice_until || in->accept || (in->click && SDL_PointInRect(&point,&ok))) { L.rom_notice_until=0; host_rom_dialog(); }
     return LA_NONE;
   }
   char picked[1024];
@@ -990,7 +1012,7 @@ int launcher_update(const UiInput *in)
     }
     if (in->mouse_moved || in->click) L.gear_focus=hit;
     if ((in->click && hit) || (L.gear_focus && in->accept)) {
-      if (rom_corner) { L.gear_focus=false; go(P_GAMES); return LA_NONE; }
+      if (rom_corner) { L.gear_focus=false; go(P_WORLD); return LA_NONE; }
       L.from_rom_picker=true;
       L.gear_focus=false;
       go(P_MAIN);
@@ -1007,6 +1029,7 @@ int launcher_update(const UiInput *in)
     if (L.positioning) { launcher_editor_release(); L.positioning=false; }
     else if (L.wait) L.wait=0;
     else if (L.confirm) L.confirm=0;
+    else if (L.page==P_WORLD && L.in_game) return LA_PLAY;
     else if (!root) L.page=P_MAIN;
     else if (L.in_game) return LA_PLAY;
     else confirm(A_QUIT,0);
@@ -1119,6 +1142,7 @@ int launcher_update(const UiInput *in)
   if (act_result) return act_result;
   if (in->back || in->rclick) {
     if (L.page == P_GAMES && !have_rom()) { /* there is nothing to go back to yet */ }
+    else if (L.page==P_WORLD && L.in_game) return LA_PLAY;
     else if (L.page != P_MAIN) L.page=P_MAIN;
     else if (L.from_rom_picker) { L.from_rom_picker=false; go(P_GAMES); }
     else if (L.in_game) return LA_PLAY;
@@ -1666,6 +1690,23 @@ void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t f
     else draw_title_menu();
     break;
   case P_GAMES: draw_title_menu(); break;
+  case P_WORLD: {
+    const char *region=L.current_region==HM_ROM_USA ? "USA" : L.current_region==HM_ROM_EUROPE ? "EUR" : L.current_region==HM_ROM_JAPAN ? "JPN" : "?";
+    int pw=SDL_min(238,w-16), left=(w-pw)/2;
+    menu_panel(left,46,pw,132,245);
+    ui_hline(left+12,111,pw-24,C_WOOD);
+    for (int i=0;i<2;i++) {
+      char label[160];
+      snprintf(label,sizeof label,i ? T("Current language: %s") : T("Current copy: %s"),
+               i ? L.items[1].choices[get_value(V_LANG)] : region);
+      int y=53+i*64;
+      ui_text_c(UI_SMALL,w/2,y+12,label,C_INK);
+      ui_frame(left+12,y+18,pw-24,25,L.sel[P_WORLD]==i ? C_SELECT : C_PAPER);
+      ui_text_c(UI_BODY,w/2,y+35,L.items[i].label,C_INK);
+      hit(left+12,y+18,pw-24,25,i);
+    }
+    break;
+  }
   case P_OPTIONS: draw_header(T("Options"), 0, NULL); draw_list(28); break;
   case P_CONTROLS: {
 #ifdef SDL_PLATFORM_ANDROID
@@ -1690,15 +1731,23 @@ void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t f
     break;
   }
   }
-  if (L.page != P_MAIN && L.page != P_GAMES) {
+  if (L.page != P_MAIN && L.page != P_GAMES && L.page != P_WORLD) {
     const Item *it = L.nitems ? &L.items[L.sel[L.page]] : NULL;
     textbox(it ? it->desc : "", hint);
   }
   if (L.rom_notice_until) {
     int pw=settings_width();
-    menu_panel((w-pw)/2,76,pw,72,255);
-    ui_text_c(UI_BODY,w/2,94,T("Select your ROM"),C_INK);
-    ui_text_wrap(UI_SMALL,(w-pw)/2+10,109,pw-20,11,3,T("Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan)."),C_INK);
+    menu_panel((w-pw)/2,57,pw,111,255);
+    ui_text_c(UI_BODY,w/2,75,T("Select your ROM"),C_INK);
+    ui_text_wrap(UI_SMALL,(w-pw)/2+10,90,pw-20,11,3,T("Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan)."),C_INK);
+    Uint64 now=SDL_GetTicks();
+    unsigned seconds=now<L.rom_notice_until ? (unsigned)((L.rom_notice_until-now+999)/1000) : 0;
+    char countdown[96];
+    snprintf(countdown,sizeof countdown,T("Opening in %u s"),seconds);
+    ui_text_c(UI_SMALL,w/2,133,countdown,C_INK);
+    SDL_Rect ok=notice_ok(w);
+    ui_frame(ok.x,ok.y,ok.w,ok.h,C_SELECT);
+    ui_text_c(UI_BODY,w/2,ok.y+15,"OK",C_INK);
     return;
   }
   if (!L.in_game && !L.from_rom_picker && L.page==P_MAIN && !L.wait && !L.confirm) mods_rom_badge(w,L.gear_focus);

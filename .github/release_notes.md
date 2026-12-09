@@ -4,7 +4,7 @@ As novidades da interface estão disponíveis em inglês, português do Brasil, 
 
 ### Novidades em português
 
-Use o botão de cartucho no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos e então o seletor de arquivos do sistema abre.
+Use o botão de globo no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM ou o idioma da interface. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos com uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
 
 - **Sacola de colheita:** os nove espaços comportam até dez itens iguais cada. A forragem do silo também cabe na sacola. O menu de pausa mostra as quantidades.
 - **Retirada e venda:** selecione um espaço no inventário. Q retira uma unidade. Segure Q junto à caixa de envio para vender a pilha selecionada. X no menu envia uma unidade daquele espaço.
@@ -15,7 +15,7 @@ Use o botão de cartucho no canto superior direito do menu Native Edition ou da 
 
 ### What's new in English
 
-Use the cartridge button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens.
+Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
 
 Select a crop-bag slot to take one item with Q, ship one with X from the pause menu, or hold Q at the shipping box to ship that stack. Each of the nine slots holds ten matching items, including silo fodder. Optional hand feeding lets an adult cow eat directly from your hand. The Animals tab tracks cows and hens fed today.
 
@@ -23,7 +23,7 @@ The launcher supports USA, European and Japanese cartridges and compatible commu
 
 ### Novedades en español
 
-Usa el botón del cartucho en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos.
+Usa el botón del globo en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM o de idioma de la interfaz. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos. Pulsa **OK** para abrirlo de inmediato.
 
 Cada una de las nueve casillas de la bolsa admite diez unidades iguales, incluido el forraje. Selecciona una casilla para sacar una unidad con Q, enviar una con X desde el menú de pausa o vender toda esa pila manteniendo Q junto a la caja de envíos. La alimentación manual es opcional. La pestaña Animales indica qué vacas y gallinas han comido hoy.
 

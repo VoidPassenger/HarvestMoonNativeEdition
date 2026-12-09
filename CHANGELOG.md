@@ -4,7 +4,7 @@
 
 ## 2.3.1
 
-- Use the cartridge button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens.
+- Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
 
 - The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
 
@@ -114,7 +114,7 @@ cheats. Built on your own computer with `build.bat`.
 
 ## 2.3.1
 
-- Usa el botón del cartucho en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos.
+- Usa el botón del globo en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM o de idioma de la interfaz. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos. Pulsa **OK** para abrirlo de inmediato.
 
 - La mochila admite nueve pilas de diez, incluido el forraje. Selecciona una casilla para sacar o enviar sus unidades. Puedes activar la alimentación manual y consultar en Animales quién ha comido hoy. Se admiten las ROM de EE. UU., Europa y Japón, parches de código, la carpeta de partidas de RecompLauncher y copias de los diarios.
 

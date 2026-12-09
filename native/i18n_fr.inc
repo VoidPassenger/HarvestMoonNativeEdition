@@ -500,3 +500,7 @@
   { "Improvements adapted only to %s: %s do not work with this mod or version.", "Améliorations adaptées uniquement à %s. Indisponibles avec ce mod ou cette version : %s." },
   { "Overlaps %s: the last one on wins.", "Conflit avec %s. Le dernier mod activé a priorité." },
   { "Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan).", "ROM compatibles : Harvest Moon (États-Unis ou Europe) et Bokujou Monogatari (Japon)." },
+  { "Change language", "Changer de langue" },
+  { "Current copy: %s", "Version actuelle : %s" },
+  { "Current language: %s", "Langue actuelle : %s" },
+  { "Opening in %u s", "Ouverture dans %u s" },
