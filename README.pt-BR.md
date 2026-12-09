@@ -113,4 +113,4 @@ Em **Melhorias → Mods**, você pode ativar **Deusa da Primavera** e **Pretende
 
 Os scripts de compilação são `build.bat` para Windows, `build_mac.command` para macOS e `build_android.bat` para gerar o APK no Windows. No Linux, use `cmake -S native -B build/native` e depois `cmake --build build/native`. Consulte as [instruções de compilação e verificação](README.md#building-and-checking).
 
-O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 2.3.1](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.
+O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 1.0.0](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.

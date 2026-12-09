@@ -285,7 +285,7 @@ programas leen tu copia al iniciar. Necesitas tu propia copia legal de
 
 ## Licencia
 
-[PolyForm Noncommercial 2.3.1](LICENSE), la misma que HarvestMoonSNESRecomp:
+[PolyForm Noncommercial 1.0.0](LICENSE), la misma que HarvestMoonSNESRecomp:
 libre para uso no comercial. Cubre solo el código de este repositorio, no
 el juego ni sus datos.
 

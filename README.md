@@ -293,7 +293,7 @@ your copy when they start. You need your own legal copy of *Harvest Moon
 
 ## License
 
-[PolyForm Noncommercial 2.3.1](LICENSE), the same as HarvestMoonSNESRecomp:
+[PolyForm Noncommercial 1.0.0](LICENSE), the same as HarvestMoonSNESRecomp:
 free for non-commercial use. It covers this repository's code only, not the
 game or its data.
 
