@@ -1073,7 +1073,25 @@ bool mods_title_corner_hit(int x, int y, int center)
   return dx*dx + dy*dy <= 14*14;
 }
 
-static bool gear_focus;
+static int title_focus; /* 0: menu, 1: settings, 2: cartridge */
+
+bool mods_title_rom_available(void) { return title_menu_active() && !diary_screen(); }
+
+bool mods_rom_badge_hit(int x,int y,int width)
+{
+  int dx=x-(width-TITLE_INSET), dy=y-TITLE_INSET;
+  return dx*dx+dy*dy<=14*14;
+}
+
+void mods_rom_badge(int width,bool focused)
+{
+  int cx=width-TITLE_INSET, cy=TITLE_INSET;
+  ui_badge(cx,cy,C_WOOD_EDGE,C_PAPER);
+  ui_rect(cx-7,cy-8,14,15,C_WOOD_EDGE);
+  ui_rect(cx-5,cy-6,10,7,C_PAPER);
+  for (int x=cx-4;x<=cx+4;x+=2) ui_rect(x,cy+4,1,3,C_PAPER);
+  if (focused) ui_hand(cx-22,cy-3);
+}
 
 uint16_t mods_title_button(int x, int y, int width)
 {
@@ -1097,7 +1115,7 @@ uint16_t mods_title_button(int x, int y, int width)
     if (local < 32 || local >= 224 || y < 40 || y >= 192) return 0;
     int slot = y >= 120;
     if (!slot && y >= 112) return 0;
-    gear_focus=false;
+    title_focus=0;
     hm_queue_diary_touch(g_ram[HM_INTRO_STAGE],slot);
     return B_A;
   }
@@ -1106,7 +1124,7 @@ uint16_t mods_title_button(int x, int y, int width)
     if (local < 64 || y < 128 || y >= 176) return 0;
     int row = (y - 128) / 16;
     if (local >= 64 + widths[row]) return 0;
-    gear_focus=false;
+    title_focus=0;
     g_ram[HM_TITLE_CURSOR] = row;
     return B_A;
   }
@@ -1125,24 +1143,27 @@ static bool gear_available(void)
   return !hm_overwrite_choice && (title_menu_active() || diary_screen());
 }
 
-bool mods_title_navigation(uint16_t *pad)
+bool mods_title_navigation(uint16_t *pad, bool *open_rom)
 {
   static uint16_t previous, consumed;
   uint16_t down=*pad, pressed=down & ~previous;
   previous=down;
   consumed &= down;
-  if (MOBILE_MENU || !gear_available()) gear_focus=false;
+  if (title_focus==2 && !mods_title_rom_available()) title_focus=0;
+  if (!gear_available()) title_focus=0;
   else if (pressed & (B_LEFT|B_RIGHT)) {
-    gear_focus=!gear_focus;
+    int count=mods_title_rom_available() ? 3 : 2;
+    title_focus=(title_focus+((pressed&B_RIGHT) ? count-1 : 1))%count;
     consumed |= down;
-  } else if (gear_focus) {
+  } else if (title_focus) {
     consumed |= down;
     if (pressed & (B_A|B_START)) {
-      gear_focus=false;
+      *open_rom=title_focus==2;
+      title_focus=0;
       *pad=0;
       return true;
     }
-    if (pressed & (B_UP|B_DOWN|B_B)) gear_focus=false;
+    if (pressed & (B_UP|B_DOWN|B_B)) title_focus=0;
   }
   *pad &= ~consumed;
   return false;
@@ -1199,7 +1220,8 @@ bool mods_hud(uint32_t *px, int w)
           ui_text_c(UI_SMALL,bx+48,130,i ? T("Continue") : T("Back"),C_INK);
         }
       } else {
-        mods_title_badge(TITLE_INSET,false,gear_focus);
+        mods_title_badge(TITLE_INSET,false,title_focus==1);
+        if (mods_title_rom_available()) mods_rom_badge(w,title_focus==2);
         if (diary && MOBILE_MENU) mods_title_badge(w-TITLE_INSET,true,false);
       }
     }

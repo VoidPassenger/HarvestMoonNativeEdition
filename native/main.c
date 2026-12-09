@@ -102,7 +102,7 @@ static char s_toast[160]; static uint64_t s_toast_until;
 static bool s_fast_on;                    /* fast forward as last applied */
 
 /* what the frame's end asks for */
-static bool s_want_launcher, s_want_pause;
+static bool s_want_rom, s_want_launcher, s_want_pause;
 static int s_save_slot, s_load_slot;
 static uint32_t s_cur_pc;                 /* the routine running (GameLoop: save states can be made) */
 
@@ -649,6 +649,10 @@ static bool hud_shortcut(int x, int y,int width)
 }
 static bool title_pointer(int x, int y)
 {
+  if (mods_title_rom_available() && mods_rom_badge_hit(x,y,s_fw)) {
+    s_want_rom=s_want_launcher=true;
+    return true;
+  }
   if (mods_title_settings_hit(x, y)) {
     s_want_launcher = true;
     return true;
@@ -1556,7 +1560,7 @@ static int run_menu(int kind, bool in_game)
   int result = LA_NONE;
   TitleMusic music = {0};
   if (s_audio && kind == MENU_LAUNCHER && !in_game) load_title_music(&music);
-  if (kind == MENU_LAUNCHER) launcher_open(in_game);
+  if (kind == MENU_LAUNCHER) { launcher_open(in_game,s_want_rom); s_want_rom=false; }
   else if (kind == MENU_WIFE) wife_dialog_open();
   else if (kind == MENU_GODDESS) goddess_dialog_open();
   else if (kind == MENU_SUITOR) suitors_dialog_open();
@@ -1797,7 +1801,7 @@ static void end_of_frame(uint8_t *ram)
     }
   }
   if (s_nsteps) pad |= script_tick();
-  if (s_mods && mods_title_navigation(&pad)) s_want_launcher=true;
+  if (s_mods && mods_title_navigation(&pad,&s_want_rom)) s_want_launcher=true;
   pad |= s_hud_pad;
   s_hud_pad = 0;
   if (s_mods) pad = mods_mouse_pad(pad);

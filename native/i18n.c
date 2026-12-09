@@ -9,6 +9,7 @@
 typedef struct { const char *en, *tr; } Pair;
 
 static const Pair kEs[] = {
+  { "Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan).", "ROM compatibles: Harvest Moon (EE. UU. o Europa) y Bokujou Monogatari (Japón)." },
   { "Store up to ten matching items in each of nine slots.", "Guarda hasta diez objetos iguales en cada uno de los nueve espacios." },
   { "Back up diaries", "Exportar diarios" },
   { "Restore diaries", "Restaurar diarios" },
@@ -523,6 +524,7 @@ static const Pair kEs[] = {
   { "OK", "Aceptar" },
 };
 static const Pair kIt[] = {
+  { "Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan).", "ROM supportate: Harvest Moon (USA o Europa) e Bokujou Monogatari (Giappone)." },
   { "Store up to ten matching items in each of nine slots.", "Riponi fino a dieci oggetti uguali in ciascuno dei nove scomparti." },
   { "Back up diaries", "Esporta diari" },
   { "Restore diaries", "Ripristina diari" },

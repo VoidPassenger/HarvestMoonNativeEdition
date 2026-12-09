@@ -499,3 +499,4 @@
   { "Improvements adapted only to %s: %s work.", "Улучшения адаптированы только для %s. Работают: %s." },
   { "Improvements adapted only to %s: %s do not work with this mod or version.", "Улучшения адаптированы только для %s. С этим модом или версией не работают: %s." },
   { "Overlaps %s: the last one on wins.", "Конфликт с %s. Приоритет у последнего включённого мода." },
+  { "Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan).", "Поддерживаемые ROM: Harvest Moon (США или Европа) и Bokujou Monogatari (Япония)." },

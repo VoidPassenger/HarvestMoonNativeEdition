@@ -22,7 +22,7 @@ enum LauncherAction {
 bool launcher_editing_touch(void);
 bool launcher_editor_pointer(SDL_FingerID id,int phase,float x,float y);
 void launcher_editor_release(void);
-void launcher_open(bool in_game);
+void launcher_open(bool in_game,bool open_rom);
 int launcher_update(const UiInput *in);          /* an LA_* */
 int launcher_slot(void);                         /* 1..10, for LA_SAVE_STATE / LA_LOAD_STATE */
 /* the launcher into dst (w x 224); behind it the game's last picture

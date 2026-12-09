@@ -11,6 +11,8 @@
 
 ## 2.3.1
 
+Usa el botón del cartucho en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos.
+
 La mochila admite nueve pilas de diez, incluido el forraje. Selecciona una casilla para sacar o enviar sus unidades. Puedes activar la alimentación manual y consultar en Animales quién ha comido hoy. Se admiten las ROM de EE. UU., Europa y Japón, parches de código, la carpeta de partidas de RecompLauncher y copias de los diarios.
 
 ## Novedades de Native Edition
@@ -55,8 +57,7 @@ Descarga una compilación de Native Edition desde las releases de este fork o [c
 > [!IMPORTANT]
 > **Necesitas tu propia copia legal de Harvest Moon (USA o Europa) o de Bokujou Monogatari (Japón).** No se incluye
 > la ROM ni nada sacado de ella: la primera vez el programa te pide tu
-> copia, la revisa y la recuerda (**Cambiar de ROM**, en su menú, juega
-> otra). Por favor no pidas ROMs.
+> copia, la revisa y la recuerda. Por favor no pidas ROMs.
 
 **[⬇ Descargar la v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** (todas las versiones: [Releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)) · Novedades: [CHANGELOG.md](CHANGELOG.md)
 

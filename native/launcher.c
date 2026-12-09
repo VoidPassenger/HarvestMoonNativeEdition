@@ -85,6 +85,7 @@ typedef struct {
 static struct {
   bool positioning,gear_focus;
   bool from_rom_picker;
+  Uint64 rom_notice_until;
   enum { EDIT_MOVE, EDIT_SIZE, EDIT_OPACITY } edit_mode;
   struct { bool down; SDL_FingerID id; float x,y; } contact[2];
   float origin_x,origin_y,spacing;
@@ -479,7 +480,6 @@ static void build(void)
     } else {
       add(K_ACTION, A_PLAY, T("Play"), T("Start Harvest Moon with your ROM."));
     }
-    add(K_ACTION, A_GAMES, T("Change ROM"), T("Play another ROM (USA, Europe or Japan), next to the program or in another folder. Each one has its own diaries."));
     add(K_ACTION, A_OPTIONS, T("Options"), T("Window, full screen, the picture, widescreen, sound, fast forward and language."));
     add(K_ACTION, A_CONTROLS, T("Controls"), T("The keys and the gamepad's buttons. Connect a gamepad (USB or Bluetooth) at any time: it appears here."));
     add(K_ACTION, A_MODS, T("Improvements"), T("Fast text, longer days, a pause menu with a crop bag, walking through crops, your wife's help, an endless game and cheats."));
@@ -684,8 +684,8 @@ static void go(int page)
   L.page = page;
   if (page == P_GAMES) scan_games();
   if (L.sel[page] < 0) L.sel[page] = 0;
-  if (page == P_GAMES) {          /* the chosen one under the cursor */
-    for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, g_cfg.rom)) L.sel[page] = i;
+  if (page == P_GAMES) {
+    L.sel[page] = 0;
     L.no_rom = !have_rom();
   }
 }
@@ -787,7 +787,7 @@ static void activate(Item *it, int dir)
   case A_QUIT: if (L.in_game) confirm(A_QUIT, 0); else act_result = LA_QUIT; return;
   case A_BACKUP: if (L.in_game) host_diary_dialog(false); return;
   case A_RESTORE: if (L.in_game) confirm(A_RESTORE, 0); return;
-  case A_BROWSE: host_rom_dialog(); return;
+  case A_BROWSE: L.rom_notice_until=SDL_GetTicks()+5000; return;
   case A_DEFAULT_OPTIONS: {
     Config d; config_defaults(&d);
     Config *c = &g_cfg;
@@ -830,10 +830,10 @@ static void move_sel(int d)
 static uint32_t slot_pictures[10][STATE_PREVIEW_W * STATE_PREVIEW_H];
 static int slot_picture_status[10]; /* 0 unread, 1 available, -1 absent */
 
-void launcher_open(bool in_game)
+void launcher_open(bool in_game,bool open_rom)
 {
   memset(slot_picture_status, 0, sizeof slot_picture_status);
-  L.gear_focus=false; L.from_rom_picker=false;
+  L.gear_focus=false; L.from_rom_picker=false; L.rom_notice_until=0;
   L.positioning=false;
   L.in_game = in_game;
   if (in_game && hm_diary_loaded(g_ram)) {
@@ -847,7 +847,7 @@ void launcher_open(bool in_game)
   L.page = P_MAIN;
   L.sel[P_MAIN] = 0;
   L.wait = 0; L.confirm = 0;
-  if (!in_game && !have_rom()) go(P_GAMES);
+  if (open_rom || (!in_game && !have_rom())) go(P_GAMES);
 }
 int launcher_slot(void) { return L.slot; }
 
@@ -961,6 +961,10 @@ int launcher_update(const UiInput *in)
 {
   L.frame++;
   act_result = LA_NONE;
+  if (L.rom_notice_until) {
+    if (SDL_GetTicks()>=L.rom_notice_until) { L.rom_notice_until=0; host_rom_dialog(); }
+    return LA_NONE;
+  }
   char picked[1024];
   PickResult pick = host_poll_file(picked, sizeof picked);
   if (pick == PICK_WAIT) return LA_NONE;
@@ -975,16 +979,18 @@ int launcher_update(const UiInput *in)
   }
   bool root=!L.positioning && !L.wait && !L.confirm &&
             (L.page==P_MAIN || (L.page==P_GAMES && !have_rom()));
+  bool rom_corner=L.page==P_MAIN && !L.in_game && !L.from_rom_picker;
   bool gear=!L.in_game && !L.wait && !L.confirm && !L.positioning &&
-            (!MOBILE_MENU && L.page==P_GAMES);
+            (rom_corner || (!MOBILE_MENU && L.page==P_GAMES));
   if (gear) {
-    bool hit=mods_title_corner_hit(in->mouse_x,in->mouse_y,21);
-    if (!MOBILE_MENU && (in->pressed & (B_LEFT|B_RIGHT))) {
+    bool hit=rom_corner ? mods_rom_badge_hit(in->mouse_x,in->mouse_y,L.screen_width) : mods_title_corner_hit(in->mouse_x,in->mouse_y,21);
+    if (in->pressed & (B_LEFT|B_RIGHT)) {
       L.gear_focus=!L.gear_focus;
       return LA_NONE;
     }
     if (in->mouse_moved || in->click) L.gear_focus=hit;
     if ((in->click && hit) || (L.gear_focus && in->accept)) {
+      if (rom_corner) { L.gear_focus=false; go(P_GAMES); return LA_NONE; }
       L.from_rom_picker=true;
       L.gear_focus=false;
       go(P_MAIN);
@@ -1327,13 +1333,13 @@ static void draw_title_menu(void)
   bool edition=L.page==P_MAIN;
   if (!edition || g_cfg.widescreen==WIDESCREEN_OFF) {
     int sign_w=edition ? 144 : 194;
-    int sign_h=edition ? 84 : 91;
+    int sign_h=edition ? 84 : 112;
     int gap=edition ? 8 : 12;
     row_h=edition ? 21 : 24;
     panel=SDL_min(width,210);
     x=(g_ui_w-panel)/2;
     int group_y=(g_ui_h-sign_h-gap-row_h*L.nitems)/2;
-    title_sign((g_ui_w-sign_w)/2,group_y+sign_h/2,sign_w,edition);
+    title_sign((g_ui_w-sign_w)/2,group_y+sign_h/2,sign_w,true);
     top=group_y+sign_h+gap;
   } else {
     title_sign(left,g_ui_h/2,width-panel,edition);
@@ -1688,6 +1694,14 @@ void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t f
     const Item *it = L.nitems ? &L.items[L.sel[L.page]] : NULL;
     textbox(it ? it->desc : "", hint);
   }
+  if (L.rom_notice_until) {
+    int pw=settings_width();
+    menu_panel((w-pw)/2,76,pw,72,255);
+    ui_text_c(UI_BODY,w/2,94,T("Select your ROM"),C_INK);
+    ui_text_wrap(UI_SMALL,(w-pw)/2+10,109,pw-20,11,3,T("Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan)."),C_INK);
+    return;
+  }
+  if (!L.in_game && !L.from_rom_picker && L.page==P_MAIN && !L.wait && !L.confirm) mods_rom_badge(w,L.gear_focus);
   if (L.wait) draw_wait();
   if (L.confirm) draw_confirm();
   if (!L.in_game && (!MOBILE_MENU && L.page==P_GAMES) && !L.wait && !L.confirm) mods_title_badge(21,false,L.gear_focus);

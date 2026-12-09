@@ -11,6 +11,8 @@
 
 ## 2.3.1
 
+Use the cartridge button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens.
+
 The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
 
 ## What's new in Native Edition
@@ -70,8 +72,7 @@ DasK) and is a sister project of
 > [!IMPORTANT]
 > **You need your own, legally obtained copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** No
 > ROM and nothing taken from it is included: the first time, the program
-> asks for your copy, checks it and remembers it (**Change ROM**, in its
-> menu, plays another one). Please don't ask for ROMs.
+> asks for your copy, checks it and remembers it. Please don't ask for ROMs.
 
 Download a Native Edition build from this fork's releases, or [build from source](#building-and-checking).
 
