@@ -66,7 +66,7 @@
         { "label": "Exact pixels", "set": { "Video/ExactPixels": "1", "Video/SmoothPixels": "0" } },
         { "label": "Smooth", "set": { "Video/ExactPixels": "0", "Video/SmoothPixels": "1" } }
       ],
-      "defaults": { "Video/ExactPixels": "0", "Video/SmoothPixels": "0" }
+      "defaults": { "Video/ExactPixels": "0", "Video/SmoothPixels": "1" }
     },
     {
       "id": "filter",
@@ -84,11 +84,12 @@
     {
       "id": "widescreen",
       "label": "Widescreen",
-      "help": "Shows more of the map at the sides instead of black bars, as wide as your screen. At a map's edge and in small rooms it looks like the original (4:3).",
+      "help": "Choose 4:3, 16:9, or Without limit to follow your screen. Some map edges and small rooms keep their original limits.",
       "group": "Video",
       "choices": [
-        { "label": "Off", "set": { "Video/Widescreen": "0" } },
-        { "label": "On", "set": { "Video/Widescreen": "1" } }
+        { "label": "4:3", "set": { "Video/Widescreen": "0" } },
+        { "label": "16:9", "set": { "Video/Widescreen": "1" } },
+        { "label": "Without limit", "set": { "Video/Widescreen": "2" } }
       ],
       "defaults": { "Video/Widescreen": "1" }
     },
@@ -139,14 +140,19 @@
     {
       "id": "language",
       "label": "Language",
-      "help": "The language of the program's menus, the pause menu and the improvements' lines (the game's own text is the ROM's).",
+      "help": "Changes the native menus and pause menu. System language uses English when the system language is unavailable. The loaded ROM determines the original game text.",
       "group": "General",
       "choices": [
+        { "label": "System language", "set": { "General/Language": "auto" } },
         { "label": "English", "set": { "General/Language": "en" } },
         { "label": "Español", "set": { "General/Language": "es" } },
-        { "label": "Italiano", "set": { "General/Language": "it" } }
+        { "label": "Italiano", "set": { "General/Language": "it" } },
+        { "label": "Português (Brasil)", "set": { "General/Language": "pt-BR" } },
+        { "label": "Français", "set": { "General/Language": "fr" } },
+        { "label": "Deutsch", "set": { "General/Language": "de" } },
+        { "label": "Русский", "set": { "General/Language": "ru" } }
       ],
-      "defaults": { "General/Language": "en" }
+      "defaults": { "General/Language": "auto" }
     },
     {
       "id": "mouse",
@@ -198,7 +204,7 @@
     {
       "id": "crop_bag",
       "label": "Crop bag",
-      "help": "Part of the pause menu. Q (left trigger, middle mouse button): what you carry goes into the bag, 9 places of up to 10 of a kind; with free hands, one comes out of the place marked in the menu's Inventory tab (the last one if none). Held a second at the shipping box, it ships that place, all of it, one by one (X in the menu does too).",
+      "help": "The bag has nine slots for up to ten matching items each. Q (left trigger or middle mouse button) stores the held item or takes one from the selected slot when your hands are free. Hold Q at the shipping box to ship the selected stack, or press X in the pause menu to ship one item from the selected slot.",
       "group": "Improvements",
       "choices": [
         { "label": "Off", "set": { "Improvements/CropBag": "0" } },
@@ -217,17 +223,6 @@
         { "label": "On", "set": { "Improvements/HandFeeding": "1" } }
       ],
       "defaults": { "Improvements/HandFeeding": "0" }
-    },
-    {
-      "id": "title_options",
-      "label": "OPTIONS on the title screen",
-      "help": "Adds a fourth entry, OPTIONS, below HOW TO PLAY, which opens the program's options menu.",
-      "group": "Improvements",
-      "choices": [
-        { "label": "Off", "set": { "Improvements/TitleOptions": "0" } },
-        { "label": "On", "set": { "Improvements/TitleOptions": "1" } }
-      ],
-      "defaults": { "Improvements/TitleOptions": "0" }
     },
     {
       "id": "endless",

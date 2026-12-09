@@ -77,7 +77,8 @@ jobs:
           cp b/HarvestMoonNative.exe HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
-          zip -q -r "$N.zip" "$N"
+          # Keep the RecompLauncher manifest and its start program at the archive root.
+          (cd "$N" && zip -q -r "../$N.zip" .)
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: 'HarvestMoon-*-Windows.zip' }
 
@@ -106,7 +107,7 @@ jobs:
           cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
-          tar -czf "$N.tar.gz" "$N"
+          tar -czf "$N.tar.gz" -C "$N" .
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: 'HarvestMoon-*-Linux.tar.gz' }
 
@@ -132,7 +133,7 @@ jobs:
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           printf '#!/bin/bash\n# Double-click to play / Doble clic para jugar.\ncd "$(dirname "$0")" && exec ./HarvestMoonNative "$@"\n' > "$N/Harvest Moon.command"
           chmod +x "$N/Harvest Moon.command" "$N/HarvestMoonNative"
-          ditto -c -k --keepParent "$N" "$N.zip"
+          ditto -c -k "$N" "$N.zip"
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: 'HarvestMoon-*-Mac.zip' }
 
