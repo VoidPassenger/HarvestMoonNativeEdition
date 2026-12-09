@@ -112,7 +112,7 @@ jobs:
 
   mac:
     needs: check
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: The version
@@ -121,6 +121,7 @@ jobs:
         run: |
           cmake -S native -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           cmake --build b --parallel 4
+          lipo -verify_arch arm64 x86_64 b/HarvestMoonNative
           lipo -info b/HarvestMoonNative
       - name: Package
         run: |

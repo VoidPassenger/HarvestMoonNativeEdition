@@ -9,6 +9,7 @@
 typedef struct { const char *en, *tr; } Pair;
 
 static const Pair kEs[] = {
+  { "Store up to ten matching items in each of nine slots.", "Guarda hasta diez objetos iguales en cada uno de los nueve espacios." },
   { "Back up diaries", "Exportar diarios" },
   { "Restore diaries", "Restaurar diarios" },
   { "Export the current ROM's diaries to a .srm file.", "Exporta los diarios de esta ROM a un archivo .srm." },
@@ -522,6 +523,7 @@ static const Pair kEs[] = {
   { "OK", "Aceptar" },
 };
 static const Pair kIt[] = {
+  { "Store up to ten matching items in each of nine slots.", "Riponi fino a dieci oggetti uguali in ciascuno dei nove scomparti." },
   { "Back up diaries", "Esporta diari" },
   { "Restore diaries", "Ripristina diari" },
   { "Export the current ROM's diaries to a .srm file.", "Esporta i diari di questa ROM in un file .srm." },

@@ -1,64 +1,36 @@
-# Harvest Moon: Native Edition 2.3.1
+## Harvest Moon: Native Edition {VERSION}
 
-A sacola comporta nove pilhas de dez, inclusive forragem. Selecione um espaço para retirar ou vender seus itens. A alimentação manual é opcional e a aba Animais mostra quem comeu hoje. Há suporte às ROMs americana, europeia e japonesa, a hacks de código, à pasta de saves do RecompLauncher e a backups dos diários.
+As novidades da interface estão disponíveis em inglês, português do Brasil, espanhol, italiano, francês, alemão e russo.
 
-The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
+### Novidades em português
+- **Sacola de colheita:** os nove espaços comportam até dez itens iguais cada. A forragem do silo também cabe na sacola. O menu de pausa mostra as quantidades.
+- **Retirada e venda:** selecione um espaço no inventário. Q retira uma unidade. Segure Q junto à caixa de envio para vender a pilha selecionada. X no menu envia uma unidade daquele espaço.
+- **Alimentação manual:** ative a melhoria para oferecer forragem com A a uma vaca adulta no estábulo. Ela fica alimentada e o cocho continua vazio. A aba Animais indica quais vacas e galinhas já comeram.
+- **ROMs e mods:** escolha Harvest Moon dos EUA ou da Europa, ou Bokujou Monogatari do Japão. O launcher permite trocar a ROM e aplicar patches de código compatíveis, como Intuitive Ranch Master para a ROM americana.
+- **Saves:** os estados preservam a sacola e o progresso dos pretendentes. Os diários usam um arquivo auxiliar `.bag` para as quantidades. Ao transferir manualmente uma fazenda, leve o `.srm` e o `.bag` juntos. A opção de backup dos diários exporta o `.srm`.
+- **Launcher:** o RecompLauncher reconhece as três regiões, oferece opções na página do jogo e pode guardar diários e estados na pasta `saves`. O jogo lê as notas completas em espanhol após uma atualização. A versão Windows inclui o ícone do aplicativo.
 
-La mochila admite nueve pilas de diez, incluido el forraje. Selecciona una casilla para sacar o enviar sus unidades. Puedes activar la alimentación manual y consultar en Animales quién ha comido hoy. Se admiten las ROM de EE. UU., Europa y Japón, parches de código, la carpeta de partidas de RecompLauncher y copias de los diarios.
+### What's new in English
+Select a crop-bag slot to take one item with Q, ship one with X from the pause menu, or hold Q at the shipping box to ship that stack. Each of the nine slots holds ten matching items, including silo fodder. Optional hand feeding lets an adult cow eat directly from your hand. The Animals tab tracks cows and hens fed today.
 
-**Harvest Moon (SNES) running on its code rewritten in C**, ready to play on Windows, Mac, Linux and Android (the AYN Thor's two screens included). / **Harvest Moon (SNES) corriendo sobre su código reescrito en C**, listo para jugar en Windows, Mac, Linux y Android (con las dos pantallas de la AYN Thor).
+The launcher supports USA, European and Japanese cartridges and compatible community code patches. RecompLauncher can configure the game and keep diaries and save states in its saves folder. Save states retain the crop bag and suitor progress. When moving diaries manually, copy the companion `.bag` file alongside the `.srm` to keep stack quantities.
 
-> [!IMPORTANT]
-> **You need your own legal copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** These downloads have no ROM and nothing taken from it: the first time, the program asks for your copy, checks it and remembers it. / **Necesitas tu propia copia legal de Harvest Moon (EE. UU. o Europa) o Bokujou Monogatari (Japón).** Las descargas no traen la ROM ni nada sacado de ella: la primera vez el programa te pide tu copia, la revisa y la recuerda.
+### Novedades en español
+Cada una de las nueve casillas de la bolsa admite diez unidades iguales, incluido el forraje. Selecciona una casilla para sacar una unidad con Q, enviar una con X desde el menú de pausa o vender toda esa pila manteniendo Q junto a la caja de envíos. La alimentación manual es opcional. La pestaña Animales indica qué vacas y gallinas han comido hoy.
 
-### Downloads / Descargas
+El launcher admite las ROM de EE. UU., Europa y Japón, además de parches de código compatibles. RecompLauncher permite configurar el juego y guardar diarios y estados en su carpeta de partidas. Los estados conservan la bolsa y el progreso de los pretendientes. Para trasladar los diarios con sus cantidades, copia los archivos `.srm` y `.bag` juntos.
 
-| | |
-|---|---|
-| **Windows** 10/11 (x64) | `HarvestMoon-{VERSION}-Windows.zip`: unzip, open `HarvestMoonNative.exe` / descomprime y abre `HarvestMoonNative.exe` |
-| **Mac** (Apple Silicon and Intel, macOS 11+) | `HarvestMoon-{VERSION}-Mac.zip`: unzip, double-click `Harvest Moon.command` / descomprime y doble clic en `Harvest Moon.command` |
-| **Android** 8+ (phones, tablets, AYN Thor) | `HarvestMoon-{VERSION}-Android.apk`: open it on the device to install it / ábrelo en el equipo para instalarlo |
-| **Linux** (x86_64) | `HarvestMoon-{VERSION}-Linux.tar.gz`: unpack, run `./HarvestMoonNative` / descomprime y ejecuta `./HarvestMoonNative` |
+### Downloads / Descargas / Downloads
 
-> [!WARNING]
-> **Your computer or phone will warn you the first time: that is expected.** This is a free hobby project, not a company's app: the programs are not signed with a paid certificate (Windows, Mac) and the APK is not from the Play Store, so the system cannot vouch for them and asks you first. Nothing is wrong with them: they are built by GitHub itself from the public source in this repository (see the **Actions** tab), and each file's SHA-256 is below so you can check it is the same one. / **Tu computadora o teléfono te va a advertir la primera vez: es normal.** Es un proyecto gratuito hecho por aficionados, no una app de una empresa: los programas no están firmados con un certificado de pago (Windows, Mac) y el APK no viene de la Play Store, así que el sistema no puede responder por ellos y te pregunta antes. No tienen nada malo: los compila GitHub mismo con el código público de este repositorio (ver la pestaña **Actions**), y abajo está el SHA-256 de cada archivo para comprobar que es el mismo.
+Use sua própria ROM. O seletor do jogo também aceita um ZIP contendo a ROM. / Supply your own ROM. The in-game picker also accepts a ZIP containing it. / Usa tu propia ROM. El selector del juego también admite un ZIP que la contenga.
 
-**What you will see, and what to do / Qué vas a ver y qué hacer:**
-- **Windows** — *"Windows protected your PC"*: click **More info → Run anyway**. Your browser may also say the file *"isn't commonly downloaded"*: choose **Keep**. / *«Windows protegió tu PC»*: da clic en **Más información → Ejecutar de todas formas**. El navegador también puede decir que el archivo *«no se descarga habitualmente»*: elige **Conservar**.
-- **Mac** — *"cannot be opened because it is from an unidentified developer"*: right-click `Harvest Moon.command` → **Open** → **Open** (on macOS 15: System Settings → Privacy & Security → **Open Anyway**; or, in Terminal, `xattr -dr com.apple.quarantine` on the folder). / *«no se puede abrir porque es de un desarrollador no identificado»*: clic derecho en `Harvest Moon.command` → **Abrir** → **Abrir** (en macOS 15: Ajustes del Sistema → Privacidad y seguridad → **Abrir igualmente**; o, en Terminal, `xattr -dr com.apple.quarantine` sobre la carpeta).
-- **Android** — *"For your security, your phone is not allowed to install unknown apps from this source"*: tap **Settings** and allow it for that browser or file manager, then go back and **Install**. Play Protect may offer to scan it: let it, then **Install anyway** if it asks. On the AYN Thor, launch the app on the top screen: the pause menu stays on the lower one. / *«Por tu seguridad, tu teléfono no puede instalar apps desconocidas de esta fuente»*: toca **Ajustes** y permítelo para ese navegador o explorador, luego regresa e **Instalar**. Play Protect puede ofrecer analizarla: déjalo, y si pregunta, **Instalar de todas formas**. En la AYN Thor, abre la app en la pantalla de arriba: el menú de pausa se queda en la de abajo.
-- **Linux** — if it does not start, make it executable: `chmod +x HarvestMoonNative`. / si no arranca, hazlo ejecutable: `chmod +x HarvestMoonNative`.
+| Plataforma | Pacote | Como iniciar |
+|---|---|---|
+| Windows x64 | [Windows.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Windows.zip) | Extraia a pasta e abra `HarvestMoonNative.exe`. |
+| macOS 11+, Intel e Apple Silicon | [Mac.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Mac.zip) | Extraia e abra `Harvest Moon.command`. |
+| Linux x86_64 | [Linux.tar.gz](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Linux.tar.gz) | Extraia e execute `./HarvestMoonNative`. |
+| Android 8+ | [Android.apk](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Android.apk) | Instale o APK e selecione sua ROM. |
 
-Prefer not to run a downloaded program? Build it yourself from the source with `build.bat` (Windows: no warning then, it is made on your PC), `build_mac.command` or `build_android.bat`. / ¿Prefieres no abrir un programa descargado? Compílalo tú con `build.bat` (en Windows así no sale el aviso, porque se hace en tu PC), `build_mac.command` o `build_android.bat`.
+**Android:** o identificador agora é `io.github.voidpassenger.hmnative`. Se você vem da versão anterior, copie seus saves antes de desinstalá-la. / The new package installs separately. Copy your saves before uninstalling the old app. / El paquete nuevo se instala por separado. Copia tus partidas antes de desinstalar la aplicación anterior.
 
-### Gameplay changes
-
-- **Fodder fits in the crop bag** ([#6](https://github.com/RodoLy/HarvestMoonSnesDecomp/issues/6)): the fodder from the silo goes into the bag with Q, and comes out of it into a trough.
-- **Stacks of 10**: each of the bag's 9 places holds up to 10 of the same thing, and the pause menu shows how many. The diary keeps them.
-- **Q works on the place you mark** in the pause menu: it takes one out of it, and held at the shipping box it ships that place, all of it (10 turnips, say) and nothing else. X in the menu ships a place too.
-- **Hand feeding** (an improvement, off by default): in the barn, A with fodder in your hands facing a grown cow and she eats it from your hand: she is fed for the day, and her trough stays empty.
-- **Who has eaten today**: the pause menu's Animals tab marks the cows and hens fed today, by hand too.
-- **What's new in Spanish**, after updating, shows its notes whole: it read only the start of CHANGELOG.md.
-
-### Cambios en el juego
-
-- **El forraje cabe en la mochila de cosechas** ([#6](https://github.com/RodoLy/HarvestMoonSnesDecomp/issues/6)): el forraje del silo entra a la mochila con Q, y de ahí sale a un comedero.
-- **Pilas de 10**: cada una de las 9 casillas de la mochila guarda hasta 10 de una misma cosa, y el menú de pausa muestra cuántas. El diario las conserva.
-- **Q trabaja con la casilla que marques** en el menú de pausa: saca uno de ella, y mantenida en la caja de envíos manda esa casilla entera (por ejemplo 10 nabos) y nada más. X en el menú también manda una casilla.
-- **Comida a mano** (una mejora, apagada de inicio): en el establo, A con forraje en las manos frente a una vaca adulta y lo come de tu mano: queda alimentada ese día, y su comedero sigue vacío.
-- **Quién ya comió hoy**: la pestaña Animales del menú de pausa marca las vacas y gallinas que ya comieron, también las alimentadas a mano.
-- **Las novedades en español**, después de actualizar, salen completas: se leía solo el principio de CHANGELOG.md.
-
-Everything from 1.5.0 and before is still here: see [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md). / Todo lo de la 1.5.0 y anteriores sigue aquí: ver [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md).
-
-### What's in it / Qué trae
-- The whole game in C, with the console's picture and sound. / Todo el juego en C, con la imagen y el sonido de la consola.
-- A launcher in the look of the game (English, Español, Italiano): options, controls (keyboard, gamepads, touch), save states. / Un launcher con el aspecto del juego: opciones, controles (teclado, gamepads, táctil), estados guardados.
-- **Everything starts off**: the game is exactly the console's until you turn on what you like. / **Todo viene apagado**: el juego es el de la consola hasta que activas lo que quieras.
-  - Picture / Imagen: scanlines, CRT, green, smooth pixels.
-  - Improvements / Mejoras: widescreen, Harvest Moon 64-style pause menu, crop bag, hand feeding, walk through crops, one seed at a time, mouse controls, male suitors, the Goddess of Spring, your wife helps on the farm, her old clothes some days, fast text, longer days, endless game, OPTIONS on the title screen.
-  - Cheats / Trucos: money, stamina, stop the clock, lumber and fodder, seeds and feed, weather.
-- **Mods**: drop the community's IPS / BPS patches into `mods/` and turn them on in the launcher (see `mods/MODS.md`). / Pon los parches IPS / BPS de la comunidad en `mods/` y actívalos en el launcher (ver `mods/MODS.es.md`).
-- Android: touch controls in the game's style; on two-screen devices (AYN Thor) a live pause menu on the second screen. / Android: controles táctiles con el estilo del juego; en equipos de dos pantallas (AYN Thor), el menú de pausa en vivo en la segunda pantalla.
-
-Found a problem? Please report it in Issues. / ¿Encontraste un problema? Repórtalo en Issues.
+A assinatura do APK foi gerada para esta release. Guarde seus saves antes de trocar para um APK assinado com outra chave. / This APK uses a release-specific signing key. Back up saves before switching to an APK signed with another key. / Este APK usa una clave generada para esta versión. Guarda tus partidas antes de cambiar a un APK firmado con otra clave.
