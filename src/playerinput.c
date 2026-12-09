@@ -28,13 +28,13 @@
  * The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
 
 /* ROM */
-#define CAN_INTERACT 0x84C7B6   /* PlayerActionCanInteract: 1 = no */
+#define CAN_INTERACT HM_ROM(0x84C7B6)   /* PlayerActionCanInteract: 1 = no */
 
 enum { K_B = 0x8000, K_Y = 0x4000, K_SELECT = 0x2000, K_UP = 0x0800, K_DOWN = 0x0400,
        K_LEFT = 0x0200, K_RIGHT = 0x0100, K_A = 0x0080, K_X = 0x0040, K_L = 0x0020,
        K_R = 0x0010 };
 
-static uint32_t db_addr(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_addr(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static uint16_t dp16(uint8_t *ram, const HmRegs *r, unsigned a) { return hm_dp_r16(ram, r, a); }
 static void set16(uint8_t *ram, const HmRegs *r, unsigned a, uint16_t v) { hm_dp_w16(ram, r, a, v); }
 static uint16_t rdw(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd16(ram, db_addr(r, a)); }
@@ -351,11 +351,13 @@ static bool arrows(uint8_t *ram, HmRegs *r, uint16_t pad_at)
  * the event's pad, $08FD: an arrow, else a button. */
 void hm_ReadEventPad(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C7D6);
   if (!arrows(ram, r, HM_SCRIPT_BUTTONS)) script_buttons(ram, r);
 }
 
 void hm_PlayerMovementInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C6B7);
   if (state(ram, r, 0x00C4)) return;                       /* can't act now */
   r->a = dp16(ram, r, HM_PLAYER_ACTION);
   if (is(r, 0x0003)) return;                               /* in the air */

@@ -23,7 +23,7 @@ on:
       version:
         description: 'Version, as in native/native.h (e.g. 1.0.0)'
         type: string
-        default: '1.0.0'
+        default: '2.3.1'
       prerelease:
         description: 'Mark it as a pre-release (beta)'
         type: boolean
@@ -74,7 +74,7 @@ jobs:
         run: |
           N=HarvestMoon-$V-Windows
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative.exe HOW_TO_PLAY.txt LICENSE README.md README.es.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative.exe HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           zip -q -r "$N.zip" "$N"
@@ -103,7 +103,7 @@ jobs:
         run: |
           N=HarvestMoon-$V-Linux
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           tar -czf "$N.tar.gz" "$N"
@@ -126,7 +126,7 @@ jobs:
         run: |
           N=HarvestMoon-$V-Mac
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           printf '#!/bin/bash\n# Double-click to play / Doble clic para jugar.\ncd "$(dirname "$0")" && exec ./HarvestMoonNative "$@"\n' > "$N/Harvest Moon.command"
@@ -210,9 +210,9 @@ jobs:
           # a release already made by hand (Releases -> Draft a new release) gets the files and notes
           if gh release view "v$V" > /dev/null 2>&1; then
             gh release upload "v$V" out/* --clobber
-            gh release edit "v$V" --title "v$V" --notes-file notes.md \
+            gh release edit "v$V" --title "Harvest Moon: Native Edition v$V" --notes-file notes.md \
               ${{ (inputs.prerelease || contains(github.ref_name, 'beta')) && '--prerelease' || '' }}
           else
-            gh release create "v$V" out/* --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md \
+            gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Harvest Moon: Native Edition v$V" --notes-file notes.md \
               ${{ (inputs.prerelease || contains(github.ref_name, 'beta')) && '--prerelease' || '' }}
           fi

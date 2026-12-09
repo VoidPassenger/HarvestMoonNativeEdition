@@ -84,7 +84,8 @@
  * Talking to her: A in front of her opens the game's own text box
  * (textbox.c: its frame and font, the letters one by one with the game's
  * letter sound), with her line for the place and the day; talking again
- * that day brings the next line. Her words are in English, as the game's.
+ * that day brings the next line. Her words are in English, as the game's;
+ * in Japanese with the Japanese ROM (japanese.c).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,7 +119,7 @@ static int today(void) { return g_ram[HM_YEAR] * 120 + (g_ram[HM_SEASON] & 3) * 
 
 static unsigned sale_money(uint8_t item)
 {
-  uint32_t a = SALE_TABLE + 3u * item + 2u;
+  uint32_t a = HM_ROM(SALE_TABLE) + 3u * item + 2u;
   return g_rom[(a >> 16 & 0x3F) << 15 | (a & 0x7FFF)];
 }
 
@@ -156,30 +157,23 @@ static const char *const kLines[4][4] = {
  * game's people talk: each say() is wrapped to the box's width and starts
  * a page of its own; the box opens at the end of the frame
  * (goddess_dialog_wanted). */
-static char s_said[6][TEXTBOX_LINES][TEXTBOX_COLUMNS + 1];
+enum { PAGES = 6 };   /* as many as the box takes (textbox.h) */
+static char s_said[PAGES * TEXTBOX_LINES][TEXTBOX_BYTES];   /* the pages' lines */
 static int s_said_pages;
 static void say(const char *words)
 {
-  int line = 0;
-  const char *p = words;
-  while (*p && s_said_pages < 6) {
-    char *out = s_said[s_said_pages][line];
-    int n = 0;
-    while (*p == ' ') p++;
-    for (;;) {                                       /* whole words while they fit */
-      const char *end = p;
-      while (*end && *end != ' ') end++;
-      int len = (int)(end - p);
-      if (n && n + 1 + len > TEXTBOX_COLUMNS) break;
-      if (!n && len > TEXTBOX_COLUMNS) len = TEXTBOX_COLUMNS;   /* a word longer than a line */
-      if (n) out[n++] = ' ';
-      memcpy(out + n, p, (size_t)len); n += len; out[n] = 0;
-      p += len;
-      while (*p == ' ') p++;
-      if (!*p) break;
+  int n = textbox_wrap(textbox_words(words), s_said + s_said_pages * TEXTBOX_LINES, (PAGES - s_said_pages) * TEXTBOX_LINES);
+  s_said_pages += (n + TEXTBOX_LINES - 1) / TEXTBOX_LINES;
+}
+/* the box's pages: what she said */
+static void said_pages(TextboxTalk *t)
+{
+  t->pages = s_said_pages;
+  for (int p = 0; p < s_said_pages; p++)
+    for (int i = 0; i < TEXTBOX_LINES; i++) {
+      const char *line = s_said[p * TEXTBOX_LINES + i];
+      t->lines[p][i] = line[0] ? line : NULL;
     }
-    if (++line == TEXTBOX_LINES || !*p) { s_said_pages++; line = 0; }
-  }
 }
 
 static bool s_offered;                               /* she comes out to answer (goddess_frame) */
@@ -248,6 +242,15 @@ static void offer(uint8_t *ram, uint8_t item)
 enum { POND_SCENE_GROUP = 0x17, POND_SCENE_TEXT = 0x31E, NO_ANSWER = 0xFF, POND_SPARKLES = 0x317 };
 static int slot16(uint32_t at, int field);          /* below, with the wedding */
 static void dress(uint32_t at, int sprite, bool flip, int palette_xor);
+/* a slot's script, by its address in the USA ROM (as it is named here:
+ * another version has it where src/romver.c says), and one put in a slot */
+static uint32_t script_of(uint32_t at) { return hm_rom_usa((uint32_t)g_ram[at + SLOT_SCRIPT_BANK] << 16 | (uint32_t)slot16(at, SLOT_SCRIPT)); }
+static void set_script(uint32_t at, uint32_t usa)
+{
+  uint32_t a = hm_rom_at(usa);
+  g_ram[at + SLOT_SCRIPT] = (uint8_t)a; g_ram[at + SLOT_SCRIPT + 1] = (uint8_t)(a >> 8);
+  g_ram[at + SLOT_SCRIPT_BANK] = (uint8_t)(a >> 16);
+}
 static enum { NO_SCENE, SCENE_STARTED, SCENE_TALKING } s_scene;
 
 static bool shop_text(uint8_t *ram, uint16_t text);   /* The Golden Feather, below */
@@ -268,9 +271,9 @@ static int s_scene_frames;                           /* the scene's frames: its 
 static void scene_picture(uint8_t *ram, uint32_t at)
 {
   (void)ram;
-  if (!s_scene_frames || g_ram[at + SLOT_SCRIPT_BANK] != 0xB4) return;
-  int pc = slot16(at, SLOT_SCRIPT);
-  if (pc >= 0x8E94 && pc < 0x8EC5) dress(at, POND_SPARKLES, false, 3);   /* the gold axe's scripts */
+  if (!s_scene_frames) return;
+  uint32_t pc = script_of(at);
+  if (pc >= 0xB48E94 && pc < 0xB48EC5) dress(at, POND_SPARKLES, false, 3);   /* the gold axe's scripts */
 }
 static void call_her_out(void)
 {
@@ -368,7 +371,7 @@ enum {
   GODDESS_SPRITE = 0x315,              /* and $316: the Goddess, her hands together */
   ELF_FRONT = 0x309, ELF_BACK = 0x30B, ELF_SIDE = 0x30D,   /* each and its step frame (+1) */
   COUPLE_X = 368,                      /* between the groom and the bride, at the door */
-  GROUP_1E_FROM = 0x967A, GROUP_1E_TO = 0x9A3F,   /* the scene's scripts, $B4:967A-$B4:9A3E */
+  GROUP_1E_FROM = 0xB4967A, GROUP_1E_TO = 0xB49A3F,   /* the scene's scripts, $B4:967A-$B4:9A3E */
 };
 #define GODDESS_PALETTE 0xA9E000       /* file 0x14E000: green hair, white dress (the elves' too) */
 static enum { NO_WEDDING, WEDDING_ASKED, WEDDING_ON } s_wedding;
@@ -395,8 +398,8 @@ static void dress(uint32_t at, int sprite, bool flip, int palette_xor)
 static void wedding_picture(uint8_t *ram, uint32_t at)
 {
   (void)ram;
-  if (s_wedding == NO_WEDDING || g_ram[at + SLOT_SCRIPT_BANK] != 0xB4) return;
-  int script = slot16(at, SLOT_SCRIPT);
+  if (s_wedding == NO_WEDDING) return;
+  uint32_t script = script_of(at);
   if (script < GROUP_1E_FROM || script >= GROUP_1E_TO) return;
   int n = g_ram[at + SLOT_NUMBER], sprite = slot16(at, SLOT_SPRITE);
   if (n == SLOT_BRIDE && sprite >= BRIDE_SPRITES && sprite < BRIDE_SPRITES + 4) {
@@ -410,7 +413,8 @@ static void wedding_picture(uint8_t *ram, uint32_t at)
 }
 static void wedding_colours(void)              /* OBJ palette 0: hers */
 {
-  for (int i = 0; i < 32; i++) g_ram[HM_CGRAM_SHADOW + 256 + i] = hm_bus_rd8(g_ram, GODDESS_PALETTE + (uint32_t)i);
+  uint32_t from = HM_ROM(GODDESS_PALETTE);             /* in another version, where it has them (src/romver.c) */
+  for (int i = 0; i < 32; i++) g_ram[HM_CGRAM_SHADOW + 256 + i] = hm_bus_rd8(g_ram, from + (uint32_t)i);
 }
 /* Her figure stands 4 pixels lower in its frame than the bride's she
  * replaces: next to the groom her head and feet were under his. Lifted in
@@ -681,8 +685,8 @@ static bool wedding(uint8_t *ram)
   if (s_wedding == WEDDING_ASKED) {
     /* the scene is on once the bride's slot runs its script (group $1E) */
     uint32_t bride = 0xB586u + 64u * SLOT_BRIDE;
-    int script = slot16(bride, SLOT_SCRIPT);
-    if (town && ram[bride] && ram[bride + SLOT_SCRIPT_BANK] == 0xB4 && script >= GROUP_1E_FROM && script < GROUP_1E_TO) {
+    uint32_t script = script_of(bride);
+    if (town && ram[bride] && script >= GROUP_1E_FROM && script < GROUP_1E_TO) {
       hm_wr16(ram, HM_FLAGS_66, (uint16_t)(hm_rd16(ram, HM_FLAGS_66) & ~LENT_WIFE));   /* given back */
       g_hm_goddess_flags = (uint8_t)((g_hm_goddess_flags & ~GODDESS_ENGAGED) | GODDESS_MARRIED);
       s_wedding = WEDDING_ON;
@@ -732,7 +736,7 @@ static bool wedding(uint8_t *ram)
  * Feather it is underneath. */
 enum {
   FEATHER_TOOL = 0x18,
-  SELLER_SLOT = 6, SELLER_SCRIPT = 0xBAC5,     /* $B3:BAC5 */
+  SELLER_SLOT = 6, SELLER_SCRIPT = 0xB3BAC5,
   SELLER_OFFER = 0x1C3, SELLER_NO = 0x1C5,
   SELLER_UNTIL = 17,
   BLUE_BOUGHT = 0x0040,                       /* $7F1F6C */
@@ -744,8 +748,10 @@ static enum { NO_SHOP, SHOP_ASKED, SHOP_OPEN } s_shop;
 static bool s_keep_no_text;                  /* her "no" after a golden sale: not said */
 static int s_shop_sel;
 static TextboxPrinter s_shop_printer;
-static const char *s_shop_lines[2] = { "A feather for your love?", "Blue 1000G, golden 5000G." };
+static const char *const kShopLines[2] = { "A feather for your love?", "Blue 1000G, golden 5000G." };
 static const char *const kShopOpts[3] = { "Blue", "Golden", "No" };
+static const char *s_shop_lines[2];          /* as shown (textbox_lines) */
+static char s_shop_room[2][TEXTBOX_BYTES];
 
 bool goddess_golden_feather(void) { return g_cfg.goddess && (g_hm_goddess_flags & GODDESS_GOLDEN_FEATHER); }
 static bool blue_bought(void) { return hm_rd16(g_ram, HM_FLAGS_6C) & BLUE_BOUGHT; }
@@ -778,16 +784,17 @@ static void sell_golden(void)
 }
 
 /* her choice, drawn as the wife's offer is: two lines, the choices on the third */
-static int shop_opt_x(int i) { static const int at[3] = { 1, 7, 15 }; return 16 + 8 * at[i]; }
+static int shop_opt_x(int i) { return textbox_choice_x(kShopOpts, i); }
 static bool shop_opt_ok(int i) { return i != 0 || !blue_bought(); }
 static int shop_letters(void)
 {
   int n = textbox_letters(s_shop_lines[0]) + textbox_letters(s_shop_lines[1]);
-  for (int i = 0; i < 3; i++) if (shop_opt_ok(i)) n += textbox_letters(kShopOpts[i]);
+  for (int i = 0; i < 3; i++) if (shop_opt_ok(i)) n += textbox_letters(textbox_words(kShopOpts[i]));
   return n;
 }
 static void shop_open(void)
 {
+  textbox_lines(kShopLines, 2, s_shop_lines, s_shop_room);
   s_shop = SHOP_OPEN;
   s_shop_sel = 1;                                    /* the golden one */
   s_shop_printer.shown = s_shop_printer.tick = 0;
@@ -813,7 +820,7 @@ static void shop_draw(uint32_t *dst, int w)
   for (int i = 0; i < 2; i++) textbox_line(ox, i, s_shop_lines[i], &left);
   for (int i = 0; i < 3; i++) {
     if (!shop_opt_ok(i)) continue;
-    textbox_text(ox + shop_opt_x(i), 191, kShopOpts[i], &left);
+    textbox_text(ox + shop_opt_x(i), 191, textbox_words(kShopOpts[i]), &left);
     if (i == s_shop_sel && s_shop_printer.shown >= shop_letters()) {   /* the arrow, once all is printed */
       int ax = ox + shop_opt_x(i) - 7, ay = 191 + 6;
       for (int k = 0; k < 4; k++) ui_vline(ax + k, ay + k, 7 - 2 * k, UI_RGB(0xFFFFFF));
@@ -838,8 +845,7 @@ static void seller_sunday(void)
   memset(&g_ram[at], 0, 0x40);
   g_ram[at + SLOT_IN_USE] = 1;
   g_ram[at + SLOT_FRAMES] = 1;
-  g_ram[at + SLOT_SCRIPT] = (uint8_t)SELLER_SCRIPT; g_ram[at + SLOT_SCRIPT + 1] = (uint8_t)(SELLER_SCRIPT >> 8);
-  g_ram[at + SLOT_SCRIPT_BANK] = 0xB3;
+  set_script(at, SELLER_SCRIPT);
   g_ram[at + SLOT_NUMBER] = SELLER_SLOT;
 }
 
@@ -879,7 +885,7 @@ static void golden_shown(void)
     const uint16_t *vram = &g_ppu->vram[at & 0x7FFF];
     bool is_feather = false;
     for (int k = 0; k < 4 && !is_feather; k++) {
-      const uint8_t *t = &g_rom[feather[k]];
+      const uint8_t *t = &g_rom[hm_rom_file(feather[k])];
       is_feather = true;
       for (int j = 0; j < 16 && is_feather; j++) is_feather = vram[j] == (uint16_t)(t[2 * j] | t[2 * j + 1] << 8);
     }
@@ -891,7 +897,7 @@ static void golden_shown(void)
 #define HER_SLOT      0x0BA46u     /* event slot $13: $7E:B586 + $40 x $13 (fields: SLOT_*) */
 #define SPARKLE_SLOT  0x0BB86u     /* event slot $18 ($14 and $15 are the children's) */
 enum {
-  IDLE_SCRIPT = 0x8DED,            /* $B3:8DED: WaitFrames 1, JumpToInstruction $8DED */
+  IDLE_SCRIPT = 0xB38DED,          /* $B3:8DED: WaitFrames 1, JumpToInstruction $8DED */
   SPARKLE_SPRITE = 0x317,
   HER_PALETTE = 3,                 /* OBJ palette 3: hers while she is on the map */
   GLIDE_SUBPIXELS = 16,            /* positions are kept in 1/16 pixels */
@@ -1057,7 +1063,7 @@ static void childbed_colours(void)
   static const uint32_t to[3] = { 0x10D00, 0x10B00, HM_CGRAM_SHADOW };
   static const int hers[3] = { 6, 7, 5 };
   for (int c = 0; c < 3; c++) {
-    uint16_t colour = (uint16_t)hm_bus_rd16(g_ram, GODDESS_PALETTE + 2u * (uint32_t)hers[c]);
+    uint16_t colour = (uint16_t)hm_bus_rd16(g_ram, HM_ROM(GODDESS_PALETTE) + 2u * (uint32_t)hers[c]);
     int at = 256 + HER_PALETTE * 32 + 2 * (BED_HAIR + c);
     for (int k = 0; k < 3; k++) { g_ram[to[k] + at] = (uint8_t)colour; g_ram[to[k] + at + 1] = (uint8_t)(colour >> 8); }
     if (g_ppu) g_ppu->cgram[128 + HER_PALETTE * 16 + BED_HAIR + c] = colour;
@@ -1066,8 +1072,8 @@ static void childbed_colours(void)
 
 static bool slot_runs_idle(uint32_t at)
 {
-  int pc = slot16(at, SLOT_SCRIPT);                  /* somewhere in its two commands (6 bytes) */
-  return g_ram[at] && g_ram[at + SLOT_SCRIPT_BANK] == 0xB3 && pc >= IDLE_SCRIPT && pc < IDLE_SCRIPT + 6;
+  uint32_t pc = script_of(at);                       /* somewhere in its two commands (6 bytes) */
+  return g_ram[at] && pc >= IDLE_SCRIPT && pc < IDLE_SCRIPT + 6;
 }
 /* the slot as one of hers: a picture standing still, its object made by the
  * game on its next frame (flag $02) */
@@ -1083,8 +1089,7 @@ static void put(uint32_t at, int number, int sprite, int palette_xor, int x, int
   g_ram[at + SLOT_X] = (uint8_t)x; g_ram[at + SLOT_X + 1] = (uint8_t)(x >> 8);
   g_ram[at + SLOT_Y] = (uint8_t)y; g_ram[at + SLOT_Y + 1] = (uint8_t)(y >> 8);
   memcpy(&g_ram[at + SLOT_HOME_X], &g_ram[at + SLOT_X], 4);
-  g_ram[at + SLOT_SCRIPT] = (uint8_t)IDLE_SCRIPT; g_ram[at + SLOT_SCRIPT + 1] = (uint8_t)(IDLE_SCRIPT >> 8);
-  g_ram[at + SLOT_SCRIPT_BANK] = 0xB3;
+  set_script(at, IDLE_SCRIPT);
   g_ram[at + SLOT_NUMBER] = (uint8_t)number;
 }
 /* gone: the game drops its object (flag $40), and the slot is freed once
@@ -1136,6 +1141,7 @@ static void ending_elves(void)
 static void colours_in(int palette, uint32_t from)
 {
   static const uint32_t to[3] = { 0x10D00, 0x10B00, HM_CGRAM_SHADOW };
+  from = HM_ROM(from);                               /* a USA address: in another version, where it has them */
   for (int k = 0; k < 3; k++)
     for (int i = 0; i < 32; i++)
       g_ram[to[k] + 256 + palette * 32 + i] = hm_bus_rd8(g_ram, from + (uint32_t)i);
@@ -1264,6 +1270,28 @@ uint16_t goddess_pad(uint16_t pad)
   return (uint16_t)(pad & ~B_A);
 }
 
+/* one of her lines into the box: its pages as written, or its Japanese
+ * (textbox_japanese_lines) wrapped anew */
+static void open_line(const Line *l)
+{
+  static char room[PAGES * TEXTBOX_LINES][TEXTBOX_BYTES];
+  const char *english[3 * TEXTBOX_LINES];
+  for (int p = 0; p < 3; p++)
+    for (int i = 0; i < TEXTBOX_LINES; i++) english[p * TEXTBOX_LINES + i] = p < l->pages ? l->page[p][i] : NULL;
+  const char *ja = textbox_japanese_lines(english, 3 * TEXTBOX_LINES);
+  memset(&G.talk, 0, sizeof G.talk);
+  if (ja) {
+    int n = textbox_wrap(ja, room, PAGES * TEXTBOX_LINES);
+    G.talk.pages = (n + TEXTBOX_LINES - 1) / TEXTBOX_LINES;
+    for (int i = 0; i < n; i++) G.talk.lines[i / TEXTBOX_LINES][i % TEXTBOX_LINES] = room[i][0] ? room[i] : NULL;
+  } else {
+    G.talk.pages = l->pages;
+    for (int p = 0; p < l->pages; p++)
+      for (int i = 0; i < TEXTBOX_LINES; i++) G.talk.lines[p][i] = l->page[p][i];
+  }
+  textbox_talk_open(&G.talk);
+}
+
 bool goddess_dialog_wanted(void)
 {
   if (s_shop == SHOP_ASKED) return true;
@@ -1278,9 +1306,7 @@ void goddess_dialog_open(void)
   if (s_shop == SHOP_ASKED) { shop_open(); return; }
   if (s_said_pages) {                                /* what she just said (an offering, the feather...) */
     memset(&G.talk, 0, sizeof G.talk);
-    G.talk.pages = s_said_pages;
-    for (int p = 0; p < s_said_pages; p++)
-      for (int i = 0; i < TEXTBOX_LINES; i++) G.talk.lines[p][i] = s_said[p][i][0] ? s_said[p][i] : NULL;
+    said_pages(&G.talk);
     textbox_talk_open(&G.talk);
     return;
   }
@@ -1290,11 +1316,7 @@ void goddess_dialog_open(void)
     const Line *l = &kFestivals[fest].line;
     if (fest == THANKSGIVING && g_ram[HM_ITEM_ON_HAND]) l = &kHandsFull;   /* the cake later */
     else { G.festival_day = today(); G.cake = fest == THANKSGIVING; }
-    memset(&G.talk, 0, sizeof G.talk);
-    G.talk.pages = l->pages;
-    for (int p = 0; p < l->pages; p++)
-      for (int i = 0; i < TEXTBOX_LINES; i++) G.talk.lines[p][i] = l->page[p][i];
-    textbox_talk_open(&G.talk);
+    open_line(l);
     return;
   }
   bool farm = g_ram[HM_MAP_ID] <= 3;
@@ -1305,11 +1327,7 @@ void goddess_dialog_open(void)
   unsigned first = ((unsigned)today() * 2654435761u >> 16) % (unsigned)n;
   const Line *l = &lines[(first + (unsigned)G.talks) % (unsigned)n];
   G.talks++;
-  memset(&G.talk, 0, sizeof G.talk);
-  G.talk.pages = l->pages;
-  for (int p = 0; p < l->pages; p++)
-    for (int i = 0; i < TEXTBOX_LINES; i++) G.talk.lines[p][i] = l->page[p][i];
-  textbox_talk_open(&G.talk);
+  open_line(l);
 }
 bool goddess_dialog_update(const UiInput *in)
 {
@@ -1317,9 +1335,7 @@ bool goddess_dialog_update(const UiInput *in)
     if (!shop_update(in)) return false;
     if (!s_said_pages) return true;                  /* the Blue Feather, or no */
     textbox_talk_open(&G.talk);                      /* what the golden sale says, next */
-    G.talk.pages = s_said_pages;
-    for (int p = 0; p < s_said_pages; p++)
-      for (int i = 0; i < TEXTBOX_LINES; i++) G.talk.lines[p][i] = s_said[p][i][0] ? s_said[p][i] : NULL;
+    said_pages(&G.talk);
     return false;
   }
   bool over = textbox_talk_update(&G.talk, in);

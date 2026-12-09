@@ -417,3 +417,7 @@
   { "What's new in v%s", "Novidades da v%s" },
   { "...and more -- see CHANGELOG.md.", "...e mais no arquivo CHANGELOG.md." },
   { "OK", "OK" },
+  { "Hand feeding", "Alimentação manual" },
+  { " · fed today", " · já comeu hoje" },
+  { " · not fed yet", " · ainda não comeu" },
+  { "Store up to ten matching items in each of nine slots.", "Guarde até dez itens iguais em cada um dos nove espaços." },

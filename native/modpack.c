@@ -6,7 +6,8 @@
  *
  *   mods/
  *     My mod/
- *       mod.ini        [Mod] Name, Author, Version, Description (optional)
+ *       mod.ini        [Mod] Name, Author, Version, Description, ROM (optional;
+ *                      ROM = USA, Europe, Japan: the ROMs it is for, USA if it says nothing)
  *       *.ips, *.bps   patches to the game's ROM, applied in name order
  *
  * Patches are the ROM hackers' usual ones (Lunar IPS, Floating IPS, beat...)
@@ -21,7 +22,7 @@
  * the CRC of the ROM they were made for and are checked against it.
  *
  * The mods turned on are kept in config.ini ([Mods] On, their folders in
- * the order they are applied).
+ * the order they are applied; "*": every folder there, in name order).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,7 @@
 
 #include "config.h"
 #include "modpack.h"
+#include "hm_decomp.h"
 
 enum { MAX_ROM = 8 << 20 };
 
@@ -76,11 +78,23 @@ static void read_ini(ModPack *m)
     else if (!SDL_strcasecmp(k, "author")) snprintf(m->author, sizeof m->author, "%s", v);
     else if (!SDL_strcasecmp(k, "version")) snprintf(m->version, sizeof m->version, "%s", v);
     else if (!SDL_strcasecmp(k, "description")) snprintf(m->desc, sizeof m->desc, "%s", v);
+    else if (!SDL_strcasecmp(k, "rom")) {             /* ROM = USA, Europe, Japan (one or more) */
+      char list[200]; snprintf(list, sizeof list, "%s", v);
+      uint8_t roms = 0;
+      for (char *t = strtok(list, ",;/ "); t; t = strtok(NULL, ",;/ ")) {
+        if (!SDL_strcasecmp(t, "usa") || !SDL_strcasecmp(t, "us") || !SDL_strcasecmp(t, "ntsc")) roms |= 1 << HM_ROM_USA;
+        else if (!SDL_strcasecmp(t, "europe") || !SDL_strcasecmp(t, "eu") || !SDL_strcasecmp(t, "pal")) roms |= 1 << HM_ROM_EUROPE;
+        else if (!SDL_strcasecmp(t, "japan") || !SDL_strcasecmp(t, "jp") || !SDL_strcasecmp(t, "jpn")) roms |= 1 << HM_ROM_JAPAN;
+      }
+      if (roms) { m->roms = roms; m->roms_stated = true; }
+    }
     else if (!SDL_strcasecmp(k, "header")) m->header = !SDL_strcasecmp(v, "yes") || !strcmp(v, "1") || !SDL_strcasecmp(v, "true");
   }
   fclose(f);
 }
 
+/* On = * (as RecompLauncher sets it): every folder in mods/, in name order */
+static bool all_on(void) { return !strcmp(g_cfg.mods_on, "*"); }
 /* is `folder` in the ';' list? its place (0...), or -1 */
 static int place_in(const char *list, const char *folder)
 {
@@ -115,6 +129,7 @@ int modpack_scan(void)
     memset(m, 0, sizeof *m);
     snprintf(m->folder, sizeof m->folder, "%s", names[i]);
     snprintf(m->name, sizeof m->name, "%s", names[i]);
+    m->roms = 1 << HM_ROM_USA;                  /* unless its mod.ini says (ROM =) */
     read_ini(m);
     int np = 0;
     char **ips = SDL_GlobDirectory(path, "*.ips", SDL_GLOB_CASEINSENSITIVE, &np);
@@ -127,15 +142,28 @@ int modpack_scan(void)
   }
   SDL_free(names);
   qsort(s_packs, (size_t)s_n, sizeof s_packs[0], by_name);
-  for (int i = 0; i < s_n; i++) s_packs[i].on = place_in(g_cfg.mods_on, s_packs[i].folder) >= 0;
+  for (int i = 0; i < s_n; i++) s_packs[i].on = all_on() || place_in(g_cfg.mods_on, s_packs[i].folder) >= 0;
   return s_n;
 }
 int modpack_count(void) { return s_n; }
 const ModPack *modpack_get(int i) { return i >= 0 && i < s_n ? &s_packs[i] : NULL; }
+bool modpack_fits(int i, int v) { return i >= 0 && i < s_n && v >= 0 && (s_packs[i].roms >> v & 1); }
+static const char *apply_pack(const ModPack *m, uint8_t **rom, uint32_t *size);
+bool modpack_apply_one(int i, uint8_t **rom, uint32_t *size)
+{
+  return i >= 0 && i < s_n && !apply_pack(&s_packs[i], rom, size);
+}
 
 void modpack_set(int i, bool on)
 {
   if (i < 0 || i >= s_n) return;
+  if (all_on()) {                                /* "every one": the list it stands for, then the change */
+    g_cfg.mods_on[0] = 0;
+    for (int k = 0; k < s_n; k++) {
+      size_t o = strlen(g_cfg.mods_on);
+      if (o + strlen(s_packs[k].folder) + 2 < sizeof g_cfg.mods_on) { if (o) strcat(g_cfg.mods_on, ";"); strcat(g_cfg.mods_on, s_packs[k].folder); }
+    }
+  }
   ModPack *m = &s_packs[i];
   char out[sizeof g_cfg.mods_on] = "";
   /* the list without it, then (when on) it at the end */
@@ -298,6 +326,39 @@ static const char *apply_bps(uint8_t **rom, uint32_t *size, const uint8_t *p, si
 
 static int by_file(const void *a, const void *b) { return SDL_strcasecmp(*(char *const *)a, *(char *const *)b); }
 
+/* one mod's patches on the ROM (on a copy: when one fails the ROM stays as
+ * it was); NULL, or what went wrong */
+static const char *apply_pack(const ModPack *m, uint8_t **rom, uint32_t *size)
+{
+  char dir[1400];
+  snprintf(dir, sizeof dir, "%s/%s", modpack_dir(), m->folder);
+  int count = 0;
+  char **files = SDL_GlobDirectory(dir, "*", 0, &count);
+  if (files) qsort(files, (size_t)count, sizeof *files, by_file);
+  const char *why = NULL;
+  /* the mod on a copy: when a patch of it fails the ROM stays as it was */
+  uint32_t sz = *size;
+  uint8_t *copy = malloc(sz ? sz : 1);
+  if (!copy) why = "out of memory";
+  else memcpy(copy, *rom, sz);
+  for (int k = 0; files && k < count && !why; k++) {
+    const char *dot = strrchr(files[k], '.');
+    bool ips = dot && !SDL_strcasecmp(dot, ".ips"), bps = dot && !SDL_strcasecmp(dot, ".bps");
+    if (!ips && !bps) continue;
+    char path[1600];
+    snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+    size_t pn = 0;
+    uint8_t *patch = read_file(path, &pn);
+    if (!patch) { why = "a patch could not be read"; break; }
+    why = ips ? apply_ips(&copy, &sz, patch, pn, m->header ? -512 : 0) : apply_bps(&copy, &sz, patch, pn);
+    free(patch);
+  }
+  if (copy && !why) { free(*rom); *rom = copy; *size = sz; }
+  else free(copy);
+  SDL_free(files);
+  return why;
+}
+
 int modpack_apply(uint8_t **rom, uint32_t *size, char *err, size_t n)
 {
   if (err && n) err[0] = 0;
@@ -305,7 +366,14 @@ int modpack_apply(uint8_t **rom, uint32_t *size, char *err, size_t n)
   if (!g_cfg.mods_on[0]) return 0;
   modpack_scan();
   int done = 0;
-  const char *p = g_cfg.mods_on;
+  char every[sizeof g_cfg.mods_on] = "";
+  if (all_on())
+    for (int k = 0; k < s_n; k++) {
+      size_t o = strlen(every);
+      if (o + strlen(s_packs[k].folder) + 2 < sizeof every) { if (o) strcat(every, ";"); strcat(every, s_packs[k].folder); }
+    }
+  const char *p = all_on() ? every : g_cfg.mods_on;
+  int version = hm_rom_identify(*rom, *size);         /* the ROM the mods go on (before them) */
   while (*p) {
     const char *e = strchr(p, ';');
     char folder[128];
@@ -316,32 +384,9 @@ int modpack_apply(uint8_t **rom, uint32_t *size, char *err, size_t n)
     const ModPack *m = NULL;
     for (int i = 0; i < s_n; i++) if (!strcmp(s_packs[i].folder, folder)) m = &s_packs[i];
     if (!m) continue;                             /* the folder is gone */
-    char dir[1400];
-    snprintf(dir, sizeof dir, "%s/%s", modpack_dir(), folder);
-    int count = 0;
-    char **files = SDL_GlobDirectory(dir, "*", 0, &count);
-    if (files) qsort(files, (size_t)count, sizeof *files, by_file);
-    const char *why = NULL;
-    /* the mod on a copy: when a patch of it fails the ROM stays as it was */
-    uint32_t sz = *size;
-    uint8_t *copy = malloc(sz ? sz : 1);
-    if (!copy) why = "out of memory";
-    else memcpy(copy, *rom, sz);
-    for (int k = 0; files && k < count && !why; k++) {
-      const char *dot = strrchr(files[k], '.');
-      bool ips = dot && !SDL_strcasecmp(dot, ".ips"), bps = dot && !SDL_strcasecmp(dot, ".bps");
-      if (!ips && !bps) continue;
-      char path[1600];
-      snprintf(path, sizeof path, "%s/%s", dir, files[k]);
-      size_t pn = 0;
-      uint8_t *patch = read_file(path, &pn);
-      if (!patch) { why = "a patch could not be read"; break; }
-      why = ips ? apply_ips(&copy, &sz, patch, pn, m->header ? -512 : 0) : apply_bps(&copy, &sz, patch, pn);
-      free(patch);
-    }
-    if (copy && !why) { free(*rom); *rom = copy; *size = sz; }
-    else free(copy);
-    SDL_free(files);
+    /* a mod is made for one version of the ROM (mod.ini ROM =; USA if it
+     * says nothing): on another one its bytes land in the wrong places */
+    const char *why = version >= 0 && !(m->roms >> version & 1) ? "it is not for this ROM" : apply_pack(m, rom, size);
     if (why) {
       if (err && n && !err[0]) snprintf(err, n, "%s: %s", m->name, why);
       SDL_Log("mod %s: %s", m->name, why);

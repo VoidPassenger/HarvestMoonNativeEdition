@@ -229,7 +229,7 @@ uint8_t hm_io_read(uint16_t reg) { return cpu_reg_read(reg); }
 /* ── Start, frames ────────────────────────────────────────────────────── */
 bool native_hw_init(const uint8_t *rom, uint32_t rom_size, uint8_t *sram, uint32_t sram_size)
 {
-  g_rom = rom; s_rom_size = rom_size;
+  g_rom = rom; s_rom_size = rom_size; hm_rom_select(rom, rom_size);   /* USA, or another version (romver.c) */
   g_hm_sram = sram; g_hm_sram_size = sram_size;
   g_snes = calloc(1, sizeof(Snes));
   if (!g_snes) return false;
@@ -357,41 +357,63 @@ static void machine_saveload(MemSli *m)
   apu_saveload(s->apu, &m->sli);
 }
 /* After the machine, the mods' own memory (mods_saveload: the suitors'
- * love, a scene of theirs going on...). A state saved before the mods kept
- * theirs (the machine alone) still loads: the mods are told it carried
- * nothing of theirs (mods_state_loaded). */
+ * love, a scene of theirs going on...), then the crop bag's (what is in
+ * it: without it a state loaded from before an egg went into the bag
+ * gave the egg on the ground and in the bag), then how many of each the
+ * bag's places hold, then the cows fed by hand today. A part comes after the ones
+ * before it, so a state saved before one was kept is the first parts
+ * alone (the machine alone, or without the bag) and still loads: the mods
+ * are told which parts it carried (mods_state_loaded). */
 static void mods_part(MemSli *m) { mods_saveload(&m->sli); }
+static void bag_part(MemSli *m) { mods_bag_saveload(&m->sli); }
+static void bag_counts_part(MemSli *m) { mods_bag_counts_saveload(&m->sli); }   /* how many of each */
+static void feed_part(MemSli *m) { mods_feed_saveload(&m->sli); }   /* the cows fed by hand */
+static void (*const kParts[])(MemSli *) = { machine_saveload, mods_part, bag_part, bag_counts_part, feed_part };
+enum { PARTS = sizeof kParts / sizeof kParts[0] };
 static size_t part_size(void (*part)(MemSli *))
 {
   MemSli m = { { mem_func, NULL }, NULL, 0, 0, false, false };
   part(&m);
   return m.pos;
 }
-size_t native_state_size(void) { return part_size(machine_saveload) + part_size(mods_part); }
-bool native_state_size_ok(size_t size) { return size == native_state_size() || size == part_size(machine_saveload); }
+/* how many parts, from the first, a state of this size holds (0: no count fits) */
+static int state_parts(size_t size)
+{
+  size_t sum = 0;
+  for (int n = 0; n < PARTS; n++) {
+    sum += part_size(kParts[n]);
+    if (size == sum) return n + 1;
+  }
+  return 0;
+}
+size_t native_state_size(void)
+{
+  size_t sum = 0;
+  for (int n = 0; n < PARTS; n++) sum += part_size(kParts[n]);
+  return sum;
+}
+bool native_state_size_ok(size_t size) { return state_parts(size) != 0; }
 bool native_state_save(uint8_t *buf, size_t cap)
 {
   MemSli m = { { mem_func, NULL }, buf, 0, cap, false, false };
-  machine_saveload(&m);
-  mods_part(&m);
+  for (int n = 0; n < PARTS; n++) kParts[n](&m);
   return !m.err;
 }
 bool native_state_load(const uint8_t *buf, size_t size)
 {
-  bool with_mods = size == native_state_size();
-  if (!with_mods && size != part_size(machine_saveload)) return false;
+  int parts = state_parts(size);
+  if (!parts) return false;
   MemSli m = { { mem_func, NULL }, (uint8_t *)buf, 0, size, true, false };
-  machine_saveload(&m);
-  if (with_mods) mods_part(&m);
+  for (int n = 0; n < parts; n++) kParts[n](&m);
   if (m.err) return false;
-  mods_state_loaded(with_mods);
+  mods_state_loaded(parts >= 2, parts >= 3, parts >= 4, parts >= 5);
   return true;
 }
 
 /* A new start (another ROM, a reset): the chips as at power on. */
 void native_hw_reset(const uint8_t *rom, uint32_t rom_size)
 {
-  g_rom = rom; s_rom_size = rom_size;
+  g_rom = rom; s_rom_size = rom_size; hm_rom_select(rom, rom_size);   /* USA, or another version (romver.c) */
   memset(g_ram, 0, sizeof g_ram);
   ppu_reset(g_ppu);
   apu_reset(g_snes->apu);

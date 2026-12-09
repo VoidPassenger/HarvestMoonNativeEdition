@@ -43,6 +43,7 @@
 
 void hm_DivisionUnsigned(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x838082);
   uint16_t dividend = hm_dp_r16(ram, r, DIVIDEND);
   uint16_t divisor = hm_dp_r16(ram, r, DIVISOR);
   r->y = 0;
@@ -87,6 +88,7 @@ void hm_DivisionUnsigned(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_DivisionSigned(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8380D0);
   uint16_t negatives = 0;
   uint16_t dividend = hm_dp_r16(ram, r, DIVIDEND);
   if (dividend & 0x8000) {
@@ -138,6 +140,7 @@ void hm_DivisionSigned(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_MultiplicationUnsigned(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x838067);
   uint8_t a = hm_bus_rd8(ram, (uint32_t)r->db << 16 | MUL_A);
   hm_bus_wr8(ram, WRMPYA, a);                           /* WRMPYA */
   uint8_t b = hm_bus_rd8(ram, (uint32_t)r->db << 16 | MUL_B);
@@ -158,7 +161,7 @@ void hm_MultiplicationUnsigned(uint8_t *ram, HmRegs *r)
 #define RET_23_HIGHA 0x8031
 #define RET_23_HIGHB 0x8050
 
-static uint32_t m_db(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t m_db(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static void m_wr16(uint8_t *ram, const HmRegs *r, uint16_t a, uint16_t v) { hm_bus_wr16(ram, m_db(r, a), v); }
 static uint16_t m_rd16(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd16(ram, m_db(r, a)); }
 static void m_wr8(uint8_t *ram, const HmRegs *r, uint16_t a, uint8_t v) { hm_bus_wr8(ram, m_db(r, a), v); }
@@ -174,6 +177,7 @@ static uint16_t times(uint8_t *ram, HmRegs *r, uint16_t ret)
 
 void hm_Multiply16(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x838000);
   hm_push8(ram, r, r->p);                                     /* PHP */
   uint16_t a = r->a, b = hm_dp_r16(ram, r, MUL_FACTOR);
   m_wr16(ram, r, MUL16_IN, a);

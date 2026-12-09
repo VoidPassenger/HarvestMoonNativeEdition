@@ -42,6 +42,8 @@
 #include "config.h"
 #include "i18n.h"
 #include "ui.h"
+#include "mods.h"
+#include "gamefont.h"
 #include "textbox.h"
 #include "wife.h"
 
@@ -125,8 +127,8 @@ static bool helping_today(void) { return g_hm_wife_until && today() <= g_hm_wife
 static bool slot_is_wife(void)
 {
   if (!g_ram[SLOT]) return false;
-  int bank = g_ram[SLOT + SLOT_SCRIPT_BANK], at = rd16(SLOT + SLOT_SCRIPT);
-  return bank == 0xB5 && at >= 0x8000 && at < 0xA200;
+  uint32_t at = hm_rom_usa((uint32_t)g_ram[SLOT + SLOT_SCRIPT_BANK] << 16 | rd16(SLOT + SLOT_SCRIPT));   /* as in the USA ROM (src/romver.c) */
+  return at >= 0xB58000 && at < 0xB5A200;
 }
 static void slot_picture(uint16_t sprite, bool flip)
 {
@@ -155,8 +157,9 @@ static void spawn(int w, int x, int y)
   wr16(SLOT + SLOT_SPRITE, clothes(w)[0]); wr16(SLOT + SLOT_LAST_SPRITE, clothes(w)[0]);
   wr16(SLOT + SLOT_X, x); wr16(SLOT + SLOT_Y, y);
   wr16(SLOT + SLOT_HOME_X, x); wr16(SLOT + SLOT_HOME_Y, y);
-  wr16(SLOT + SLOT_SCRIPT, kLoop[w]); g_ram[SLOT + SLOT_SCRIPT_BANK] = 0xB5;
-  wr16(SLOT + SLOT_ANIM_TABLE, kFarmTable[w]);
+  uint32_t loop = hm_rom_at(0xB50000u | kLoop[w]);   /* in another version, where it has them (src/romver.c) */
+  wr16(SLOT + SLOT_SCRIPT, (uint16_t)loop); g_ram[SLOT + SLOT_SCRIPT_BANK] = (uint8_t)(loop >> 16);
+  wr16(SLOT + SLOT_ANIM_TABLE, (uint16_t)hm_rom_at(0xB30000u | kFarmTable[w]));
   g_ram[SLOT + SLOT_NUMBER] = 0x13;
   W.spawned = true;
 }
@@ -267,7 +270,7 @@ static void water_now(uint8_t *ram, const HmRegs *regs, int x, int y)
 static int next_trough(void)
 {
   if (W.cow_done >= W.cow_quota || rd16(HM_STORED_GRASS) <= 0) return -1;
-  int bits = rd16(HM_COW_TROUGHS);
+  int bits = rd16(HM_COW_TROUGHS) | mods_hand_fed();   /* fed by hand: fed (mods.c) */
   for (int i = 0; i < 12; i++) {
     const uint8_t *c = &g_ram[HM_COW_DATA + 16 * i];
     if (!(c[0] & 0x08) || c[2] != 0x27) continue;
@@ -537,7 +540,7 @@ static void activity(int w)
   if (shed) { unspawn(); W.task = T_DONE; return; }
   /* her chores, as her farm script puts her */
   W.px = 0x168; W.py = 0x168; place(W.px, W.py);
-  uint32_t tab = 0xB30000u | kFarmTable[w];
+  uint32_t tab = hm_rom_at(0xB30000u | kFarmTable[w]);
   uint16_t sprite = hm_bus_rd16(g_ram, tab + 3u * kFarmEntry[w]);
   uint8_t flip = hm_bus_rd8(g_ram, tab + 3u * kFarmEntry[w] + 2);
   g_ram[SLOT + SLOT_ANIM_ENTRY] = kFarmEntry[w];
@@ -654,7 +657,6 @@ void wife_clean_point(uint8_t *ram, const HmRegs *regs)
 
 /* ── The offer ─────────────────────────────────────────────────────────── */
 bool wife_dialog_wanted(void) { bool b = W.want_dialog; W.want_dialog = false; return b; }
-void wife_dialog_open(void) { W.sel = 0; W.page = 0; W.printer.shown = 0; W.printer.tick = 0; }
 
 static const int kDays[3] = { 1, 3, 7 };
 static int s_ox;                       /* where the 256 columns start (widescreen) */
@@ -665,20 +667,29 @@ static void accept(int days)
   W.planned = false;
 }
 /* Her words are in the game's own text box (textbox.c), in English as the
- * game's. */
+ * game's; in Japanese with the Japanese ROM (japanese.c). */
 static const char *const kAnswer[3] = { "Leave the farm to me,", "darling! I'll do half the", "work every morning." };
 static const char *const kAsk[2] = { "Darling, may I help you", "on the farm?" };
 /* the choices, on the third line: a white arrow before the one chosen */
 static const char *const kOpts[4] = { "1 day", "3 days", "1 week", "No" };
-static int opt_x(int i) { static const int at[4] = { 1, 8, 16, 24 }; return 16 + 8 * at[i]; }
+static int opt_x(int i) { return textbox_choice_x(kOpts, i); }
+static const char *s_answer[3], *s_ask[2];         /* as shown (textbox_lines) */
+static char s_room[3 + 2][TEXTBOX_BYTES];
+
+void wife_dialog_open(void)
+{
+  W.sel = 0; W.page = 0; W.printer.shown = 0; W.printer.tick = 0;
+  textbox_lines(kAnswer, 3, s_answer, s_room);
+  textbox_lines(kAsk, 2, s_ask, s_room + 3);
+}
 
 static int page_letters(void)
 {
   int n = 0;
-  if (W.page == 1) for (int i = 0; i < 3; i++) n += textbox_letters(kAnswer[i]);
+  if (W.page == 1) for (int i = 0; i < 3; i++) n += textbox_letters(s_answer[i]);
   else {
-    for (int i = 0; i < 2; i++) n += textbox_letters(kAsk[i]);
-    for (int i = 0; i < 4; i++) n += textbox_letters(kOpts[i]);
+    for (int i = 0; i < 2; i++) n += textbox_letters(s_ask[i]);
+    for (int i = 0; i < 4; i++) n += textbox_letters(textbox_words(kOpts[i]));
   }
   return n;
 }
@@ -690,7 +701,7 @@ bool wife_dialog_update(const UiInput *in)
   if (in->pressed & (B_UP | B_LEFT)) W.sel = (W.sel + n - 1) % n;
   if (in->pressed & (B_DOWN | B_RIGHT)) W.sel = (W.sel + 1) % n;
   for (int i = 0; i < n; i++) {
-    int x = s_ox + opt_x(i) - 8, wdt = 8 * ((int)strlen(kOpts[i]) + 1);
+    int x = s_ox + opt_x(i) - 8, wdt = gamefont_width(textbox_words(kOpts[i])) + 8;
     if (in->mouse_x >= x && in->mouse_x < x + wdt && in->mouse_y >= 191 && in->mouse_y < 207) {
       if (in->mouse_moved) W.sel = i;
       if (in->click) { W.sel = i; goto chosen; }
@@ -713,12 +724,12 @@ void wife_dialog_draw(uint32_t *dst, int w)
   textbox_frame(ox);
   int left = W.printer.shown;
   if (W.page == 1) {
-    for (int i = 0; i < 3; i++) textbox_line(ox, i, kAnswer[i], &left);
+    for (int i = 0; i < 3; i++) textbox_line(ox, i, s_answer[i], &left);
     return;
   }
-  for (int i = 0; i < 2; i++) textbox_line(ox, i, kAsk[i], &left);
+  for (int i = 0; i < 2; i++) textbox_line(ox, i, s_ask[i], &left);
   for (int i = 0; i < 4; i++) {
-    textbox_text(ox + opt_x(i), 191, kOpts[i], &left);
+    textbox_text(ox + opt_x(i), 191, textbox_words(kOpts[i]), &left);
     if (i == W.sel && W.printer.shown >= page_letters()) {     /* the arrow, once all is printed */
       int ax = ox + opt_x(i) - 7, ay = 191 + 6;
       for (int k = 0; k < 4; k++) ui_vline(ax + k, ay + k, 7 - 2 * k, UI_RGB(0xFFFFFF));

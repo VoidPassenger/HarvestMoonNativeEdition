@@ -458,3 +458,7 @@
   { "OK", "OK" },
   { "Mods", "Mods" },
   { "Zoom", "Zoom" },
+  { "Hand feeding", "Handfütterung" },
+  { " · fed today", " · heute gefüttert" },
+  { " · not fed yet", " · noch nicht gefüttert" },
+  { "Store up to ten matching items in each of nine slots.", "Neun Plätze für jeweils bis zu zehn gleiche Gegenstände." },

@@ -20,7 +20,9 @@
  *   +1C0 the farm map from tile $C0 on, to the end of the slot
  *   (+1B-+2D and +52-+5F: unused. The native build's "one seed at a
  *   time" keeps its seeds in +20 = $5E and +21-+25, its crop bag in
- *   +52-+5A, with +5B = $BA; the wife's help, the last day she helps,
+ *   +52-+5A, with +5B = $BA (how many of each, which the slot has no room
+ *   for, in g_hm_bag_diary with the slot's checksum: <rom>.bag); the
+ *   wife's help, the last day she helps,
  *   in +5C-+5D, with +5E = $A7. Its suitors: each one's love / 4 in
  *   +1B-+1F, their heart events in +2C, the wedding in +2D, with +5F = $5D.)
  *
@@ -134,7 +136,7 @@
 #define SAVE_COW_RECORDS    0x100  /* the 12 cows' records */
 #define SAVE_FARM_MAP       0x1C0  /* the farm map from tile $C0 on */
 
-static uint32_t db_addr(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_addr(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static void push16(uint8_t *ram, HmRegs *r, uint16_t v)
 {
   hm_push8(ram, r, (uint8_t)(v >> 8));
@@ -282,6 +284,7 @@ static const Field FIELDS[] = {
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83B68E);
   uint16_t slot = r->a;
   push16(ram, r, slot);                               /* PHA (PLA; PHA again) */
   point_at_slot(ram, r, slot);
@@ -298,6 +301,9 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
   if (g_hm_bag_on) {                                  /* the native build's crop bag */
     for (uint16_t i = 0; i < 9; i++) sram_w8(ram, r, (uint16_t)(BAG_AT + i), g_hm_bag[i]);
     sram_w8(ram, r, BAG_AT + 9, BAG_MARK);
+    uint8_t *kept = g_hm_bag_diary[slot ? 1 : 0];     /* and how many of each, outside the slot */
+    memcpy(kept, g_hm_bag, 9);
+    for (int i = 0; i < 9; i++) kept[9 + i] = g_hm_bag[i] ? g_hm_bag_n[i] : 0;
   }
   if (g_hm_goddess_on) {                              /* the native build's goddess */
     sram_w8(ram, r, GODDESS_AT, (uint8_t)g_hm_goddess_hearts);
@@ -331,6 +337,10 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
   for (uint16_t y = 0; y < 0x1000; y += 2) sum = (uint16_t)(sum + sram16(ram, r, y));
   hm_dp_w16(ram, r, WORK_SUM, sum);
   sram_w16(ram, r, SAVE_CHECKSUM, sum);
+  if (g_hm_bag_on) {                                  /* the bag's counts belong to this very save */
+    g_hm_bag_diary[slot ? 1 : 0][18] = (uint8_t)sum;
+    g_hm_bag_diary[slot ? 1 : 0][19] = (uint8_t)(sum >> 8);
+  }
 
   slot = pull16(ram, r);                              /* PLA; STA $7E */
   hm_dp_w16(ram, r, WORK_SUM, slot);
@@ -354,6 +364,7 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_LoadGameSlotResume(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83BA45);
   uint16_t slot = r->a;
   push16(ram, r, slot); pull16(ram, r);               /* PHA ... PLA */
   uint16_t a = point_at_slot(ram, r, slot);
@@ -438,6 +449,7 @@ static void clear_slot(uint8_t *ram, HmRegs *r, uint16_t *a)
 
 void hm_CheckSRAMIntegrity(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83BAD4);
   hm_bus_wr8(ram, db_addr(r, SAVE_SLOT), 0);
   uint16_t a = (uint16_t)(hm_rd16(ram, HM_FLAGS_60) & 0xF7FF);
   hm_wr16(ram, HM_FLAGS_60, a);
@@ -482,6 +494,7 @@ void hm_CheckSRAMIntegrity(uint8_t *ram, HmRegs *r)
 
 void hm_LoadGameSlot(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83B2B1);
   uint16_t slot = r->a;
   push16(ram, r, slot); pull16(ram, r);               /* PHA ... PLA */
   r->a = point_at_slot(ram, r, slot);
@@ -520,6 +533,11 @@ void hm_LoadGameSlot(uint8_t *ram, HmRegs *r)
     bool marked = hm_bus_rd8(ram, hm_dp_long(ram, r, SLOT_PTR, BAG_AT + 9)) == BAG_MARK;
     for (uint16_t i = 0; i < 9; i++)
       g_hm_bag[i] = marked ? hm_bus_rd8(ram, hm_dp_long(ram, r, SLOT_PTR, (uint16_t)(BAG_AT + i))) : 0;
+    /* how many of each: kept outside the slot, taken only if it was kept
+     * with this very save (its items and checksum; else one of each) */
+    const uint8_t *kept = g_hm_bag_diary[slot ? 1 : 0];
+    bool same = !memcmp(kept, g_hm_bag, 9) && (kept[18] | kept[19] << 8) == sram16(ram, r, SAVE_CHECKSUM);
+    for (int i = 0; i < 9; i++) g_hm_bag_n[i] = !g_hm_bag[i] ? 0 : same && kept[9 + i] ? kept[9 + i] : 1;
   }
   if (g_hm_goddess_on) {                              /* the native build's goddess */
 #define GB(k) hm_bus_rd8(ram, hm_dp_long(ram, r, SLOT_PTR, (uint16_t)(GODDESS_AT + (k))))
@@ -605,8 +623,10 @@ static uint16_t new_game_value(uint16_t at)
 
 void hm_NewGameSetup(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83A9BE);
   memset(g_hm_seeds_used, 0, sizeof g_hm_seeds_used);  /* the native build's seeds */
   memset(g_hm_bag, 0, sizeof g_hm_bag);                 /* and crop bag */
+  memset(g_hm_bag_n, 0, sizeof g_hm_bag_n);
   g_hm_wife_until = 0;                                  /* and the wife's help */
   g_hm_goddess_hearts = g_hm_goddess_day = 0; g_hm_goddess_flags = 0;   /* and the goddess */
   memset(g_hm_suitor, 0, sizeof g_hm_suitor); g_hm_suitor_events = g_hm_suitor_wed = 0;   /* and the suitors */

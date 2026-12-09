@@ -40,7 +40,7 @@ static uint8_t *unpack(const void *data, size_t size, uint32_t *out)
     rom = malloc(n);
     if (!rom) break;
     if (mz_zip_reader_extract_to_mem(&zip, i, rom, n, 0) && strip_header(rom, &n) &&
-        !memcmp(rom + 0x7fc0, "HARVEST MOON", 12)) {
+        (!memcmp(rom + 0x7fc0, "HARVEST MOON", 12) || mz_crc32(0,rom,n)==0xD10C3CFAu)) {
       *out = (uint32_t)n;
       break;
     }

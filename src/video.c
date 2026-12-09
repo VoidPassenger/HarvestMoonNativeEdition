@@ -85,29 +85,29 @@
 #define COPY_SIZE       6
 
 /* ROM */
-#define ZERO_WORD       0x808424  /* $0000 */
-#define OFF_SCREEN      0x808426  /* $00F0 */
-#define LAYER_SIZES     0x80AA68  /* by HM_MAP_WIDTH: MAP_ROW_LENGTH */
-#define LAYER_SIZES_2   0x80AA72  /* by HM_MAP_WIDTH: CAMERA_IN_ROW */
-#define BLOCK_TILES     0x82E666  /* DrawTileBlock3x2's tiles */
-#define BLOCK_PLACES    0x82E73E  /* DrawTileBlock3x2: per block, its VRAM address */
-#define BAR_VRAM_AT     0x82EB49  /* DrawScreenBar: the address */
-#define BAR_TILE_AT     0x82EB4B  /*   the first tile */
-#define BAR_COLUMNS_AT  0x82EB55  /* DrawScreenBar: the columns */
-#define BARS_VRAM       0x82F258  /* DrawScreenBars: per bar, the address, */
-#define BARS_TILE       0x82F268  /*   the first tile, */
-#define SAVE_LINES      0x82F278  /* DrawSaveFileLine: per line, 4 positions */
-#define BARS_COLUMNS    0x82F288  /* DrawScreenBars: per bar, the columns */
-#define YEAR_SUFFIXES   0x82F298  /* 4 bytes per year: two letters */
-#define BOX_TILEMAP     0xA5CB05  /* the text box's tilemap (packed) */
-#define BLANK_LETTERS   0x9CBBA3  /* the box's letter tiles, blank */
+#define ZERO_WORD       HM_ROM(0x808424)  /* $0000 */
+#define OFF_SCREEN      HM_ROM(0x808426)  /* $00F0 */
+#define LAYER_SIZES     HM_ROM(0x80AA68)  /* by HM_MAP_WIDTH: MAP_ROW_LENGTH */
+#define LAYER_SIZES_2   HM_ROM(0x80AA72)  /* by HM_MAP_WIDTH: CAMERA_IN_ROW */
+#define BLOCK_TILES     HM_ROM(0x82E666)  /* DrawTileBlock3x2's tiles */
+#define BLOCK_PLACES    HM_ROM(0x82E73E)  /* DrawTileBlock3x2: per block, its VRAM address */
+#define BAR_VRAM_AT     HM_ROM(0x82EB49)  /* DrawScreenBar: the address */
+#define BAR_TILE_AT     HM_ROM(0x82EB4B)  /*   the first tile */
+#define BAR_COLUMNS_AT  HM_ROM(0x82EB55)  /* DrawScreenBar: the columns */
+#define BARS_VRAM       HM_ROM(0x82F258)  /* DrawScreenBars: per bar, the address, */
+#define BARS_TILE       HM_ROM(0x82F268)  /*   the first tile, */
+#define SAVE_LINES      HM_ROM(0x82F278)  /* DrawSaveFileLine: per line, 4 positions */
+#define BARS_COLUMNS    HM_ROM(0x82F288)  /* DrawScreenBars: per bar, the columns */
+#define YEAR_SUFFIXES   HM_ROM(0x82F298)  /* 4 bytes per year: two letters */
+#define BOX_TILEMAP     HM_ROM(0xA5CB05)  /* the text box's tilemap (packed) */
+#define BLANK_LETTERS   HM_ROM(0x9CBBA3)  /* the box's letter tiles, blank */
 
 /* VRAM (word addresses) */
 #define VRAM_LETTERS    0x5000    /* the text box's letters */
 #define VRAM_SHORT      0x7000    /* a layer picture here (maps below $5B) skips rows */
 #define VRAM_BOX_MAP    0x7800    /* the text box's tilemap */
 
-static uint32_t db(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static void set_a8(HmRegs *r, uint8_t v) { r->a = (uint16_t)((r->a & 0xFF00) | v); }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -123,6 +123,7 @@ static void set_a8(HmRegs *r, uint8_t v) { r->a = (uint16_t)((r->a & 0xFF00) | v
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_StartProgrammedDMA(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808AF0);
   for (uint8_t ch = 0; ch < 8; ch++) {
     /* $28 is read again for each channel: a copy into WRAM ($2180) can
      * change it */
@@ -172,18 +173,21 @@ static void set_inidisp(uint8_t *ram, HmRegs *r, uint8_t v)
 
 void hm_ForceBlank(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808E0F);
   php(ram, r);
   set_inidisp(ram, r, (uint8_t)(*hm_dp(ram, r, INIDISP_COPY) | 0x80));
   plp(ram, r);
 }
 void hm_ResetForceBlank(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808E1E);
   php(ram, r);
   set_inidisp(ram, r, (uint8_t)(*hm_dp(ram, r, INIDISP_COPY) & 0x0F));
   plp(ram, r);
 }
 void hm_SetBrightness(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808E2D);
   php(ram, r);
   uint8_t bright = (uint8_t)(r->a & 0x0F);
   if (!bright) bright = 0x80;
@@ -193,6 +197,7 @@ void hm_SetBrightness(uint8_t *ram, HmRegs *r)
 }
 void hm_InitializeScreenStatusVars(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808C4C);
   php(ram, r);
   *hm_dp(ram, r, INIDISP_COPY) = 0;
   plp(ram, r);
@@ -218,7 +223,7 @@ typedef struct Preset { uint16_t table, copy; uint8_t reg; } Preset;
 
 static void preset(uint8_t *ram, HmRegs *r, const Preset *p)
 {
-  uint8_t v = hm_bus_rd8(ram, 0x800000u | (uint16_t)(p->table + r->x));
+  uint8_t v = hm_bus_rd8(ram, hm_rom_at(0x800000u | (uint16_t)(p->table + r->x)));   /* (src/romver.c) */
   set_a8(r, v);
   hm_bus_wr8(ram, 0x800000u | p->copy, v);
   hm_bus_wr8(ram, INIDISP | p->reg, v);                    /* $21xx */
@@ -226,6 +231,7 @@ static void preset(uint8_t *ram, HmRegs *r, const Preset *p)
 
 void hm_ManageGraphicPresets(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808C59);
   static const Preset bg_sc[] = {                          /* BG1SC-BG4SC */
     { 0x8B5A, 0x19BA, 0x07 }, { 0x8B65, 0x19BB, 0x08 }, { 0x8B70, 0x19BC, 0x09 }, { 0x8B7B, 0x19BD, 0x0A } };
   static const Preset nba[] = { { 0x8B86, 0x19BE, 0x0B }, { 0x8B91, 0x19BF, 0x0C } };   /* BG12NBA, BG34NBA */
@@ -316,6 +322,7 @@ static void blank_no_interrupts(uint8_t *ram, HmRegs *r)
 
 void hm_ZeroesVRAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808846);
   blank_no_interrupts(ram, r);
   wr8(ram, r, VMAIN, 0x80);
   wr16(ram, r, VMADDL, 0);
@@ -323,18 +330,21 @@ void hm_ZeroesVRAM(uint8_t *ram, HmRegs *r)
 }
 void hm_ZeroesOAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808887);
   blank_no_interrupts(ram, r);
   wr16(ram, r, OAMADDL, 0);
   dma_go(ram, r, 0, 0x09, BBAD_OAM, ZERO_WORD, 0x043F);
 }
 void hm_ZeroesCGRAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808980);
   blank_no_interrupts(ram, r);
   wr16(ram, r, CGADD, 0);
   dma_go(ram, r, 0, 0x09, BBAD_CGDATA, ZERO_WORD, 0x03FF);
 }
 void hm_ZeroesPartialVRAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8089BC);
   wr16(ram, r, VMADDL, r->a);
   blank_no_interrupts(ram, r);
   wr8(ram, r, VMAIN, 0x80);
@@ -342,6 +352,7 @@ void hm_ZeroesPartialVRAM(uint8_t *ram, HmRegs *r)
 }
 void hm_UnusedHideSprites(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8088C3);
   wr16(ram, r, OAMADDL, 0);
   dma_go(ram, r, 0, 0x08, BBAD_OAM, OFF_SCREEN, 0x0200);
   wr16(ram, r, OAMADDL, 0x0100);
@@ -378,6 +389,7 @@ void hm_UnusedHideSprites(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_StartLastPreparedDMA(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808AB2);
   uint8_t ch = *hm_dp(ram, r, DMA_CHANNEL);
   set_a8(r, ch);
   hm_push8(ram, r, ch);                                            /* PHA */
@@ -419,6 +431,7 @@ static uint16_t pull16(uint8_t *ram, HmRegs *r) { uint8_t lo = hm_pull8(ram, r);
 
 void hm_CopyMapPictureToVRAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x80AA38);
   uint16_t x = r->x, y = r->y;
   push16(ram, r, x);
   push16(ram, r, y);
@@ -445,6 +458,7 @@ void hm_CopyMapPictureToVRAM(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_CopySpritePiecesToVRAM(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x858E57);
   wr8(ram, r, VMAIN, 0x80);
   wr8(ram, r, DMAP0, 0x01);
   wr8(ram, r, BBAD0, BBAD_VRAM);
@@ -494,6 +508,7 @@ static void jsr(uint8_t *ram, HmRegs *r, uint16_t at, void (*fn)(uint8_t *, HmRe
 
 void hm_UpdateGraphics(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8086B1);
   php(ram, r);
   set_a8(r, *hm_dp(ram, r, NMI_STATUS));
   if (!*hm_dp(ram, r, NMI_STATUS)) {
@@ -544,6 +559,7 @@ static void vram_copy(uint8_t *ram, HmRegs *r, uint32_t src, uint16_t vram, uint
 
 void hm_LoadDialogueBox(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8392BB);
   hm_dp_w16(ram, r, SOURCE, (uint16_t)BOX_TILEMAP);
   hm_dp_w16(ram, r, UNPACK_TO, (uint16_t)DECOMP_BUFFER);
   *hm_dp(ram, r, SOURCE_BANK) = (uint8_t)(BOX_TILEMAP >> 16);
@@ -566,6 +582,7 @@ void hm_LoadDialogueBox(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_DrawTileBlock3x2(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82E5E7);
   r->x = (uint16_t)(r->a << 1);
   hm_dp_w16(ram, r, BLOCK_VRAM, hm_bus_rd16(ram, BLOCK_PLACES + r->x));
   hm_dp_w16(ram, r, BLOCK_ROW, 0);
@@ -612,6 +629,7 @@ void hm_DrawTileBlock3x2(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_DrawNameEntryBlanks(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82EA80);
   hm_dp_w16(ram, r, BLANK_AT, hm_bus_rd16(ram, NAME_LETTER_AT));
   for (uint16_t i = 0; i < 4; i++) {
     push16(ram, r, i);                                     /* PHX */
@@ -669,6 +687,7 @@ static void bar_column(uint8_t *ram, HmRegs *r, const uint16_t at[3])
 
 void hm_DrawScreenBar(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82EAB4);
   static const uint16_t at[3] = { 0xEAF3, 0xEB1E, 0xEB22 };
   bar_start(ram, r, hm_bus_rd16(ram, BAR_TILE_AT), hm_bus_rd16(ram, BAR_VRAM_AT));
   uint16_t columns = hm_bus_rd16(ram, BAR_COLUMNS_AT);
@@ -686,6 +705,7 @@ void hm_DrawScreenBar(uint8_t *ram, HmRegs *r)
 
 void hm_DrawScreenBars(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82E742);
   static const uint16_t at[3] = { 0xE787, 0xE7B2, 0xE7B6 };
   for (uint16_t x = 0; x != 0x10; x += 2) {
     bar_start(ram, r, hm_bus_rd16(ram, BARS_TILE + x), hm_bus_rd16(ram, BARS_VRAM + x));
@@ -719,6 +739,11 @@ void hm_DrawScreenBars(uint8_t *ram, HmRegs *r)
  * Every letter or digit is sent at once (StartProgrammedDMA).
  * Leftovers: those of the last StartProgrammedDMA; the stack keeps the
  * pushed entry offsets.
+ * The Japanese version's ($82:E1FE there) is the same up to the empty slot;
+ * then, at the entry's positions: the name's 4 letters, wide (DrawLetter
+ * with X = 1, 16 pixels apart); the year, one digit with no suffix; the
+ * season's one code ($08B1, LoadDateNames), wide; the day's two digits.
+ * Its stack is left as it was.
  * ───────────────────────────────────────────────────────────────────────── */
 static void letter_now(uint8_t *ram, HmRegs *r, uint16_t letter, uint16_t at)
 {
@@ -743,9 +768,58 @@ static void digit_now(uint8_t *ram, HmRegs *r, uint8_t which, uint16_t at)
   jsl(ram, r, at, 0x83, hm_PrintDigit);
   jsl(ram, r, (uint16_t)(at + 4), 0x80, hm_StartProgrammedDMA);
 }
+/* A wide letter (the Japanese version's), sent at once */
+static void wide_letter_now(uint8_t *ram, HmRegs *r, uint16_t letter, uint16_t at)
+{
+  r->a = letter;
+  r->x = 1;
+  jsl(ram, r, at, 0x83, hm_DrawLetter);
+  jsl(ram, r, (uint16_t)(at + 4), 0x80, hm_StartProgrammedDMA);
+}
+/* The Japanese version's line, from the entry's offset on (the addresses
+ * are its own) */
+static void save_line_japan(uint8_t *ram, HmRegs *r, uint16_t entry)
+{
+  push16(ram, r, entry);                                   /* PHX */
+  hm_dp_w16(ram, r, NAME_AT, hm_bus_rd16(ram, SAVE_LINES + entry));
+  for (uint16_t i = 0; i < 4; i++) {                       /* the name */
+    push16(ram, r, i);
+    hm_bus_wr16(ram, TEXT_AT, hm_dp_r16(ram, r, NAME_AT));
+    wide_letter_now(ram, r, hm_bus_rd8(ram, db(r, (uint16_t)(HM_PLAYER_NAME + i))), 0xE235);
+    hm_dp_w16(ram, r, NAME_AT, (uint16_t)(hm_dp_r16(ram, r, NAME_AT) + 16));
+    pull16(ram, r);
+  }
+  for (int part = 0; part < 3; part++) {                   /* PLX; INX; INX; PHX */
+    pull16(ram, r);
+    entry = (uint16_t)(entry + 2);
+    push16(ram, r, entry);
+    hm_bus_wr16(ram, TEXT_AT, hm_bus_rd16(ram, SAVE_LINES + entry));
+    if (part == 0) {                                       /* the year */
+      wr8(ram, r, HM_PRINT_NUMBER, (uint8_t)(hm_bus_rd8(ram, WRAM_LONG(HM_YEAR)) + 1));
+      wr16(ram, r, HM_PRINT_NUMBER + 1, 0);
+      digit_now(ram, r, 0, 0xE27A);
+      jsl(ram, r, 0xE284, 0x82, hm_LoadDateNames);
+    } else if (part == 1) {                                /* the season */
+      wide_letter_now(ram, r, rd16_db(ram, r, HM_JP_SEASON_TEXT), 0xE29C);
+    } else {                                               /* the day: tens */
+      wr8(ram, r, HM_PRINT_NUMBER, hm_bus_rd8(ram, WRAM_LONG(HM_DAY)));
+      wr16(ram, r, HM_PRINT_NUMBER + 1, 0);
+      digit_now(ram, r, 1, 0xE2CF);
+    }
+  }
+  pull16(ram, r);                                          /* PLX: and units */
+  uint32_t at8 = (uint32_t)hm_bus_rd16(ram, SAVE_LINES + entry) + 8;
+  r->c = at8 > 0xFFFF;
+  hm_bus_wr16(ram, TEXT_AT, (uint16_t)at8);
+  r->a = (uint16_t)(at8 & 0xFF00);                         /* SEP; LDA #0 */
+  wr8(ram, r, HM_PRINT_LEFT, 0);
+  jsl(ram, r, 0xE2ED, 0x83, hm_PrintDigit);
+  jsl(ram, r, 0xE2F1, 0x80, hm_StartProgrammedDMA);
+}
 
 void hm_DrawSaveFileLine(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82E405);
   uint16_t a = r->a, y = r->y;
   push16(ram, r, a);                                       /* PHA; PHY */
   push16(ram, r, y);
@@ -754,6 +828,7 @@ void hm_DrawSaveFileLine(uint8_t *ram, HmRegs *r)
   r->a = pull16(ram, r);
   r->c = r->x >= 0;                                        /* CPX #0 */
   if (r->x == 0) { hm_DrawTileBlock3x2(ram, r); return; }        /* JML: an empty slot */
+  if (hm_japanese()) { save_line_japan(ram, r, (uint16_t)(r->a << 3)); return; }
 
   uint16_t entry = (uint16_t)(r->a << 3);
   push16(ram, r, entry);                                   /* PHX */
@@ -882,6 +957,7 @@ static void walk_camera(uint8_t *ram, HmRegs *r, uint8_t at, uint16_t target, ui
 
 void hm_BackgroundsManager(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x80A7C6);
   uint8_t map = *hm_dp(ram, r, HM_MAP_ID);
   r->x = (uint16_t)(map << 1);                             /* ASL; TAX */
   r->c = 0;

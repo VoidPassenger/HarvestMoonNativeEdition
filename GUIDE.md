@@ -382,7 +382,7 @@ whose count included it (56.14 % → 56.10 %).
 | `src/reset.c` | the power-on |
 | `native/main.c` | the native build: the window, the pads, the sound, the order of the routines |
 | `native/hw.c` | the native build: the console's chips around the C (memory map, registers, save states) |
-| `native/launcher.c` | the launcher: the ROM the first time, options, controls and gamepads, improvements, states |
+| `native/launcher.c` | the launcher: the ROM (by itself the first time, then Change ROM), options, controls and gamepads, improvements, states |
 | `native/mods.c` | the recompilation's improvements: cheats, fast text, long days, OPTIONS on the title, widescreen, endless game |
 | `native/pause.c` | the Harvest Moon 64-style pause menu |
 | `native/ui.c`, `native/i18n.c`, `native/config.c` | drawing the menus, the Spanish / English / Italian text, `config.ini` and `keybinds.ini` |
@@ -1990,7 +1990,7 @@ With every routine rewritten, the game runs without the recompiled code
   recompilation at the same points of the title screen (the start of each
   stage), the whole WRAM matches except the random numbers, the bytes they
   decide and the stack.
-- **Around the game.** `launcher.c` (the ROM the first time, Options, Controls,
+- **Around the game.** `launcher.c` (Change ROM, Options, Controls,
   Improvements, Save states) and `pause.c` (the pause menu) are drawn on a
   256x224 canvas (`ui.c`) and run inside `g_hm_frame_hook`: the game stands
   still at a frame's end while the sound chip goes on playing. `mods.c` is
@@ -2004,10 +2004,16 @@ With every routine rewritten, the game runs without the recompiled code
   about to call `hm_GameLoop`) no routine is half done, only the WRAM, the
   registers and the chips: save states are made there (`hw.c`,
   `native_state_save`) and loaded back with a `longjmp` from anywhere (a
-  frame inside a wait, the launcher). The endless game uses the same: it
-  keeps the machine on the evening of Summer 29, Year 3, lets the ending
-  play, and goes back there with `$0973 = 2` (on to the next day, as when
-  sleeping) and the ending's date check off once.
+  frame inside a wait, the launcher). A state is the machine, then the
+  improvements' own memory (`mods_saveload`: the suitors, the Goddess, the
+  wife's days), the crop bag's (`mods_bag_saveload`) and how many of each
+  its places hold (`mods_bag_counts_saveload`), then the cows fed by
+  hand today (`mods_feed_saveload`); one saved before
+  a part was kept holds the first parts alone, and still loads. The
+  endless game uses the same: it keeps the machine on the evening of
+  Summer 29, Year 3, lets the ending play, and goes back there with
+  `$0973 = 2` (on to the next day, as when sleeping) and the ending's
+  date check off once.
 
 ---
 

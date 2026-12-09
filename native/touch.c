@@ -80,7 +80,7 @@ static bool choice_pad(void)
 static bool show_bag(void)
 {
   uint8_t items[9];
-  return g_cfg.crop_bag && mods_bag_items(items)>0;
+  return g_cfg.crop_bag && mods_bag_items(items,NULL)>0;
 }
 
 static int control_size(int i)

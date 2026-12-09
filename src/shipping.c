@@ -26,7 +26,7 @@
 #define SCENE_RUNNING   0x0400    /* HM_FLAGS_5A bit 10: the shipping scene is running */
 #define SCENE_DONE      0x0800    /* HM_FLAGS_5A bit 11: its script says to show the text */
 
-static uint32_t db_(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static void jsl(uint8_t *ram, HmRegs *r, uint16_t ret, uint8_t bank, void (*fn)(uint8_t *, HmRegs *))
 {
   hm_jsl(ram, r, ret, bank);
@@ -37,6 +37,7 @@ static void set_a8(HmRegs *r, uint8_t v) { r->a = (uint16_t)((r->a & 0xFF00) | v
 
 void hm_ShippingSceneDialogue(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x828165);
   r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & SCENE_DONE);
   if (!r->a) return;
   r->a = (uint16_t)(hm_dp_r16(ram, r, HM_GAME_STATE) & 0x0040);
@@ -60,6 +61,7 @@ void hm_ShippingSceneDialogue(uint8_t *ram, HmRegs *r)
 
 void hm_ShippingScene(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x828131);
   uint8_t hour = hm_bus_rd8(ram, WRAM_LONG(HM_HOUR));
   set_a8(r, hour);
   r->c = hour >= 17;

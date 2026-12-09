@@ -92,6 +92,63 @@ static inline uint16_t hm_dp_r16(uint8_t *ram, const HmRegs *r, unsigned off)
  * game is saved (g_hm_sram below). */
 extern const uint8_t *g_rom;
 
+/* ── Other versions of the ROM (romver.c) ──────────────────────────────────
+ * The rewrites follow Harvest Moon (USA): the addresses written in them are
+ * that ROM's. Another version has the same data, but parts of it moved (its
+ * code is a little longer or shorter here and there, and the tables that live
+ * between the code move with it). hm_rom_select looks at the loaded ROM;
+ * then hm_rom_at turns an address of the USA ROM into the address of the same
+ * data in the loaded one, and hm_rom_usa does the opposite (for the words in
+ * the ROM that are addresses of routines, which the rewrites know by their
+ * USA address). With the USA ROM, or anything that is not ROM, both give the
+ * address back as it is. Only what the rewrites take from their own code needs
+ * it: a pointer read from the ROM already points into the loaded ROM. */
+typedef struct HmRomShift { uint32_t from; int32_t add; } HmRomShift;
+enum { HM_ROM_USA, HM_ROM_EUROPE, HM_ROM_JAPAN };
+extern int g_hm_rom_version;
+extern const HmRomShift *g_hm_rom_to, *g_hm_rom_back;
+extern unsigned g_hm_rom_to_n, g_hm_rom_back_n;
+int hm_rom_select(const uint8_t *rom, uint32_t size);   /* HM_ROM_USA when it is not one it knows */
+int hm_rom_identify(const uint8_t *rom, uint32_t size); /* the same, without choosing it; -1 when it is not one it knows */
+const char *hm_rom_name(int version);
+uint32_t hm_rom_shift(const HmRomShift *t, unsigned n, uint32_t addr);
+static inline uint32_t hm_rom_at(uint32_t usa)
+{
+  return g_hm_rom_to ? hm_rom_shift(g_hm_rom_to, g_hm_rom_to_n, usa) : usa;
+}
+static inline uint32_t hm_rom_usa(uint32_t addr)
+{
+  return g_hm_rom_back ? hm_rom_shift(g_hm_rom_back, g_hm_rom_back_n, addr) : addr;
+}
+#define HM_ROM(usa) hm_rom_at(usa)
+/* The Japanese version's code differs from the USA one's in a few places,
+ * each checked where it is (text.c: its letters are one or two tiles wide,
+ * the USA one's always one). */
+static inline bool hm_japanese(void) { return g_hm_rom_version == HM_ROM_JAPAN; }
+static inline bool hm_wide_letters(void) { return hm_japanese(); }
+/* Its RAM is laid out a little differently too: the date's names take 20
+ * bytes ($08A1-$08B4) where the USA ones take 52 ($08A1-$08D4), so what
+ * follows them, up to the copies of the screen registers ($19EA), sits 32
+ * bytes lower. The rewrites keep the USA layout: an address the Japanese
+ * ROM's data names (an event script's operand, the text's tables of numbers
+ * and names) goes through hm_ram_usa first. */
+static inline uint32_t hm_ram_usa(uint32_t addr)
+{
+  uint8_t bank = (uint8_t)(addr >> 16);
+  uint16_t at = (uint16_t)addr;
+  if (hm_japanese() && (bank == 0x7E || (bank & 0x7F) < 0x40) && at >= 0x08B5 && at < 0x19CB)
+    return addr + 0x20;
+  return addr;
+}
+/* The same for a place named by its USA file offset (LoROM: $80:8000 is 0),
+ * as the native code reads g_rom: the same data's file offset in the
+ * loaded ROM. */
+static inline uint32_t hm_rom_file(uint32_t usa_off)
+{
+  uint32_t a = hm_rom_at(0x800000 | (usa_off >> 15) << 16 | 0x8000 | (usa_off & 0x7FFF));
+  return ((a >> 16) & 0x3F) << 15 | (a & 0x7FFF);
+}
+
 /* The DMA registers $4300-$437F, while the checker runs a rewrite: a copy
  * of them taken before the call (the checker compares it with the real
  * ones afterwards). NULL otherwise. */
@@ -300,14 +357,23 @@ void hm_road_script_move(uint8_t *ram,HmRegs *r);
 int hm_road_script_offset(int object,int x);
 void hm_reset_dog_display(void);
 extern int g_hm_single_seed;
-/* g_hm_bag_on: the crop bag (native/mods.c) is on: its items (g_hm_bag,
- * item ids, 0 = empty) are kept in the saved game's unused bytes +52 to
- * +5B by SaveGameSlot / LoadGameSlot; g_hm_bag_take: the next PutItemDown
- * (picking up) takes the item out of the bag: nothing is left on the map
- * and no sound (it clears it). */
+/* g_hm_bag_on: the crop bag (native/mods.c) is on: its places (g_hm_bag,
+ * item ids, 0 = empty; g_hm_bag_n, how many of it, 1 to 10) are kept by
+ * SaveGameSlot / LoadGameSlot: the items in the saved game's unused bytes
+ * +52 to +5B, and, as the slot has no more room, the items and how many
+ * of each in g_hm_bag_diary[slot]: the 9 items, the 9 counts and the
+ * slot's checksum (native/main.c keeps it in <rom>.bag; the counts are
+ * taken back only if its items and checksum are the slot's). A count
+ * of 0 with an item (a bag from before) is one. g_hm_bag_take: the next
+ * PutItemDown (picking up) takes the item out of the bag: nothing is left
+ * on the map and no sound (it clears it). */
 extern int g_hm_bag_on, g_hm_bag_take;
-extern uint8_t g_hm_bag[9];
+extern uint8_t g_hm_bag[9], g_hm_bag_n[9];
+extern uint8_t g_hm_bag_diary[2][20];
 extern uint8_t g_hm_seeds_used[5];
+/* one seed at a time, after a mod's code sowed (or not) the tile in front: the
+ * seed counted, the bag and the stamina at the 9th (src/toolused.c) */
+void hm_SowOneDone(uint8_t *ram, HmRegs *r, uint16_t bag, uint16_t ret_stamina, bool sown);
 /* g_hm_wife_on: the wife's help (native/wife.c) is on; g_hm_wife_until:
  * the last day she helps (year x 120 + season x 30 + day; 0 none), kept in
  * the saved game's +5C-+5E by SaveGameSlot / LoadGameSlot */
@@ -356,6 +422,11 @@ extern void (*g_hm_slot_picture)(uint8_t *ram, uint32_t slot);
  * not know about (the goddess's children, native/goddess.c). Off: the game
  * as it is. */
 extern void (*g_hm_night_wife)(uint8_t *ram, bool done);
+/* g_hm_night_cows: when set, called by NightReset (day.c) just before
+ * CowFeedingAndStatus (done = false) and just after it (done = true), so
+ * the host can have the night's meal count cows fed another way (by hand,
+ * native/mods.c) as fed from their troughs. Off: the game as it is. */
+extern void (*g_hm_night_cows)(uint8_t *ram, bool done);
 /* g_hm_map_events: when set, called by StartMapEvents (mapevents.c) just
  * before the routine of the map being entered (done = false) and just after
  * it (done = true), so the host can have the game place someone it does
@@ -363,6 +434,23 @@ extern void (*g_hm_night_wife)(uint8_t *ram, bool done);
  * native/suitors.c). Off: the game as it is. */
 extern void (*g_hm_map_events)(uint8_t *ram, bool done);
 extern uint16_t (*g_hm_year_suffix)(uint16_t x, uint16_t rom_value);
+/* Code mods (native/romcode.c): a mod's patch may change the game's 65816
+ * code, which the rewrites here do not run. When the mods the player
+ * turned on change a routine's code, its bit is set in g_hm_rom_dirty
+ * (by ROM offset of its address) and HM_ROM_ENTRY, at the top of each
+ * routine, runs the ROM's code in an interpreter instead of the C:
+ * hm_rom_run takes the registers from r, runs until the routine returns
+ * and puts them back. NULL (no mod, or mods that change only data): the
+ * C runs as always. The checking build never sets it. */
+extern const uint8_t *g_hm_rom_dirty;
+void hm_rom_run(uint8_t *ram, HmRegs *r, uint32_t pc24);
+static inline int hm_rom_is_dirty(uint32_t pc24)
+{
+  uint32_t o = (pc24 >> 16 & 0x3F) << 15 | (pc24 & 0x7FFF);
+  return g_hm_rom_dirty[o >> 3] >> (o & 7) & 1;
+}
+#define HM_ROM_ENTRY(ram, r, pc24) \
+  do { if (g_hm_rom_dirty && hm_rom_is_dirty(pc24)) { hm_rom_run((ram), (r), (pc24)); return; } } while (0)
 /* the loops' own entries the host needs (not checked on their own) */
 void hm_IntroDemoCheck(uint8_t *ram, HmRegs *r);    /* intro.c: the demo check */
 void hm_DemoFrame(uint8_t *ram, HmRegs *r);     /* demo.c: a frame of each demo */

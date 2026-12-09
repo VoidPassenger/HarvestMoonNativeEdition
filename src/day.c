@@ -34,7 +34,7 @@ typedef void Fn(uint8_t *ram, HmRegs *r);
 #define MONEY_AMOUNT      0x72   /* 24b $72-$74: what AddMoney adds */
 #define MONEY_AMOUNT_BANK 0x74   /* 8b: its third byte */
 
-static uint32_t db(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static uint8_t rd8(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd8(ram, db(r, a)); }
 static uint16_t rd16(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd16(ram, db(r, a)); }
 static void wr8(uint8_t *ram, const HmRegs *r, uint16_t a, uint8_t v) { hm_bus_wr8(ram, db(r, a), v); }
@@ -228,6 +228,7 @@ static void story(uint8_t *ram, HmRegs *r)
 int g_hm_wake_day, g_hm_wake_year, g_hm_wake_season, g_hm_wake_weekday;
 void hm_NightReset(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8282AC);
   if (g_hm_wake_day) {
     if (ram[HM_SEASON]!=g_hm_wake_season) ram[HM_WEATHER_TOMORROW]=0;
     ram[HM_DAY]=g_hm_wake_day;
@@ -266,7 +267,9 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
   jsl(ram, r, 0x8394, 0x82, hm_LoadDateNames);
   jsl(ram, r, 0x8398, 0x82, hm_NightlyFarmTilesCheck);
   jsl(ram, r, 0x839C, 0x82, hm_ClimateFarmDamagePrep);
+  if (g_hm_night_cows) g_hm_night_cows(ram, false);        /* host: before and after */
   jsl(ram, r, 0x83A0, 0x83, hm_CowFeedingAndStatus);
+  if (g_hm_night_cows) g_hm_night_cows(ram, true);
   jsl(ram, r, 0x83A4, 0x82, hm_WeatherTomorrow);
   jsl(ram, r, 0x83A8, 0x82, hm_FindMostLovedName);
   if (g_hm_night_wife) g_hm_night_wife(ram, false);        /* host: before and after */
@@ -361,6 +364,7 @@ int g_hm_freeze_clock;
 
 void hm_UpdateTime(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x828000);
   uint8_t clock = rd8(ram, r, HM_TIME_RUNNING);            /* SEP #$20; REP #$10 */
   set_a8(r, clock & 0x02);
   if (clock & 0x02) { hm_NightReset(ram, r); return; }     /* JMP */
@@ -443,6 +447,7 @@ static void zero_dp16(uint8_t *ram, HmRegs *r, const uint8_t *a, unsigned n)
 
 void hm_FirstNightReset(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83ABF0);
   g_hm_wake_day=0;
   static const uint16_t w1[] = { HM_TEXT_NUMBER, HM_TEXT_X, HM_TEXT_CODE_AT };
   static const uint16_t b1[] = { HM_TEXT_BOX_STATE, HM_INPUT_STATE };
@@ -513,4 +518,6 @@ void hm_FirstNightReset(uint8_t *ram, HmRegs *r)
  * stops after one turn, when it comes back to its start (HM_TOLOOP): it
  * changes nothing.
  * ───────────────────────────────────────────────────────────────────────── */
-void hm_UnusedEndlessLoop(uint8_t *ram, HmRegs *r) { (void)ram; (void)r; }
+void hm_UnusedEndlessLoop(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x82878E);
+  (void)ram; (void)r; }

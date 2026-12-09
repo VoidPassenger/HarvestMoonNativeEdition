@@ -7,9 +7,15 @@
 > [!IMPORTANT]
 > Encontrou um bug nesta edição? Avise o responsável por este fork. **Não abra um chamado no projeto original por um problema encontrado no fork.** Informe a plataforma, o local do jogo e o que fez até o problema aparecer.
 
+[![Baixe no RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
+
+## 2.3.1
+
+A sacola comporta nove pilhas de dez, inclusive forragem. Selecione um espaço para retirar ou vender seus itens. A alimentação manual é opcional e a aba Animais mostra quem comeu hoje. Há suporte às ROMs americana, europeia e japonesa, a hacks de código, à pasta de saves do RecompLauncher e a backups dos diários.
+
 ## Como jogar
 
-Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (USA)**, em formato `.sfc` ou `.smc`. Você também pode selecionar um ZIP com a ROM dentro. O jogo extrai a ROM e inicia automaticamente. O jogo lembra a ROM escolhida na próxima vez que você abrir.
+Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (EUA ou Europa)** ou **Bokujou Monogatari (Japão)**, em formato `.sfc` ou `.smc`. Você também pode selecionar um ZIP com a ROM dentro. O jogo extrai a ROM e inicia automaticamente. O jogo lembra a ROM escolhida na próxima vez que você abrir.
 
 Durante o jogo, use **Opções → Fazer backup dos diários** para exportar os dois diários do cartucho em um arquivo .srm. **Restaurar diários** importa esse arquivo e reinicia o jogo. Os estados salvos numerados ficam separados.
 
@@ -19,16 +25,15 @@ No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pa
 
 ### Downloads
 
-[![Baixe no RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
-**[⬇ Baixar a v1.0.0](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v1.0.0)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
+**[⬇ Baixar a v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
 
 | Plataforma | Download |
 |---|---|
-| **Windows** 10/11 | [**HarvestMoon-1.0.0-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
-| **Mac** (macOS 11+) | [**HarvestMoon-1.0.0-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Mac.zip): extraia e abra `Harvest Moon.command` |
-| **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): abra no aparelho para instalar |
-| **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
+| **Windows** 10/11 | [**HarvestMoon-2.3.1-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
+| **Mac** (macOS 11+) | [**HarvestMoon-2.3.1-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Mac.zip): extraia e abra `Harvest Moon.command` |
+| **Android** 8+ | [**HarvestMoon-2.3.1-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Android.apk): abra no aparelho para instalar |
+| **Linux** (x86_64) | [**HarvestMoon-2.3.1-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
 
 | Menu inicial | Configurações na tela de título | Opções |
 |---|---|---|
@@ -108,4 +113,4 @@ Em **Melhorias → Mods**, você pode ativar **Deusa da Primavera** e **Pretende
 
 Os scripts de compilação são `build.bat` para Windows, `build_mac.command` para macOS e `build_android.bat` para gerar o APK no Windows. No Linux, use `cmake -S native -B build/native` e depois `cmake --build build/native`. Consulte as [instruções de compilação e verificação](README.md#building-and-checking).
 
-O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 1.0.0](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.
+O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 2.3.1](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.

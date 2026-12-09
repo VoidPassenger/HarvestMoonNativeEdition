@@ -458,3 +458,7 @@
   { "OK", "ОК" },
   { "Mods", "Моды" },
   { "Zoom", "Масштаб" },
+  { "Hand feeding", "Кормление с рук" },
+  { " · fed today", " · сегодня ела" },
+  { " · not fed yet", " · ещё не ела" },
+  { "Store up to ten matching items in each of nine slots.", "Девять ячеек по десять одинаковых предметов." },

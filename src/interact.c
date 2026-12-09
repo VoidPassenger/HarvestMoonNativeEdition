@@ -29,14 +29,14 @@
 /* The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
 
 /* ROM tables */
-#define SONG_INSTRUMENTS    0x80B8CD /* per song, its instrument (- 1) */
+#define SONG_INSTRUMENTS    HM_ROM(0x80B8CD) /* per song, its instrument (- 1) */
 
 /* Direct page */
 #define PICK_AT             0x7E     /* 16b: 4 x the tile type (the table offset) */
 #define RULE_NUMBER         0x92     /* 8b: the door's opening-hours rule */
 #define RULE_TEXT           0x93     /* 8b: the door's text */
 
-static uint32_t db_addr(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_addr(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static uint16_t dp16(uint8_t *ram, const HmRegs *r, unsigned a) { return hm_dp_r16(ram, r, a); }
 static void set16(uint8_t *ram, const HmRegs *r, unsigned a, uint16_t v) { hm_dp_w16(ram, r, a, v); }
 static uint8_t lda8(HmRegs *r, uint8_t v)
@@ -99,6 +99,7 @@ static bool rule_applies(uint8_t *ram, HmRegs *r, uint8_t rule)
 
 void hm_PressAOnTile(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82AD0E);
   uint16_t type = r->x;
   uint16_t at = (uint16_t)(type << 2);                     /* TXA; ASL; ASL */
 
@@ -207,6 +208,7 @@ static void action_done(uint8_t *ram, HmRegs *r)
 
 void hm_GetFenceFromStack(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x81D644);
   r->a = 0xFFFE;
   hm_jsl(ram, r, 0xD64C, 0x83);
   hm_AddWood(ram, r);
@@ -227,8 +229,12 @@ static void map_animation_action(uint8_t *ram, HmRegs *r, uint16_t animation, ui
   hm_rtl(ram, r);
   action_done(ram, r);
 }
-void hm_PlayerAction_06_MapAnimation11(uint8_t *ram, HmRegs *r) { map_animation_action(ram, r, 0x11, 0xD6EA); }
-void hm_PlayerAction_07_MapAnimation12(uint8_t *ram, HmRegs *r) { map_animation_action(ram, r, 0x12, 0xD700); }
+void hm_PlayerAction_06_MapAnimation11(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x81D6E2);
+  map_animation_action(ram, r, 0x11, 0xD6EA); }
+void hm_PlayerAction_07_MapAnimation12(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x81D6F8);
+  map_animation_action(ram, r, 0x12, 0xD700); }
 
 /* the actions that do nothing: a lone RTS. Also the other routines that
  * are only a return: COP_Return ($80:872A, RTS), ScreenTransitionReturn
@@ -253,6 +259,7 @@ static uint32_t db_at(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 1
 
 void hm_PlayerAction_04_Jingle(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x81D670);
   uint8_t entry = r->p;
   uint8_t state = hm_bus_rd8(ram, db_at(r, HM_INTERACTION_STEP));
   r->a = (uint16_t)((r->a & 0xFF00) | state);

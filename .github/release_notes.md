@@ -1,7 +1,15 @@
+# Harvest Moon: Native Edition 2.3.1
+
+A sacola comporta nove pilhas de dez, inclusive forragem. Selecione um espaço para retirar ou vender seus itens. A alimentação manual é opcional e a aba Animais mostra quem comeu hoje. Há suporte às ROMs americana, europeia e japonesa, a hacks de código, à pasta de saves do RecompLauncher e a backups dos diários.
+
+The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
+
+La mochila admite nueve pilas de diez, incluido el forraje. Selecciona una casilla para sacar o enviar sus unidades. Puedes activar la alimentación manual y consultar en Animales quién ha comido hoy. Se admiten las ROM de EE. UU., Europa y Japón, parches de código, la carpeta de partidas de RecompLauncher y copias de los diarios.
+
 **Harvest Moon (SNES) running on its code rewritten in C**, ready to play on Windows, Mac, Linux and Android (the AYN Thor's two screens included). / **Harvest Moon (SNES) corriendo sobre su código reescrito en C**, listo para jugar en Windows, Mac, Linux y Android (con las dos pantallas de la AYN Thor).
 
 > [!IMPORTANT]
-> **You need your own legal copy of Harvest Moon (USA).** These downloads have no ROM and nothing taken from it: the first time, the program asks for your copy, checks it and remembers it. / **Necesitas tu propia copia legal de Harvest Moon (USA).** Las descargas no traen la ROM ni nada sacado de ella: la primera vez el programa te pide tu copia, la revisa y la recuerda.
+> **You need your own legal copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** These downloads have no ROM and nothing taken from it: the first time, the program asks for your copy, checks it and remembers it. / **Necesitas tu propia copia legal de Harvest Moon (EE. UU. o Europa) o Bokujou Monogatari (Japón).** Las descargas no traen la ROM ni nada sacado de ella: la primera vez el programa te pide tu copia, la revisa y la recuerda.
 
 ### Downloads / Descargas
 
@@ -23,30 +31,32 @@
 
 Prefer not to run a downloaded program? Build it yourself from the source with `build.bat` (Windows: no warning then, it is made on your PC), `build_mac.command` or `build_android.bat`. / ¿Prefieres no abrir un programa descargado? Compílalo tú con `build.bat` (en Windows así no sale el aviso, porque se hace en tu PC), `build_mac.command` o `build_android.bat`.
 
-### New in 1.0.0
+### Gameplay changes
 
-The first full version. / La primera versión completa.
+- **Fodder fits in the crop bag** ([#6](https://github.com/RodoLy/HarvestMoonSnesDecomp/issues/6)): the fodder from the silo goes into the bag with Q, and comes out of it into a trough.
+- **Stacks of 10**: each of the bag's 9 places holds up to 10 of the same thing, and the pause menu shows how many. The diary keeps them.
+- **Q works on the place you mark** in the pause menu: it takes one out of it, and held at the shipping box it ships that place, all of it (10 turnips, say) and nothing else. X in the menu ships a place too.
+- **Hand feeding** (an improvement, off by default): in the barn, A with fodder in your hands facing a grown cow and she eats it from your hand: she is fed for the day, and her trough stays empty.
+- **Who has eaten today**: the pause menu's Animals tab marks the cows and hens fed today, by hand too.
+- **What's new in Spanish**, after updating, shows its notes whole: it read only the start of CHANGELOG.md.
 
-- **Picture filters** (Options → Filter): scanlines, CRT, and green (four shades, as on the first handheld screens).
-- **Smooth pixels** (Options → Picture): a soft, rounded look that goes with any filter.
-- **[RecompLauncher](https://recomplauncher.com)**: each download has a `recomplauncher.json`, so RecompLauncher can install the game, check your ROM and start it, with fullscreen, widescreen and window size on the game's page. The program also takes the ROM as `--game <path>`.
-- **Controllers**: the launcher's bottom line names your pad's own buttons for choosing and going back, and the window comes to the front at start, so a pad works right away.
+### Cambios en el juego
 
-### Novedades de la 1.0.0
+- **El forraje cabe en la mochila de cosechas** ([#6](https://github.com/RodoLy/HarvestMoonSnesDecomp/issues/6)): el forraje del silo entra a la mochila con Q, y de ahí sale a un comedero.
+- **Pilas de 10**: cada una de las 9 casillas de la mochila guarda hasta 10 de una misma cosa, y el menú de pausa muestra cuántas. El diario las conserva.
+- **Q trabaja con la casilla que marques** en el menú de pausa: saca uno de ella, y mantenida en la caja de envíos manda esa casilla entera (por ejemplo 10 nabos) y nada más. X en el menú también manda una casilla.
+- **Comida a mano** (una mejora, apagada de inicio): en el establo, A con forraje en las manos frente a una vaca adulta y lo come de tu mano: queda alimentada ese día, y su comedero sigue vacío.
+- **Quién ya comió hoy**: la pestaña Animales del menú de pausa marca las vacas y gallinas que ya comieron, también las alimentadas a mano.
+- **Las novedades en español**, después de actualizar, salen completas: se leía solo el principio de CHANGELOG.md.
 
-- **Filtros de imagen** (Opciones → Filtro): Scanlines (líneas de barrido), CRT y Verde (cuatro tonos, como las primeras pantallas portátiles).
-- **Píxeles suaves** (Opciones → Imagen): un aspecto suave y redondeado que va con cualquier filtro.
-- **[RecompLauncher](https://recomplauncher.com)**: cada descarga trae un `recomplauncher.json`, para que RecompLauncher pueda instalar el juego, revisar tu ROM y arrancarlo, con pantalla completa, panorámica y tamaño de ventana en la página del juego. El programa también acepta la ROM como `--game <ruta>`.
-- **Controles**: la línea de abajo del launcher dice qué botones de tu control eligen y regresan, y la ventana se pone al frente al abrir, para que el control funcione de inmediato.
-
-Everything from the betas is still here: see [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md). / Todo lo de las betas sigue aquí: ver [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md).
+Everything from 1.5.0 and before is still here: see [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md). / Todo lo de la 1.5.0 y anteriores sigue aquí: ver [CHANGELOG.md](https://github.com/VoidPassenger/HarvestMoonNativeEdition/blob/main/CHANGELOG.md).
 
 ### What's in it / Qué trae
 - The whole game in C, with the console's picture and sound. / Todo el juego en C, con la imagen y el sonido de la consola.
 - A launcher in the look of the game (English, Español, Italiano): options, controls (keyboard, gamepads, touch), save states. / Un launcher con el aspecto del juego: opciones, controles (teclado, gamepads, táctil), estados guardados.
 - **Everything starts off**: the game is exactly the console's until you turn on what you like. / **Todo viene apagado**: el juego es el de la consola hasta que activas lo que quieras.
   - Picture / Imagen: scanlines, CRT, green, smooth pixels.
-  - Improvements / Mejoras: widescreen, Harvest Moon 64-style pause menu, crop bag, walk through crops, one seed at a time, mouse controls, your wife helps on the farm, her old clothes some days, fast text, longer days, endless game, OPTIONS on the title screen.
+  - Improvements / Mejoras: widescreen, Harvest Moon 64-style pause menu, crop bag, hand feeding, walk through crops, one seed at a time, mouse controls, male suitors, the Goddess of Spring, your wife helps on the farm, her old clothes some days, fast text, longer days, endless game, OPTIONS on the title screen.
   - Cheats / Trucos: money, stamina, stop the clock, lumber and fodder, seeds and feed, weather.
 - **Mods**: drop the community's IPS / BPS patches into `mods/` and turn them on in the launcher (see `mods/MODS.md`). / Pon los parches IPS / BPS de la comunidad en `mods/` y actívalos en el launcher (ver `mods/MODS.es.md`).
 - Android: touch controls in the game's style; on two-screen devices (AYN Thor) a live pause menu on the second screen. / Android: controles táctiles con el estilo del juego; en equipos de dos pantallas (AYN Thor), el menú de pausa en vivo en la segunda pantalla.

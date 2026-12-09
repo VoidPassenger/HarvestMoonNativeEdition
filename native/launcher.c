@@ -5,10 +5,11 @@
  * sunny day; in the game it opens over the last picture
  * (Escape, the pad's L3 or Guide button, or OPTIONS on the title screen)
  * with the game standing still. Its pages:
- *   (the first time, when no ROM is found) Choose your ROM: the ROMs
- *                 found next to the program (and in roms/), or any other
- *                 picked with the system's file window; each is checked
- *                 (its header, its CRC) and the choice is remembered.
+ *   Change ROM    (by itself the first time, when no ROM is found) the
+ *                 ROMs found next to the program (and in roms/), or any
+ *                 other picked with the system's file window; each is
+ *                 checked (its header, its CRC) and the choice is
+ *                 remembered. In the game another one starts it again.
  *   Options       window, full screen, the picture, vsync, widescreen,
  *                 sprites, volume, fast forward, language.
  *   Controls      the keys and the gamepad's buttons for each SNES button,
@@ -56,7 +57,7 @@ enum {
 enum {
   V_FULLSCREEN = 1, V_SCALE, V_PICTURE, V_VSYNC, V_WIDESCREEN, V_SPRITES, V_VOLUME, V_FF, V_LANG,
   V_SHOWLAUNCHER, V_FASTTEXT, V_DAYLEN, V_PAUSE, V_TITLEOPT, V_ENDLESS, V_MONEY, V_STAMINA,
-  V_CLOCK, V_STOCK, V_BAGS, V_WEATHER, V_PADSEL, V_CROPS, V_SEEDS, V_MOUSE, V_CONTEXT_BUTTONS, V_TOUCH_WALK, V_REMOTE_SHED, V_BAG, V_TOUCH, V_SECOND, V_WIFE, V_CLOTHES, V_FILTER, V_ZOOM,
+  V_HANDFEED, V_CLOCK, V_STOCK, V_BAGS, V_WEATHER, V_PADSEL, V_CROPS, V_SEEDS, V_MOUSE, V_CONTEXT_BUTTONS, V_TOUCH_WALK, V_REMOTE_SHED, V_BAG, V_TOUCH, V_SECOND, V_WIFE, V_CLOTHES, V_FILTER, V_ZOOM,
   V_TOUCH_HUD, V_KEY_HUD, V_PAD_HUD, V_CONTROL, V_SIZE, V_TRANSPARENCY, V_HIDE, V_DOG, V_HORSE,
   V_WATER,V_LIVESTOCK_FEED,V_AFFECTION,V_JOY,V_SHIPMENTS,V_WALLS, V_TOOL_ID,V_HOUR,V_YEAR,V_SEASON,V_WEEKDAY,V_DATE,
   V_BORDER_BACKGROUND,
@@ -77,8 +78,8 @@ typedef struct {
 typedef struct {
   char path[1024], file[256], title[24];
   uint32_t size, crc;
-  int verdict;            /* 2 the known ROM, 1 another Harvest Moon, 0 another game, -1 unreadable,
-                             -2 a ZIP without a readable game */
+  int verdict;            /* 2 / 3 / 4 the known ROMs (USA / Europe / Japan), 1 another Harvest Moon, 0 another game, -1 unreadable,
+                             -2 a compressed file (.zip, .7z, .rar, .gz): to extract first */
 } Game;
 
 static struct {
@@ -100,6 +101,9 @@ static struct {
   int confirm, confirm_sel;   /* an A_* asking yes / no */
   int confirm_arg;
   Game picked_game;
+  Game games[40];
+  int ngames;
+  bool no_rom;            /* the ROM page is open because there is none yet: Quit on it, and nothing to go back to */
   int slot;
   uint32_t frame;
   Item items[48];
@@ -120,7 +124,9 @@ static uint32_t crc32(const uint8_t *d, size_t n)
   for (size_t i = 0; i < n; i++) c = t[(c ^ d[i]) & 255] ^ (c >> 8);
   return c ^ 0xFFFFFFFFu;
 }
-enum { KNOWN_CRC = 0xF829129Eu };        /* Harvest Moon (USA), 2 MB */
+enum { KNOWN_CRC = 0xF829129Eu,          /* Harvest Moon (USA), 2 MB */
+       KNOWN_CRC_EUROPE = 0xD54E1452u,    /* Harvest Moon (Europe), 2 MB: played through src/romver.c */
+       KNOWN_CRC_JAPAN = 0xD10C3CFAu };   /* Bokujou Monogatari (Japan), 2 MB: the same, its title in kana */
 
 static void inspect(Game *g)
 {
@@ -136,12 +142,15 @@ static void inspect(Game *g)
   for (int i = 0; i < 21; i++) { uint8_t c = rom[0x7FC0 + i]; g->title[k++] = (c >= 32 && c < 127) ? (char)c : ' '; }
   while (k && g->title[k - 1] == ' ') k--;
   g->title[k] = 0;
-  g->verdict = g->crc == KNOWN_CRC ? 2 : !strncmp(g->title, "HARVEST MOON", 12) ? 1 : 0;
+  if (g->crc == KNOWN_CRC_JAPAN) snprintf(g->title, sizeof g->title, "BOKUJOU MONOGATARI");   /* (its own is in kana) */
+  g->verdict = g->crc == KNOWN_CRC ? 2 : g->crc == KNOWN_CRC_EUROPE ? 3 : g->crc == KNOWN_CRC_JAPAN ? 4 : !strncmp(g->title, "HARVEST MOON", 12) ? 1 : 0;
   free(rom);
 }
 static const char *verdict_text(int v)
 {
   return v == 2 ? T("Harvest Moon (USA): checked, ready to play.")
+       : v == 3 ? T("Harvest Moon (Europe): checked, ready to play.")
+       : v == 4 ? T("Bokujou Monogatari (Japan): checked, ready to play.")
        : v == 1 ? T("Another version of Harvest Moon: it may work (the program follows the USA one).")
        : v == 0 ? T("Not Harvest Moon: this program only plays Harvest Moon (SNES).")
        : v == -2 ? T("No readable Harvest Moon ROM was found in the ZIP.")
@@ -154,6 +163,48 @@ bool launcher_rom_ok(const char *path, char *out, size_t n)
   inspect(&g);
   if (out) snprintf(out, n, "%s", verdict_text(g.verdict));
   return g.verdict >= 1;
+}
+static bool have_rom(void) { return g_cfg.rom[0] && launcher_rom_ok(g_cfg.rom, NULL, 0); }
+static void add_game(const char *path)
+{
+  if (L.ngames == (int)(sizeof L.games / sizeof L.games[0])) return;
+  for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, path)) return;
+  Game *g = &L.games[L.ngames];
+  snprintf(g->path, sizeof g->path, "%s", path);
+  inspect(g);
+  if (g->verdict == -1) return;
+  for (int i = 0; i < L.ngames; i++)             /* the same file reached two ways */
+    if (L.games[i].crc == g->crc && !strcmp(L.games[i].file, g->file)) return;
+  L.ngames++;
+}
+static void scan_dir(const char *dir)
+{
+  static const char *pats[] = { "*.sfc", "*.smc", "*.zip", "*.7z" };
+  for (int p = 0; p < 4; p++) {
+    int n = 0;
+    char **list = SDL_GlobDirectory(*dir ? dir : ".", pats[p], SDL_GLOB_CASEINSENSITIVE, &n);
+    if (!list) continue;
+    for (int i = 0; i < n; i++) {
+      char full[1200];
+      size_t dl = strlen(dir);
+      snprintf(full, sizeof full, "%s%s%s", dir, (dl && dir[dl - 1] != '/' && dir[dl - 1] != '\\') ? "/" : "", list[i]);
+      add_game(full);
+    }
+    SDL_free(list);
+  }
+}
+static void scan_games(void)
+{
+  L.ngames = 0;
+  if (g_cfg.rom[0]) add_game(g_cfg.rom);
+  for (int i = 0; i < g_cfg.ngames; i++) add_game(g_cfg.games[i]);
+  const char *base = config_dir();
+  scan_dir(base);
+  char roms[1100]; snprintf(roms, sizeof roms, "%sroms", base);
+  scan_dir(roms);
+  char *cwd = SDL_GetCurrentDirectory();          /* and where it was started from */
+  if (cwd && strcmp(cwd, base)) scan_dir("");
+  SDL_free(cwd);
 }
 /* ── Values ──────────────────────────────────────────────────────────── */
 static const int kFF[4] = { 2, 3, 4, 6 };
@@ -194,6 +245,7 @@ static int get_value(int id)
   case V_CONTEXT_BUTTONS: return c->context_buttons;
   case V_REMOTE_SHED: return c->remote_tool_shed;
   case V_BAG: return c->crop_bag;
+  case V_HANDFEED: return c->hand_feed;
   case V_MONEY: return c->money;
   case V_STAMINA: return c->stamina;
   case V_WATER: return c->water;
@@ -265,6 +317,7 @@ static void set_value(int id, int v)
   case V_CONTEXT_BUTTONS: c->context_buttons = v; break;
   case V_REMOTE_SHED: c->remote_tool_shed = v; break;
   case V_BAG: c->crop_bag = v; break;
+  case V_HANDFEED: c->hand_feed = v; break;
   case V_MONEY: c->money = v; break;
   case V_STAMINA: c->stamina = v; break;
   case V_WATER: c->water=v; break;
@@ -342,6 +395,75 @@ static const char *key_name(SDL_Scancode k)
   return n && *n ? n : "?";
 }
 
+/* what a mod does, for its line in the list (host_mod_report: its code,
+ * the improvements, the other mods that change the same bytes); kept per
+ * mod folder and ROM, worked out once */
+static bool s_mod_fits[MAX_PACKS];
+static bool mod_fits(int i) { return i < 0 || i >= MAX_PACKS || s_mod_fits[i]; }
+static void mod_what(int i, char *out, size_t n)
+{
+  static struct { char folder[128], rom[1024]; ModReport r; bool ok; } cache[MAX_PACKS];
+  const ModPack *m = modpack_get(i);
+  const char *rom = host_running() ? host_rom() : g_cfg.rom;
+  if (!m || i >= MAX_PACKS) { out[0] = 0; return; }
+  if (strcmp(cache[i].folder, m->folder) || strcmp(cache[i].rom, rom)) {
+    snprintf(cache[i].folder, sizeof cache[i].folder, "%s", m->folder);
+    snprintf(cache[i].rom, sizeof cache[i].rom, "%s", rom);
+    cache[i].ok = host_mod_report(i, &cache[i].r);
+  }
+  out[0] = 0;
+  s_mod_fits[i] = !cache[i].ok || cache[i].r.fits;
+  if (!cache[i].ok) return;
+  const ModReport *r = &cache[i].r;
+  const RomcodeReport *c = &r->code;
+  size_t at = 0;
+#define ADD(...) do { if (at < n) at += (size_t)snprintf(out + at, n - at, __VA_ARGS__); } while (0)
+  /* the ROM it is for (mod.ini ROM =; USA when it says nothing) */
+  static const char *const kRom[] = { "USA", "Europe", "Japan" };
+  char roms[120] = "";
+  int nroms = 0, last = 0;
+  for (int v = 0; v < 3; v++) if (m->roms >> v & 1) { nroms++; last = v; }
+  for (int v = 0, k = 0; v < 3; v++)
+    if (m->roms >> v & 1) {
+      snprintf(roms + strlen(roms), sizeof roms - strlen(roms), "%s%s", k == 0 ? "" : v == last ? T(" and ") : ", ", T(kRom[v]));
+      k++;
+    }
+  if (c->routines) ADD(T("Only for the %s ROM."), T(kRom[0]));   /* a code mod: the routines are the USA ROM's */
+  else ADD(T(nroms > 1 ? "For the %s ROMs." : m->roms_stated ? "For the %s ROM." : "For the %s ROM (assumed)."), roms);
+  if (!r->fits) {
+    ADD(" ");
+    ADD(T("Not applied: this ROM is %s."), r->version >= 0 && r->version < 3 ? T(kRom[r->version]) : T("another one"));
+    return;
+  }
+  if (r->version != 0) return;                       /* what it does: worked out on the USA ROM only */
+  ADD(" ");
+  if (!c->routines) ADD("%s", T("Changes only data (text, pictures, maps): the improvements are not affected."));
+  else {
+    ADD("%s", T("Changes the code."));
+    const char *ok[3], *lost[3]; int nok = 0, nlost = 0;
+#define PUT(works, name) do { if (works) ok[nok++] = (name); else lost[nlost++] = (name); } while (0)
+    if (c->bag) { PUT(c->bag_ok, T("crop bag")); PUT(c->bag_ok, T("walking through crops")); }
+    if (c->seeds) PUT(c->seeds_ok, T("one seed at a time"));
+#undef PUT
+    if (!nok && !nlost) ADD(" %s", T("The improvements are not affected."));
+    else if (!nlost && c->known) { ADD(" "); ADD(T("Improvements adapted only to %s: all work."), ROMCODE_ADAPTED_TO); }
+    else for (int pass = 0; pass < 2; pass++) {
+      const char **list = pass ? lost : ok; int k = pass ? nlost : nok;
+      if (!k) continue;
+      char names[200] = "";
+      for (int j = 0; j < k; j++)
+        snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", j == 0 ? "" : j == k - 1 ? T(" and ") : ", ", list[j]);
+      ADD(" ");
+      ADD(pass ? T("Improvements adapted only to %s: %s do not work with this mod or version.") : T("Improvements adapted only to %s: %s work."), ROMCODE_ADAPTED_TO, names);
+    }
+  }
+  for (int k = 0; k < r->n; k++) {
+    const ModPack *o = modpack_get(r->with[k]);   /* only the ones turned on matter */
+    if (o && o->on && m->on) { ADD(" "); ADD(T("Overlaps %s: the last one on wins."), o->name); }
+  }
+#undef ADD
+}
+
 static void build(void)
 {
   L.nitems = 0;
@@ -357,6 +479,7 @@ static void build(void)
     } else {
       add(K_ACTION, A_PLAY, T("Play"), T("Start Harvest Moon with your ROM."));
     }
+    add(K_ACTION, A_GAMES, T("Change ROM"), T("Play another ROM (USA, Europe or Japan), next to the program or in another folder. Each one has its own diaries."));
     add(K_ACTION, A_OPTIONS, T("Options"), T("Window, full screen, the picture, widescreen, sound, fast forward and language."));
     add(K_ACTION, A_CONTROLS, T("Controls"), T("The keys and the gamepad's buttons. Connect a gamepad (USB or Bluetooth) at any time: it appears here."));
     add(K_ACTION, A_MODS, T("Improvements"), T("Fast text, longer days, a pause menu with a crop bag, walking through crops, your wife's help, an endless game and cheats."));
@@ -467,7 +590,8 @@ static void build(void)
              5, T("Off"), T("1.5x (4.5 minutes)"), T("2x (6 minutes)"), T("3x (9 minutes)"), T("4x (12 minutes)"));
       toggle(V_REMOTE_SHED, "Remote tool shed", "Take out or store tools from the inventory menu anywhere.");
       toggle(V_PAUSE, "Pause menu (Harvest Moon 64 style)", "Open the inventory by tapping the player portrait.");
-      toggle(V_BAG, "Crop bag", "Keep up to nine items in the crop bag.");
+      toggle(V_BAG, "Crop bag", "Store up to ten matching items in each of nine slots.");
+      toggle(V_HANDFEED, "Hand feeding", "In the barn, with fodder from the silo in your hands, press A facing a grown cow: she eats it from your hand and is fed for the day; her trough stays empty.");
       toggle(V_ENDLESS, "Endless game", "The game no longer stops after Year 3: you watch the ending, then wake up on Summer 30 and keep farming through Year 4, 5 and beyond.");
       toggle(V_CROPS, "Walk through crops", "Crops on the farm no longer block your way, so you can reach the middle of a 3x3 patch to water it. They sway as you pass.");
       toggle(V_WIFE, "Your wife helps", "Married, with her ten hearts: talk to her twice in a day and she offers to help on the farm for a day, three or a week. Mornings, she feeds the animals and waters the crops (half of the work at most), then goes to her own midday chores.");
@@ -507,21 +631,28 @@ static void build(void)
     } else {
       toggle(V_GODDESS, "The Goddess of Spring", "Throw something into her small pond on the mountain: the first offering each day raises her hearts by what it is worth, and her favourites, the dear things, much more. With her ten hearts and the house built up, a Golden Feather (sold for 5,000 G by the Blue Feather's seller, on Sundays in town) shown at her pond may get a yes, and a week later the wedding is in front of the church, with the Harvest Sprites as guests. Her hearts are in the pause menu.");
       toggle(V_SUITORS, "Male suitors", "Five men of the town can be courted as the girls are: Eve's fan, a carpenter, Ann's father and the two shipping workers. Talk to them and give them things; at five hearts someone comes to the farm with his heart event; ask him to dance at the festivals; at ten hearts show him the Blue Feather. Then the wedding, his days on the farm, a baby brought by the Harvest Sprites, and the ending with him.");
-      static char descs[MAX_PACKS][400];
-      for (int i = 0; i < modpack_count() && L.nitems < 44; i++) {
-        const ModPack *m = modpack_get(i);
-        char who[160] = "";
-        if (m->author[0] && m->version[0]) snprintf(who, sizeof who, "%s %s · %s %s", T("By"), m->author, T("version"), m->version);
-        else if (m->author[0]) snprintf(who, sizeof who, "%s %s", T("By"), m->author);
-        else if (m->version[0]) snprintf(who, sizeof who, "%s %s", T("Version"), m->version);
-        snprintf(descs[i], sizeof descs[i], "%s%s%s%s", who, who[0] ? "\n" : "",
-                 m->desc[0] ? m->desc : T("(no description)"),
-                 m->patches ? "" : T(" — it has no .ips or .bps patch, so it changes nothing."));
-        Item *it = add(K_TOGGLE, V_PACK + i, m->name, descs[i]);
-        it->dim = !m->patches;
-      }
-      static char where[1300];
-      snprintf(where, sizeof where, "%s\n%s", T("Each mod is a folder in here, with its .ips or .bps patches and a mod.ini (its name, author and description)."), modpack_dir());
+    static char descs[MAX_PACKS][1200];
+    for (int i = 0; i < modpack_count() && L.nitems < 44; i++) {
+      const ModPack *m = modpack_get(i);
+      char who[160] = "";
+      if (m->author[0] && m->version[0]) snprintf(who, sizeof who, "%s %s · %s %s", T("By"), m->author, T("version"), m->version);
+      else if (m->author[0]) snprintf(who, sizeof who, "%s %s", T("By"), m->author);
+      else if (m->version[0]) snprintf(who, sizeof who, "%s %s", T("Version"), m->version);
+      char what[700] = "";
+      if (m->patches) mod_what(i, what, sizeof what);
+      snprintf(descs[i], sizeof descs[i], "%s%s%s%s%s%s", who, who[0] ? "\n" : "",
+               m->desc[0] ? m->desc : what[0] ? "" : T("(no description)"),
+               m->patches ? "" : T(" — it has no .ips or .bps patch, so it changes nothing."),
+               what[0] && (m->desc[0] || who[0]) ? "\n" : "", what);
+      Item *it = add(K_TOGGLE, V_PACK + i, m->name, descs[i]);
+      it->dim = !m->patches || !mod_fits(i);
+      static const char *const kRegion[] = { "USA", "EUR", "JPN" };   /* the ROM column */
+      for (int v = 0; v < 3; v++)
+        if (m->roms >> v & 1)
+          snprintf(it->value + strlen(it->value), sizeof it->value - strlen(it->value), "%s%s", it->value[0] ? " " : "", kRegion[v]);
+    }
+    static char where[1300];
+    snprintf(where, sizeof where, "%s\n%s", T("Each mod is a folder in here, with its .ips or .bps patches and a mod.ini (its name, author and description)."), modpack_dir());
 #ifdef SDL_PLATFORM_ANDROID
       add(K_ACTION, A_PACKHELP, T("The mods folder"), where);
 #else
@@ -551,7 +682,12 @@ static int act_result;
 static void go(int page)
 {
   L.page = page;
-  L.sel[page] = 0;
+  if (page == P_GAMES) scan_games();
+  if (L.sel[page] < 0) L.sel[page] = 0;
+  if (page == P_GAMES) {          /* the chosen one under the cursor */
+    for (int i = 0; i < L.ngames; i++) if (!strcmp(L.games[i].path, g_cfg.rom)) L.sel[page] = i;
+    L.no_rom = !have_rom();
+  }
 }
 static void confirm(int what, int arg) { L.confirm = what; L.confirm_arg = arg; L.confirm_sel = 1; }
 
@@ -563,9 +699,10 @@ static void choose_game(void)
   if (L.in_game && changed && strcmp(g->path, host_rom())) { confirm(A_GAME, 0); return; }
   snprintf(g_cfg.rom, sizeof g_cfg.rom, "%s", g->path);
   config_save();
-  if (!L.in_game) { L.page = P_MAIN; L.sel[P_MAIN] = 0; }
+  L.no_rom = false;
+  L.page = P_MAIN;
+  if (!L.in_game) L.sel[P_MAIN] = 0;   /* on Play */
 }
-static bool have_rom(void) { return g_cfg.rom[0] && launcher_rom_ok(g_cfg.rom, NULL, 0); }
 
 static void activate(Item *it, int dir)
 {
@@ -1299,7 +1436,10 @@ static void draw_value(const Item *it, int rx, int ry, bool sel)
 {
   uint32_t ink = it->dim ? C_INK_SOFT : C_INK;
   switch (it->kind) {
-  case K_TOGGLE: ui_switch(rx - 20, ry + 3, get_value(it->id)); return;
+  case K_TOGGLE:
+    if (it->value[0]) ui_text_r(UI_SMALL, rx - 26, ry + 10, it->value, ink);   /* the mods' ROM */
+    ui_switch(rx - 20, ry + 3, get_value(it->id));
+    return;
   case K_SLIDER: {
     int v = get_value(it->id);
     if (it->id==V_TOOL_ID) { ui_text_r(UI_SMALL,rx,ry+10,tool_name(v),ink); return; }
@@ -1437,7 +1577,7 @@ static void draw_confirm(void)
                 : L.confirm == A_RESET ? T("Restart the game?")
                 : L.confirm == A_QUIT ? T("Quit the game?")
                 : T("Play this other ROM? The game starts again.");
-  const char *note = L.confirm == A_GAME ? "" : T("What was not saved in a diary is lost.");
+  const char *note = T("What was not saved in a diary is lost.");
   ui_text_wrap(UI_BODY, x + 10, y + 18, w - 20, 13, 2, q, C_INK);
   ui_text(UI_SMALL, x + 10, y + 42, note, C_INK_SOFT);
   const char *opt[2] = { T("Yes"), T("No") };

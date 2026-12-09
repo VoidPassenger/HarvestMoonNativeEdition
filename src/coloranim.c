@@ -24,6 +24,7 @@
  *                      map not named yet.
  */
 #include "hm_decomp.h"
+#include "hm_rom_pcs.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
 #include "hm_regs.h"
@@ -60,7 +61,7 @@
 #define JUMP_TO         2       /* 16b after $FFFE: where the list goes on */
 #define JUMP_BANK       4       /* 8b: its bank */
 
-static uint32_t db_addr(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_addr(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static uint16_t dp16(uint8_t *ram, const HmRegs *r, unsigned a) { return hm_dp_r16(ram, r, a); }
 static void set16(uint8_t *ram, const HmRegs *r, unsigned a, uint16_t v) { hm_dp_w16(ram, r, a, v); }
 static void push16(uint8_t *ram, HmRegs *r, uint16_t v)
@@ -86,6 +87,7 @@ static uint16_t times3(uint8_t *ram, HmRegs *r, uint16_t n)
 /* StartColourAnimation ($80:8E48, JSL, RTL; 8-bit A, X, Y) */
 void hm_StartColourAnimation(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808E48);
   hm_bus_wr8(ram, db_addr(r, (uint16_t)(COLOUR + r->x)), (uint8_t)r->a);
   r->a = (uint16_t)((r->a & 0xFF00) | (uint8_t)r->y);   /* TYA (8 bits) */
   hm_bus_wr8(ram, db_addr(r, (uint16_t)(ROW + r->x)), (uint8_t)r->y);
@@ -108,6 +110,7 @@ void hm_StartColourAnimation(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_RunColourAnimations(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808E69);
   *hm_dp(ram, r, UNKNOWN_92) = 0;
   *hm_dp(ram, r, ANY_RAN) = 0;
   r->y = 0;
@@ -222,10 +225,15 @@ static void stop_from(uint8_t *ram, HmRegs *r, uint16_t y)
   } while (y != 0x10);
   r->y = y;
 }
-void hm_StopAllColourAnimations(uint8_t *ram, HmRegs *r) { stop_from(ram, r, 0); }
-void hm_StopColourAnimationsFrom(uint8_t *ram, HmRegs *r) { stop_from(ram, r, r->y); }
+void hm_StopAllColourAnimations(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x808FAB);
+  stop_from(ram, r, 0); }
+void hm_StopColourAnimationsFrom(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x808F92);
+  stop_from(ram, r, r->y); }
 void hm_StopColourAnimation(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x808F82);
   uint16_t x = times3(ram, r, r->a);
   set16(ram, r, CHANNEL_LIST + x, 0);
   *hm_dp(ram, r, CHANNEL_LIST_BANK + x) = 0;
@@ -241,10 +249,11 @@ typedef struct Start { uint16_t list; uint8_t bank, colour, channel, row; uint16
 static void start_all(uint8_t *ram, HmRegs *r, const Start *s, unsigned n)
 {
   for (unsigned i = 0; i < n; i++) {
+    uint32_t list_at = hm_rom_at((uint32_t)s[i].bank << 16 | s[i].list);   /* as it is in the loaded ROM */
     r->a = s[i].list;                                   /* REP #$20; SEP #$10 */
-    set16(ram, r, LIST_POINTER, s[i].list);
+    set16(ram, r, LIST_POINTER, (uint16_t)list_at);
     r->a = (uint16_t)((s[i].list & 0xFF00) | s[i].bank);
-    *hm_dp(ram, r, LIST_BANK) = s[i].bank;
+    *hm_dp(ram, r, LIST_BANK) = (uint8_t)(list_at >> 16);
     r->a = (uint16_t)((s[i].list & 0xFF00) | s[i].colour);
     r->x = s[i].channel;
     r->y = s[i].row;
@@ -256,6 +265,7 @@ static void start_all(uint8_t *ram, HmRegs *r, const Start *s, unsigned n)
 #define STARTS(name, ...)                                                        \
   void hm_##name(uint8_t *ram, HmRegs *r)                                        \
   {                                                                              \
+    HM_ROM_ENTRY(ram, r, HM_PC_##name);                                          \
     static const Start s[] = { __VA_ARGS__ };                                   \
     start_all(ram, r, s, sizeof s / sizeof s[0]);                                \
   }
@@ -621,6 +631,7 @@ static void (*sub_at(uint16_t pc))(uint8_t *, HmRegs *)
 
 void hm_StartMapColourAnimations(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x809553);
   static const uint8_t starts[4] = { 7, 15, 17, 18 };
   uint8_t h = (uint8_t)hm_bus_rd8(ram, WRAM_LONG(HM_HOUR));
   r->a = (uint16_t)((r->a & 0xFF00) | h);
@@ -654,8 +665,9 @@ void hm_StartMapColourAnimations(uint8_t *ram, HmRegs *r)
   r->a = hm_bus_rd16(ram, db_addr(r, (uint16_t)(SUB_TABLE + r->x)));
   r->c = r->a >= 0xFFFF;
   if (r->a == 0xFFFF) return;
-  uint16_t pc = hm_bus_rd16(ram, ((uint32_t)r->pb << 16) | (uint16_t)(SUB_TABLE + r->x));
-  void (*fn)(uint8_t *, HmRegs *) = sub_at(pc);
+  uint32_t entry = hm_rom_at(((uint32_t)r->pb << 16) | (uint16_t)(SUB_TABLE + r->x));
+  uint16_t pc = hm_bus_rd16(ram, entry);                /* the routine, known by its USA address */
+  void (*fn)(uint8_t *, HmRegs *) = sub_at((uint16_t)hm_rom_usa((entry & 0xFF0000) | pc));
   hm_push8(ram, r, (uint8_t)(0x95B1 >> 8));            /* JSR (Subrutines_Table,X) */
   hm_push8(ram, r, (uint8_t)0x95B1);
   if (fn) fn(ram, r);

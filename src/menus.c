@@ -27,7 +27,7 @@
 #define BTN_LEFT    0x0200
 #define BTN_RIGHT   0x0100
 #define BTN_A       0x0080
-#define LIST_TEXTS  0x839467   /* DATA8_839467: the text of each of 11 places */
+#define LIST_TEXTS  HM_ROM(0x839467)   /* DATA8_839467: the text of each of 11 places */
 
 /* ── Names of the memory locations used here ──────────────────────────────
  * The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
@@ -46,7 +46,7 @@
 #define NAME_GRID_1       0xEE30   /* $82:EE30: page 1 */
 #define NAME_GRID_2       0xF0D0   /* $82:F0D0: page 2 */
 
-static uint32_t db_addr(const HmRegs *r, uint16_t a) { return (uint32_t)r->db << 16 | a; }
+static uint32_t db_addr(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->db << 16 | a); }
 static uint8_t rd8(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd8(ram, db_addr(r, a)); }
 static uint16_t rd16(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd16(ram, db_addr(r, a)); }
 static void wr8(uint8_t *ram, const HmRegs *r, uint16_t a, uint8_t v) { hm_bus_wr8(ram, db_addr(r, a), v); }
@@ -105,6 +105,7 @@ static bool occupied_diary(uint8_t *ram, int slot)
 }
 void hm_SaveSlotMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C2FE);
   if (hm_overwrite_choice) {
     uint16_t pad=rd16(ram,r,HM_PAD1_NEW);
     if (pad & BTN_B) hm_overwrite_choice=0;
@@ -132,6 +133,7 @@ void hm_SaveSlotMenuInputs(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_LoadSlotMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C380);
   if (pressed(ram, r, HM_PAD1_NEW, BTN_DOWN) || pressed(ram, r, HM_PAD1_NEW, BTN_UP)) { other_slot(ram, r, 0xC3CE); return; }
   if (pressed(ram, r, HM_PAD1_NEW, BTN_B)) { answer(ram, r, 1, 3, 0xC3E7); return; }
   if (!pressed(ram, r, HM_PAD1_NEW, BTN_A)) return;
@@ -149,6 +151,7 @@ void hm_LoadSlotMenuInputs(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_StartMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C428);
   r->a = hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & 0x8000;
   if (!r->a) return;
   if (!pressed(ram, r, HM_PAD1_NEW, BTN_START)) return;
@@ -164,6 +167,7 @@ void hm_StartMenuInputs(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_TitleMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C458);
   if (pressed(ram, r, HM_PAD1_NEW, BTN_DOWN)) {
     hm_dp_w16(ram, r, HM_MENU_FRAMES, 0);
     uint8_t at = rd8(ram, r, HM_TITLE_CURSOR);
@@ -222,6 +226,7 @@ static void moved(uint8_t *ram, HmRegs *r, uint8_t to)
 
 void hm_ListInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C540);
   if (pressed(ram, r, HM_PAD1_REPEAT, BTN_DOWN)) {
     beep(ram, r, 3, 0xC5E2);
     if (!erase_arrow_if(ram, r, true, 0xC5F4)) return;
@@ -379,6 +384,7 @@ static void flush_text_tiles(uint8_t *ram,HmRegs *r)
 }
 void hm_ImmobileInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84CF05);
   if (hm_reveal_page) {
     hm_reveal_page=false;
     HmRegs text=*r;
@@ -453,6 +459,7 @@ void hm_ImmobileInputs(uint8_t *ram, HmRegs *r)
  * the arrows, the letter, the code) -> A = that byte. */
 void hm_ReadNameCursorCell(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82EBAC);
   uint16_t which = r->a;
   hm_push8(ram, r, (uint8_t)(which >> 8));                 /* PHA */
   hm_push8(ram, r, (uint8_t)which);
@@ -463,8 +470,9 @@ void hm_ReadNameCursorCell(uint8_t *ram, HmRegs *r)
     r->c = page >= 1;
     grid = page == 1 ? NAME_GRID_1 : NAME_GRID_2;
   }
-  hm_dp_w16(ram, r, GRID_PTR, grid);
-  *hm_dp(ram, r, GRID_PTR_BANK) = 0x82;
+  uint32_t grid_at = hm_rom_at(0x820000 | grid);           /* the grid as it is in the loaded ROM */
+  hm_dp_w16(ram, r, GRID_PTR, (uint16_t)grid_at);
+  *hm_dp(ram, r, GRID_PTR_BANK) = (uint8_t)(grid_at >> 16);
   uint16_t lo = hm_pull8(ram, r);
   which = (uint16_t)(lo | hm_pull8(ram, r) << 8);
   hm_dp_w16(ram, r, CELL_BYTE, (uint16_t)(which + 2));
@@ -480,11 +488,13 @@ void hm_ReadNameCursorCell(uint8_t *ram, HmRegs *r)
  * 13 of the cell number (the last ASL). */
 void hm_NameCursorPosition(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82EB57);
   uint16_t grid = NAME_GRID_0;
   uint8_t page = rd8(ram, r, HM_NAME_PAGE);
   if (page != 0) grid = page == 1 ? NAME_GRID_1 : NAME_GRID_2;
-  hm_dp_w16(ram, r, GRID_PTR, grid);
-  *hm_dp(ram, r, GRID_PTR_BANK) = 0x82;
+  uint32_t grid_at = hm_rom_at(0x820000 | grid);           /* the grid as it is in the loaded ROM */
+  hm_dp_w16(ram, r, GRID_PTR, (uint16_t)grid_at);
+  *hm_dp(ram, r, GRID_PTR_BANK) = (uint8_t)(grid_at >> 16);
   uint16_t cell = rd16(ram, r, HM_NAME_CELL);
   r->c = (cell >> 13) & 1;                                 /* ASL x 3 */
   r->y = (uint16_t)(cell << 3);
@@ -499,6 +509,7 @@ void hm_NameCursorPosition(uint8_t *ram, HmRegs *r)
  * $0994 (the letter cursor $0185 from DATA16_82EB4D: $5010, $5020...). */
 void hm_DrawNameLetter(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x82EA60);
   uint16_t letter = r->a;
   hm_push8(ram, r, (uint8_t)(letter >> 8));
   hm_push8(ram, r, (uint8_t)letter);
@@ -525,15 +536,24 @@ static void name_move(uint8_t *ram, HmRegs *r, uint16_t which, uint16_t ret1, ui
   hm_bus_wr16(ram, db_addr(r, HM_NAME_CELL), r->a);
   beep(ram, r, 3, ret2);
 }
-void hm_NameMenuKeyDown(uint8_t *ram, HmRegs *r)  { name_move(ram, r, 0, 0xC20C, 0xC223); }
-void hm_NameMenuKeyUp(uint8_t *ram, HmRegs *r)    { name_move(ram, r, 1, 0xC22D, 0xC244); }
-void hm_NameMenuKeyLeft(uint8_t *ram, HmRegs *r)  { name_move(ram, r, 2, 0xC24E, 0xC265); }
-void hm_NameMenuKeyRight(uint8_t *ram, HmRegs *r) { name_move(ram, r, 3, 0xC26F, 0xC286); }
+void hm_NameMenuKeyDown(uint8_t *ram, HmRegs *r)  {
+  HM_ROM_ENTRY(ram, r, 0x84C204);
+  name_move(ram, r, 0, 0xC20C, 0xC223); }
+void hm_NameMenuKeyUp(uint8_t *ram, HmRegs *r)    {
+  HM_ROM_ENTRY(ram, r, 0x84C225);
+  name_move(ram, r, 1, 0xC22D, 0xC244); }
+void hm_NameMenuKeyLeft(uint8_t *ram, HmRegs *r)  {
+  HM_ROM_ENTRY(ram, r, 0x84C246);
+  name_move(ram, r, 2, 0xC24E, 0xC265); }
+void hm_NameMenuKeyRight(uint8_t *ram, HmRegs *r) {
+  HM_ROM_ENTRY(ram, r, 0x84C267);
+  name_move(ram, r, 3, 0xC26F, 0xC286); }
 
 /* NameMenuKeyB ($84:C0AB): erase the last letter (with 4 letters there is
  * no cursor to clear first). */
 void hm_NameMenuKeyB(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C0AB);
   uint8_t n = rd8(ram, r, HM_NAME_COUNT);
   set_a8(r, n);
   if (n) {
@@ -560,6 +580,7 @@ void hm_NameMenuKeyB(uint8_t *ram, HmRegs *r)
  * letter (up to 4). */
 void hm_NameMenuKeyA(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C0EE);
   static const struct { uint16_t bg_x, bg_y, ret; } PAGE[3] = {
     { 0x0000, 0x0000, 0xC17C }, { 0x0100, 0x0000, 0xC1A6 }, { 0x0000, 0x0100, 0xC1D0 },
   };
@@ -616,6 +637,7 @@ void hm_NameMenuKeyA(uint8_t *ram, HmRegs *r)
 /* NameMenuInputs ($84:C066): the arrows with auto-repeat, then B, then A */
 void hm_NameMenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C066);
   static const struct { uint16_t at, button; void (*fn)(uint8_t *, HmRegs *); } K[] = {
     { HM_PAD1_REPEAT, BTN_DOWN, hm_NameMenuKeyDown }, { HM_PAD1_REPEAT, BTN_UP, hm_NameMenuKeyUp },
     { HM_PAD1_REPEAT, BTN_RIGHT, hm_NameMenuKeyLeft }, { HM_PAD1_REPEAT, BTN_LEFT, hm_NameMenuKeyRight },
@@ -632,6 +654,7 @@ void hm_NameMenuInputs(uint8_t *ram, HmRegs *r)
  * ═════════════════════════════════════════════════════════════════════════ */
 void hm_SkipEventScene(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C2D8);
   set_a8(r, 9);
   *hm_dp(ram, r, HM_INTRO_STAGE) = 9;
   beep(ram, r, 3, 0xC2EF);
@@ -640,6 +663,7 @@ void hm_SkipEventScene(uint8_t *ram, HmRegs *r)
 }
 void hm_MenuEventPad(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C2B4);
   r->a = hm_dp_r16(ram, r, HM_PLAYER_ACTION);
   r->c = r->a >= 3;
   if (r->a != 3) {
@@ -663,6 +687,7 @@ void hm_queue_diary_touch(uint8_t stage,int slot)
 }
 void hm_MenuInputs(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C288);
   static const struct { uint8_t menu; void (*fn)(uint8_t *, HmRegs *); } M[] = {
     { 1, hm_MenuEventPad }, { 2, hm_StartMenuInputs }, { 3, hm_StartMenuInputs },
     { 5, hm_TitleMenuInputs }, { 7, hm_SaveSlotMenuInputs }, { 8, hm_LoadSlotMenuInputs },
@@ -694,6 +719,7 @@ void hm_MenuInputs(uint8_t *ram, HmRegs *r)
  * close the text box and go back to walking (and forget a pressed A). */
 void hm_TextBoxAutoClose(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84CED2);
   uint8_t box = rd8(ram, r, HM_TEXT_BOX_STATE);
   set_a8(r, box & 0x04);
   if (!(box & 0x04)) return;
@@ -716,6 +742,7 @@ void hm_TextBoxAutoClose(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_InputTypeSelector(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x84C034);
   static void (*const mode[])(uint8_t *, HmRegs *) = {
     hm_PlayerMovementInputs, hm_ImmobileInputs, hm_ListInputs, hm_MenuInputs,
     hm_NameMenuInputs, hm_TextBoxAutoClose,

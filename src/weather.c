@@ -65,6 +65,7 @@ static void mark_story_storm(uint8_t *ram, HmRegs *r, uint16_t bit64, uint16_t b
 
 void hm_SetWeatherFlags(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x828C09);
   uint8_t weather = ram[HM_WEATHER_TOMORROW];
   uint8_t season = ram[HM_SEASON];
   hm_wr16(ram, HM_WEATHER_FLAGS, 0);
@@ -131,11 +132,11 @@ void hm_SetWeatherFlags(uint8_t *ram, HmRegs *r)
 /* The chance tables, one byte per season, read from the ROM (a season
  * above 3, which the game never has, reads on past them, as the
  * original does) */
-#define kHurricaneChance 0x828EB2u   /* 0, 30, 0, 0 */
-#define kRainChance      0x828EB6u   /* 6, 10, 10, 0 */
-#define kSnowChance      0x828EBAu   /* 0, 0, 0, 3 */
-#define kThunderChance   0x828EBEu   /* 0, 30, 0, 0 */
-#define kSnowstormChance 0x828EC2u   /* 0, 0, 0, 8 */
+#define kHurricaneChance HM_ROM(0x828EB2u)   /* 0, 30, 0, 0 */
+#define kRainChance      HM_ROM(0x828EB6u)   /* 6, 10, 10, 0 */
+#define kSnowChance      HM_ROM(0x828EBAu)   /* 0, 0, 0, 3 */
+#define kThunderChance   HM_ROM(0x828EBEu)   /* 0, 30, 0, 0 */
+#define kSnowstormChance HM_ROM(0x828EC2u)   /* 0, 0, 0, 8 */
 static uint8_t chance(uint8_t *ram, uint32_t table, uint8_t season) { return hm_bus_rd8(ram, table + season); }
 
 /* Where each JSL RNGReturn0toA returns to (its frame stays on the stack). */
@@ -255,6 +256,7 @@ static void winter_night(uint8_t *ram, HmRegs *r)
 
 void hm_WeatherTomorrow(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x828CF9);
   uint8_t season = ram[HM_SEASON], day = ram[HM_DAY];
 
   switch (season) {
@@ -288,10 +290,11 @@ void hm_WeatherTomorrow(uint8_t *ram, HmRegs *r)
  * Leftovers: X = tomorrow's code; A = 0, or the value just stored;
  * C untouched.
  * ───────────────────────────────────────────────────────────────────────── */
-#define TV_FORECAST_MAP  0x8281FD   /* ROM: tomorrow's code -> the forecast */
+#define TV_FORECAST_MAP  HM_ROM(0x8281FD)   /* ROM: tomorrow's code -> the forecast */
 
 void hm_TvWeatherForecast(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8281C0);
   r->x = ram[HM_WEATHER_TOMORROW];
   ram[HM_TV_FORECAST] = hm_bus_rd8(ram, TV_FORECAST_MAP + r->x);
   uint16_t flags = hm_rd16(ram, HM_WEATHER_FLAGS);

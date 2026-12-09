@@ -29,7 +29,7 @@
  * at night, when the day is over.
  *
  * Everything they say is in the game's own text box (textbox.c), in
- * English, as the game's.
+ * English, as the game's; in Japanese with the Japanese ROM (japanese.c).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -409,15 +409,16 @@ static uint32_t s_counter_slot;                      /* the slot at the counter,
 /* ── What they say ──────────────────────────────────────────────────────
  * Wrapped to the box's width, a page each say(); the box opens at the end
  * of the frame. A question may follow the pages: two answers on the
- * box's last line, as the game's own choices. */
+ * box's last line, as the game's own choices. In English, or in Japanese
+ * with the Japanese ROM (textbox_words). */
 enum { PAGES = 6 };   /* as many as the box takes (textbox.h) */
-static char s_said[PAGES][TEXTBOX_LINES][TEXTBOX_COLUMNS + 1];
+static char s_said[PAGES * TEXTBOX_LINES][TEXTBOX_BYTES];   /* the pages' lines */
 static int s_said_pages;
 static bool s_want_dialog;
 static TextboxTalk s_talk;
 static struct {
   bool asked, open;                    /* a question follows the pages / it is on screen */
-  char line[2][TEXTBOX_COLUMNS + 1];
+  char line[2][TEXTBOX_BYTES];
   const char *opt[2];
   int sel;
   TextboxPrinter printer;
@@ -426,34 +427,16 @@ static struct {
 
 static void say(const char *words)
 {
-  int line = 0;
-  const char *p = words;
-  while (*p && s_said_pages < PAGES) {
-    char *out = s_said[s_said_pages][line];
-    int n = 0;
-    while (*p == ' ') p++;
-    for (;;) {                                       /* whole words while they fit */
-      const char *end = p;
-      while (*end && *end != ' ') end++;
-      int len = (int)(end - p);
-      if (n && n + 1 + len > TEXTBOX_COLUMNS) break;
-      if (!n && len > TEXTBOX_COLUMNS) len = TEXTBOX_COLUMNS;   /* a word longer than a line */
-      if (n) out[n++] = ' ';
-      memcpy(out + n, p, (size_t)len); n += len; out[n] = 0;
-      p += len;
-      while (*p == ' ') p++;
-      if (!*p) break;
-    }
-    if (++line == TEXTBOX_LINES || !*p) { s_said_pages++; line = 0; }
-  }
+  int n = textbox_wrap(textbox_words(words), s_said + s_said_pages * TEXTBOX_LINES, (PAGES - s_said_pages) * TEXTBOX_LINES);
+  s_said_pages += (n + TEXTBOX_LINES - 1) / TEXTBOX_LINES;
   s_want_dialog = true;
 }
 /* a question after what is said: two lines at most, two answers */
 static void ask(const char *question, const char *a, const char *b, void (*answered)(int))
 {
   memset(&Q, 0, sizeof Q);
-  snprintf(Q.line[0], sizeof Q.line[0], "%s", question);
-  Q.opt[0] = a; Q.opt[1] = b;
+  textbox_wrap(textbox_words(question), Q.line, 2);
+  Q.opt[0] = textbox_words(a); Q.opt[1] = textbox_words(b);
   Q.answered = answered;
   Q.asked = true;
   s_want_dialog = true;
@@ -477,6 +460,15 @@ static int tier(int who)               /* 0-3: up to 299, 599, 899, more */
 }
 static int slot16(uint32_t at, int field) { return g_ram[at + field] | g_ram[at + field + 1] << 8; }
 static void set16(uint32_t at, int field, int v) { g_ram[at + field] = (uint8_t)v; g_ram[at + field + 1] = (uint8_t)(v >> 8); }
+/* a slot's script, by its address in the USA ROM (as it is named here:
+ * another version has it where src/romver.c says), and one put in a slot */
+static uint32_t script_of(uint32_t at) { return hm_rom_usa((uint32_t)g_ram[at + SLOT_SCRIPT_BANK] << 16 | (uint32_t)slot16(at, SLOT_SCRIPT)); }
+static void set_script(uint32_t at, uint32_t usa)
+{
+  uint32_t a = hm_rom_at(usa);
+  set16(at, SLOT_SCRIPT, (int)(a & 0xFFFF));
+  g_ram[at + SLOT_SCRIPT_BANK] = (uint8_t)(a >> 16);
+}
 static bool bad_weather(void) { return hm_rd16(g_ram, HM_WEATHER_FLAGS) & (0x0002 | 0x0008); }   /* rain, snow */
 static bool special_day(void) { return hm_rd16(g_ram, HM_WEATHER_FLAGS) & 0x0100; }               /* a festival */
 static bool date_is(int season, int day) { return g_ram[HM_SEASON] == season && g_ram[HM_DAY] == day; }
@@ -517,10 +509,6 @@ static void player_ahead(int *x, int *y)
   int f = hm_rd16(g_ram, HM_PLAYER_DIRECTION) & 3;
   *x = hm_rd16(g_ram, HM_PLAYER_X) + ahead[f][0];
   *y = hm_rd16(g_ram, HM_PLAYER_Y) + ahead[f][1];
-}
-static bool near_player(int x, int y, int d)
-{
-  return abs(hm_rd16(g_ram, HM_PLAYER_X) - x) < d && abs(hm_rd16(g_ram, HM_PLAYER_Y) - y) < d;
 }
 
 /* Free ground, as the game's own collision sees it (collision.c, and the
@@ -563,11 +551,11 @@ static void nearest_free(int *x, int *y, int except)
 
 /* the slot as a still picture of ours, made by the game on its next frame
  * (as goddess.c's put): an idle script of the game's own, $B3:8DED */
-enum { IDLE_SCRIPT = 0x8DED };
+enum { IDLE_SCRIPT = 0xB38DED };
 static bool ours(uint32_t at)
 {
-  int pc = slot16(at, SLOT_SCRIPT);
-  return g_ram[at] && g_ram[at + SLOT_SCRIPT_BANK] == 0xB3 && pc >= IDLE_SCRIPT && pc < IDLE_SCRIPT + 6;
+  uint32_t pc = script_of(at);
+  return g_ram[at] && pc >= IDLE_SCRIPT && pc < IDLE_SCRIPT + 6;
 }
 static void put(int number, int sprite, bool flip, int x, int y)
 {
@@ -581,8 +569,7 @@ static void put(int number, int sprite, bool flip, int x, int y)
   g_ram[at + SLOT_ANIMATION] = flip ? 0x40 : 0;
   set16(at, SLOT_X, x); set16(at, SLOT_Y, y);
   memcpy(&g_ram[at + SLOT_HOME_X], &g_ram[at + SLOT_X], 4);
-  set16(at, SLOT_SCRIPT, IDLE_SCRIPT);
-  g_ram[at + SLOT_SCRIPT_BANK] = 0xB3;
+  set_script(at, IDLE_SCRIPT);
   g_ram[at + SLOT_NUMBER] = (uint8_t)number;
 }
 /* gone: the game drops its object (flag $40), and the slot is freed once
@@ -631,7 +618,7 @@ static bool listed(const uint8_t *list, int n, uint8_t item)
 }
 static unsigned sale_money(uint8_t item)
 {
-  uint32_t a = SALE_TABLE + 3u * item + 2u;
+  uint32_t a = HM_ROM(SALE_TABLE) + 3u * item + 2u;
   return g_rom[(a >> 16 & 0x3F) << 15 | (a & 0x7FFF)];
 }
 /* what the bag takes (native/mods.c, bag_item): the things one would give */
@@ -683,17 +670,17 @@ static void give(int who, uint8_t it)
  * 504), the first visit's ($B3:EE81) and every weekday's after it
  * ($B3:AB9B, the same place); on the Star Night, the first of the two at
  * the bar, $B4:84B2) */
-enum { STAR_CARPENTER_FROM = 0x84B2, STAR_CARPENTER_TO = 0x84C9, DAY_CARPENTER_FROM = 0xAB9B, DAY_CARPENTER_TO = 0xABDA };
+enum { STAR_CARPENTER_FROM = 0xB484B2, STAR_CARPENTER_TO = 0xB484C9, DAY_CARPENTER_FROM = 0xB3AB9B, DAY_CARPENTER_TO = 0xB3ABDA };
 static bool is_him(uint32_t at, int who)
 {
   const Suitor *s = &kSuitors[who];
   int sprite = slot16(at, SLOT_SPRITE);
   if (!g_ram[at + SLOT_IN_USE] || sprite < s->sprite_from || sprite > s->sprite_to) return false;
   if (!s->script_from || ours(at)) return true;
-  int pc = slot16(at, SLOT_SCRIPT);
-  if (g_ram[at + SLOT_SCRIPT_BANK] == 0xB4 && pc >= STAR_CARPENTER_FROM && pc < STAR_CARPENTER_TO) return true;
-  if (g_ram[at + SLOT_SCRIPT_BANK] == 0xB3 && pc >= DAY_CARPENTER_FROM && pc < DAY_CARPENTER_TO) return true;
-  return g_ram[at + SLOT_SCRIPT_BANK] == 0xB3 && pc >= s->script_from && pc < s->script_to;
+  uint32_t pc = script_of(at);
+  if (pc >= STAR_CARPENTER_FROM && pc < STAR_CARPENTER_TO) return true;
+  if (pc >= DAY_CARPENTER_FROM && pc < DAY_CARPENTER_TO) return true;
+  return pc >= (0xB30000u | (uint32_t)s->script_from) && pc < (0xB30000u | (uint32_t)s->script_to);
 }
 static int who_in_slot(uint32_t at)
 {
@@ -732,7 +719,8 @@ static int suitor_at(int fx, int fy, int *slot)
  * morning of good weather that is not a festival, someone comes to the
  * farm (in front of the house's door) and asks for help. He is then
  * somewhere else (the mountain, the town) until the player finds him;
- * finding him is his scene, with a choice, and then the day is over (the
+ * talking to him there is his scene (as the girls': their scenes wait for
+ * the player to talk), with a choice, and then the day is over (the
  * night comes, as when the player goes to bed). The next morning there is
  * something on the farm. Once each: g_hm_suitor_events. */
 enum { CALL_FROM = 6, CALL_TO = 12 };          /* the morning: the hours someone may come */
@@ -889,20 +877,7 @@ static void event_tick(void)
     const Suitor *s = &kSuitors[E.who];
     int sprite = e->pose == 1 ? s->back : e->pose == 2 ? s->side : s->front;
     if (!ours(SLOT_AT(VISITOR_SLOT))) { if (g_ram[SLOT_AT(VISITOR_SLOT)]) return; put(VISITOR_SLOT, sprite, false, e->x, e->y); }
-    if (near_player(e->x, e->y, 36) && player_free(true)) {
-      show(VISITOR_SLOT, s->front, false);           /* he turns to the player */
-      bool flower = e->flower && g_ram[HM_ITEM_ON_HAND] == IT_FLOWER && (hm_rd16(g_ram, HM_GAME_STATE) & 0x0002);
-      say(e->scene);
-      if (flower && take_from_hands(IT_FLOWER)) {
-        say(e->flower);
-        add_love(E.who, e->love[0] + 100);
-        E.end_day = true;
-      } else if (e->question) ask(e->question, e->opt[0], e->opt[1], event_answer);
-      else { add_love(E.who, e->love[0]); E.end_day = true; }
-      g_hm_suitor_events |= (uint8_t)(1u << E.who);
-      E.state = EV_FOUND;
-    }
-    return;
+    return;                                        /* until the player talks to him (event_talk) */
   }
   case EV_FOUND:
     if (!s_said_pages && !Q.asked && !Q.open && E.end_day) {   /* all said: the night comes */
@@ -917,6 +892,35 @@ static void event_tick(void)
     if (today() != E.day) E.state = EV_NONE;
     return;
   }
+}
+/* (from the player's A) he is found, in front of the player: his scene. As
+ * the girls' in the game (Ann's, Nina's, Ellen's, Eve's: their scripts wait
+ * for the player to talk to them), walking up to him is not enough. True:
+ * said. */
+static void face_player(int who, int slot);
+static bool event_talk(void)
+{
+  if (E.state != EV_CALLED || E.who < 0 || M.next_morning || !M.gone || today() != E.day) return false;
+  const HeartEvent *e = &kSuitors[E.who].event;
+  int map = g_ram[HM_MAP_ID];
+  uint32_t at = SLOT_AT(VISITOR_SLOT);
+  if (map < e->map_from || map > e->map_to || !ours(at)) return false;
+  int fx, fy;
+  player_ahead(&fx, &fy);
+  int dx = slot16(at, SLOT_X) - fx, dy = slot16(at, SLOT_Y) - fy;
+  if (dx < -12 || dx > 12 || dy < -12 || dy > 12) return false;
+  face_player(E.who, VISITOR_SLOT);                  /* he turns to the player */
+  bool flower = e->flower && g_ram[HM_ITEM_ON_HAND] == IT_FLOWER && (hm_rd16(g_ram, HM_GAME_STATE) & 0x0002);
+  say(e->scene);
+  if (flower && take_from_hands(IT_FLOWER)) {
+    say(e->flower);
+    add_love(E.who, e->love[0] + 100);
+    E.end_day = true;
+  } else if (e->question) ask(e->question, e->opt[0], e->opt[1], event_answer);
+  else { add_love(E.who, e->love[0]); E.end_day = true; }
+  g_hm_suitor_events |= (uint8_t)(1u << E.who);
+  E.state = EV_FOUND;
+  return true;
 }
 
 /* ── 4. The festivals: a dance ──────────────────────────────────────────
@@ -1112,7 +1116,7 @@ static void propose(int who)
 enum {
   WEDDING_MAP = 0x2D, LENT_WIFE = 0x0001,
   SLOT_BRIDE = 1, BRIDE_SPRITES = 0x330,
-  GROUP_1E_FROM = 0x967A, GROUP_1E_TO = 0x9A3F,
+  GROUP_1E_FROM = 0xB4967A, GROUP_1E_TO = 0xB49A3F,
 };
 static enum { NO_WEDDING, WEDDING_ASKED, WEDDING_ON } s_wedding;
 static unsigned s_wedding_frames;
@@ -1140,8 +1144,8 @@ static void wedding_tick(void)
   bool town = map >= 4 && map <= 7;
   if (s_wedding == WEDDING_ASKED) {
     uint32_t bride = SLOT_AT(SLOT_BRIDE);
-    int script = slot16(bride, SLOT_SCRIPT);
-    if (town && ram[bride] && ram[bride + SLOT_SCRIPT_BANK] == 0xB4 && script >= GROUP_1E_FROM && script < GROUP_1E_TO) {
+    uint32_t script = script_of(bride);
+    if (town && ram[bride] && script >= GROUP_1E_FROM && script < GROUP_1E_TO) {
       hm_wr16(ram, HM_FLAGS_66, (uint16_t)(hm_rd16(ram, HM_FLAGS_66) & ~LENT_WIFE));   /* given back */
       g_hm_suitor_wed = (uint8_t)((g_hm_suitor_wed & WED_WHO) | WED_MARRIED);
       s_wedding = WEDDING_ON;
@@ -1232,8 +1236,8 @@ static void suitors_map_events(uint8_t *ram, bool done)
 /* the wife's slot, run by her scripts ($B5:8000-$A1FF, as wife.c's) */
 static bool wife_slot(uint32_t at)
 {
-  int pc = slot16(at, SLOT_SCRIPT);
-  return at == SLOT_AT(HUSBAND_SLOT) && g_ram[at] && g_ram[at + SLOT_SCRIPT_BANK] == 0xB5 && pc >= 0x8000 && pc < 0xA200;
+  uint32_t pc = script_of(at);
+  return at == SLOT_AT(HUSBAND_SLOT) && g_ram[at] && pc >= 0xB58000 && pc < 0xB5A200;
 }
 /* In bed (from 18:00) the game shows only the wife's head: one 16 x 16
  * piece ($2F1) on the pillow, the blanket (the map's own tiles, in front of
@@ -1773,6 +1777,7 @@ uint16_t suitors_pad(uint16_t pad)
   if (!pressed || !g_cfg.male_suitors || !player_free(true)) return pad;
   if (today() == 1) return pad;                      /* the first day: the shipper's own lesson, as the game has it */
   int slot = -1;
+  if (event_talk()) { hold = true; return (uint16_t)(pad & ~B_A); }
   if (ann_talk(&slot)) { hold = true; return (uint16_t)(pad & ~B_A); }
   bool holding = hm_rd16(g_ram, HM_GAME_STATE) & 0x0002;
   int who = suitor_in_front(&slot, holding && g_ram[HM_ITEM_ON_HAND]);
@@ -1822,7 +1827,10 @@ static void open_pages(void)
   memset(&s_talk, 0, sizeof s_talk);
   s_talk.pages = s_said_pages;
   for (int p = 0; p < s_said_pages; p++)
-    for (int i = 0; i < TEXTBOX_LINES; i++) s_talk.lines[p][i] = s_said[p][i][0] ? s_said[p][i] : NULL;
+    for (int i = 0; i < TEXTBOX_LINES; i++) {
+      const char *line = s_said[p * TEXTBOX_LINES + i];
+      s_talk.lines[p][i] = line[0] ? line : NULL;
+    }
   textbox_talk_open(&s_talk);
 }
 void suitors_dialog_open(void)
@@ -1830,7 +1838,10 @@ void suitors_dialog_open(void)
   if (s_said_pages) open_pages();
   else if (Q.asked) { Q.open = true; Q.printer.shown = Q.printer.tick = 0; }
 }
-static int q_letters(void) { return textbox_letters(Q.line[0]) + textbox_letters(Q.opt[0]) + textbox_letters(Q.opt[1]); }
+static int q_letters(void)
+{
+  return textbox_letters(Q.line[0]) + textbox_letters(Q.line[1]) + textbox_letters(Q.opt[0]) + textbox_letters(Q.opt[1]);
+}
 static int q_opt_x(int i) { return 16 + 8 * (i ? 15 : 1); }
 bool suitors_dialog_update(const UiInput *in)
 {
@@ -1859,7 +1870,7 @@ void suitors_dialog_draw(uint32_t *dst, int w)
   int ox = (w - 256) / 2;
   textbox_frame(ox);
   int left = Q.printer.shown;
-  textbox_line(ox, 0, Q.line[0], &left);
+  for (int i = 0; i < 2; i++) textbox_line(ox, i, Q.line[i], &left);
   for (int i = 0; i < 2; i++) {
     textbox_text(ox + q_opt_x(i), 191, Q.opt[i], &left);
     if (i == Q.sel && Q.printer.shown >= q_letters()) {   /* the arrow, once all is printed */
@@ -1981,10 +1992,10 @@ static void chin_kept(uint16_t attr, const uint8_t chin[4])
 }
 static int sprite_pieces(int sprite, int dy[4])       /* the game's tables (src/objects.c): the pieces' offsets down */
 {
-  uint32_t bank = sprite >= 0x262 ? 0x87 : 0x86;
-  uint32_t table = sprite >= 0x262 ? 0x878080u + 2u * (uint32_t)(sprite - 0x262) : 0x868080u + 2u * (uint32_t)sprite;
-  uint32_t entry = bank << 16 | hm_bus_rd16(g_ram, table);
-  uint32_t list = bank << 16 | hm_bus_rd16(g_ram, entry);
+  uint32_t table = hm_rom_at(sprite >= 0x262 ? 0x878080u : 0x868080u), bank = table & 0xFF0000u;
+  table += sprite >= 0x262 ? 2u * (uint32_t)(sprite - 0x262) : 2u * (uint32_t)sprite;
+  uint32_t entry = bank | hm_bus_rd16(g_ram, table);
+  uint32_t list = bank | hm_bus_rd16(g_ram, entry);
   int n = hm_bus_rd8(g_ram, list);
   if (n > 4) n = 4;
   for (int k = 0; k < n; k++) dy[k] = (int8_t)hm_bus_rd8(g_ram, list + 1 + 5u * (uint32_t)k + 3);
@@ -1999,8 +2010,9 @@ static void wedding_suit(void)
   uint32_t at = SLOT_AT(SLOT_BRIDE);
   int sprite = slot16(at, SLOT_SPRITE);
   if (!g_ram[at] || !(sprite == s->front || sprite == s->front + 1 || sprite == s->side)) return;
+  const uint8_t *colours = g_rom + hm_rom_file(TOWNSFOLK_COLOURS);   /* in another version, where it has them */
   for (int i = 0; i < 16; i++) {
-    uint16_t c = (uint16_t)(g_rom[TOWNSFOLK_COLOURS + 2 * i] | g_rom[TOWNSFOLK_COLOURS + 2 * i + 1] << 8);
+    uint16_t c = (uint16_t)(colours[2 * i] | colours[2 * i + 1] << 8);
     if (kSuit[who] & (1u << i)) {
       int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31, l = (r * 3 + g * 6 + b) / 10;   /* 0-31 */
       int w = 25 + l * 6 / 31;                        /* white, the darker shades a very light grey */
@@ -2010,7 +2022,7 @@ static void wedding_suit(void)
   }
   if (kChin[who][0])                                  /* the chin's colour, kept (see below) */
     g_ppu->cgram[0x80 + 16 * SUIT_PALETTE + kChin[who][1]] =
-      (uint16_t)(g_rom[TOWNSFOLK_COLOURS + 2 * kChin[who][0]] | g_rom[TOWNSFOLK_COLOURS + 2 * kChin[who][0] + 1] << 8);
+      (uint16_t)(colours[2 * kChin[who][0]] | colours[2 * kChin[who][0] + 1] << 8);
   int dy[4], n = sprite_pieces(sprite, dy), body = 0;
   for (int k = 1; k < n; k++) if (dy[k] > dy[body]) body = k;
   int sx = slot16(at, SLOT_X) - hm_rd16(g_ram, HM_CAMERA_X), sy = slot16(at, SLOT_Y) - hm_rd16(g_ram, HM_CAMERA_Y);

@@ -233,6 +233,7 @@ void config_load(void)
         else if (!strcmp(k, "contextbuttons")) c->context_buttons = yes(v);
         else if (!strcmp(k, "remotetoolshed")) c->remote_tool_shed = yes(v);
         else if (!strcmp(k, "cropbag")) c->crop_bag = yes(v);
+        else if (!strcmp(k, "handfeeding")) c->hand_feed = yes(v);
         else if (!strcmp(k, "wifehelps")) c->wife_help = yes(v);
         else if (!strcmp(k, "wifeoldclothes")) c->wife_clothes = yes(v);
         else if (!strcmp(k, "harvestgoddess")) c->goddess = yes(v);
@@ -301,8 +302,8 @@ void config_save(void)
     fprintf(f, "\n[Video]\nFullscreen = %d\nScale = %d\nVSync = %d\nSpriteLimits = %d\n# Widescreen: 0 original (4:3), 1 16:9, 2 without limit\nWidescreen = %d\nBorderBackground = %d\nExactPixels = %d\nSmoothPixels = %d\nZoom = %d\n# Filter: 0 none, 1 scanlines, 2 CRT, 3 green\nFilter = %d\n\n",
             c->fullscreen, c->scale, c->vsync, c->sprite_limits, c->widescreen, c->border_background, c->exact_pixels, c->smooth, c->zoom, c->filter);
     fprintf(f, "[Sound]\nVolume = %d\n\n", c->volume);
-    fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
-            c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
+    fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nHandFeeding = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
+            c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->hand_feed, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
     fprintf(f,"RemoteToolShed = %d\nToolOrder = %s\n\n",c->remote_tool_shed,c->tool_order);
     fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
             c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);

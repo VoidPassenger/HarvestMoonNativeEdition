@@ -44,6 +44,17 @@ bool host_running(void);               /* a game is going (not before the first 
 const char *host_rom(void);            /* the ROM being played, or "" */
 enum { STATE_PREVIEW_W = 96, STATE_PREVIEW_H = 54 };
 bool host_state_preview(int slot, uint32_t *pixels);
+#include "romcode.h"
+/* mod i alone, for the launcher's list of mods: its code and the
+ * improvements, and the other mods in mods/ that change the same bytes */
+typedef struct {
+  int version;           /* the ROM to be played (HM_ROM_USA...; -1 not known) */
+  bool fits;             /* the mod is for it */
+  RomcodeReport code;     /* (only with the USA ROM) */
+  int n;                 /* other mods that change some of the same bytes */
+  int with[8];           /* which (modpack_get) */
+} ModReport;
+bool host_mod_report(int i, ModReport *rep);
 bool host_state_info(int slot, char *when, size_t n);
 void host_toast(const char *text);
 void host_text_sound(void);         /* the game's text-letter sound (menus drawn by the host) */

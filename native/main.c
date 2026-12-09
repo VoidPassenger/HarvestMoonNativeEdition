@@ -9,7 +9,7 @@
  * the frame's time, and the window waits for the next 1/60 s.
  *
  *   HarvestMoonNative [rom.sfc] [--scale N] [--fullscreen] [--no-vsync] [--sprite-limits]
- *                     [--no-launcher] [--script file --headless --dump-dir dir [--mods]]
+ *                     [--no-launcher] [--game rom] [--saves folder] [--script file --headless --dump-dir dir [--mods]]
  *
  * Around the game: a launcher (launcher.c: games, options, controls, the
  * improvements), the recompilation's improvements (mods.c), its pause menu
@@ -36,12 +36,14 @@
 #include "hm_vars.h"
 #include "hm_ram.h"
 #include "native.h"
+#include "achievements.h"
 #include "config.h"
 #include "host.h"
 #include "romfile.h"
 #include "i18n.h"
 #include "launcher.h"
 #include "modpack.h"
+#include "romcode.h"
 #include "mods.h"
 #include "pause.h"
 #include "second.h"
@@ -61,6 +63,7 @@ static uint32_t s_bg[W_MAX * H];          /* the game's last picture behind the 
 static int s_fw = W;                      /* the picture's width: 256, or wider for widescreen */
 static uint8_t s_sram[SRAM_SIZE], s_sram_saved[SRAM_SIZE];
 static char s_sram_path[1100], s_rom_path[1024];
+static char s_save_dir[1024];                /* --saves: the diaries and states there, not next to the ROM */
 static uint8_t *s_rom; static uint32_t s_rom_size, s_rom_crc;
 static bool s_headless, s_fast, s_quit, s_booted, s_mods = true;
 static bool s_bag_key;        /* the crop bag's key (Q, left trigger, middle button) */
@@ -104,8 +107,32 @@ static int s_save_slot, s_load_slot;
 static uint32_t s_cur_pc;                 /* the routine running (GameLoop: save states can be made) */
 
 /* ── Saved games ──────────────────────────────────────────────────────── */
+/* how many of each the crop bag's places hold, for both diaries
+ * (g_hm_bag_diary, src/save.c): the diary has no room for them, so they
+ * are kept beside it, in <rom>.bag */
+static uint8_t s_bag_saved[sizeof g_hm_bag_diary];
+static void bag_path(char *out, size_t n)
+{
+  snprintf(out, n, "%s", s_sram_path);
+  size_t l = strlen(out);
+  if (l > 4) out[l - 4] = 0;               /* ".srm" */
+  strncat(out, ".bag", n - strlen(out) - 1);
+}
+static void bag_load(void)
+{
+  memset(g_hm_bag_diary, 0, sizeof g_hm_bag_diary);
+  char path[1200]; bag_path(path, sizeof path);
+  FILE *f = fopen(path, "rb");
+  if (f) { size_t got = fread(g_hm_bag_diary, 1, sizeof g_hm_bag_diary, f); (void)got; fclose(f); }
+  memcpy(s_bag_saved, g_hm_bag_diary, sizeof s_bag_saved);
+}
 static void sram_save(void)
 {
+  if (s_sram_path[0] && memcmp(g_hm_bag_diary, s_bag_saved, sizeof s_bag_saved)) {
+    char path[1200]; bag_path(path, sizeof path);
+    FILE *f = fopen(path, "wb");
+    if (f) { fwrite(g_hm_bag_diary, 1, sizeof g_hm_bag_diary, f); fclose(f); memcpy(s_bag_saved, g_hm_bag_diary, sizeof s_bag_saved); }
+  }
   if (!s_sram_path[0] || !memcmp(s_sram, s_sram_saved, SRAM_SIZE)) return;
   FILE *f = fopen(s_sram_path, "wb");
   if (!f) return;
@@ -180,9 +207,9 @@ static void script_load(const char *path)
       e->kind = S_GOTO; e->addr = (uint32_t)atoi(a1); e->value = (uint16_t)atoi(a2);
       e->timeout = n >= 4 ? atoi(a3) : 1200;
     }
-    else if (!strcmp(cmd, "suitor")) {             /* tests: suitor <who 0-4> <love> | suitor events <hex> | suitor wed <hex> | suitor bag <item hex> | suitor goddess <flags hex> | suitor ghearts <n> | suitor gday <n> | suitor show */
+    else if (!strcmp(cmd, "suitor")) {             /* tests: suitor <who 0-4> <love> | suitor events <hex> | suitor wed <hex> | suitor bag <item hex> | suitor bagshow | suitor goddess <flags hex> | suitor ghearts <n> | suitor gday <n> | suitor show */
       e->kind = S_SUITOR;
-      e->addr = !strcmp(a1, "events") ? 100 : !strcmp(a1, "wed") ? 101 : !strcmp(a1, "show") ? 102 : !strcmp(a1, "bag") ? 103 : !strcmp(a1, "goddess") ? 104 : !strcmp(a1, "ghearts") ? 105 : !strcmp(a1, "gday") ? 106 : (uint32_t)atoi(a1);
+      e->addr = !strcmp(a1, "events") ? 100 : !strcmp(a1, "wed") ? 101 : !strcmp(a1, "show") ? 102 : !strcmp(a1, "bag") ? 103 : !strcmp(a1, "goddess") ? 104 : !strcmp(a1, "ghearts") ? 105 : !strcmp(a1, "gday") ? 106 : !strcmp(a1, "bagshow") ? 107 : (uint32_t)atoi(a1);
       e->value = (uint16_t)strtoul(a2, NULL, e->addr >= 100 && e->addr < 105 ? 16 : 10);
     }          /* --script-menus: the pause menu, as M opens it */
     else if (!strcmp(cmd, "mouse")) {
@@ -330,7 +357,8 @@ static uint16_t script_tick(void)
         else if (e->addr == 104) { g_hm_goddess_flags = (uint8_t)e->value; g_hm_goddess_hearts = 1000; }   /* the Goddess: her flags, her ten hearts */
         else if (e->addr == 105) g_hm_goddess_hearts = e->value;   /* the Goddess's hearts alone */
         else if (e->addr == 106) g_hm_goddess_day = e->value;      /* her day (the last offering, the proposal) */
-        else if (e->addr == 103) { int i = 0; while (i < 8 && g_hm_bag[i]) i++; g_hm_bag[i] = (uint8_t)e->value; }   /* into the crop bag ("bag" takes it out) */
+        else if (e->addr == 103) mods_bag_add((uint8_t)e->value);   /* into the crop bag ("bag" takes it out) */
+        else if (e->addr == 107) { fprintf(stderr, "script f=%llu bag", (unsigned long long)s_frame); for (int i = 0; i < 9; i++) fprintf(stderr, " %02X:%u", g_hm_bag[i], g_hm_bag_n[i]); fprintf(stderr, "\n"); }   /* what is in the crop bag */
         else if (e->addr < HM_SUITORS) g_hm_suitor[e->addr] = (uint16_t)((g_hm_suitor[e->addr] & ~0x3FF) | (e->value & 0x3FF));
         else fprintf(stderr, "script f=%llu suitor %u = %u\n", (unsigned long long)s_frame, (unsigned)e->addr, (unsigned)e->value);
       }
@@ -1125,6 +1153,7 @@ static void set_fast(bool on)
 static void quit_now(void)
 {
   sram_save();
+  achievements_shutdown();
   if (s_log_path[0] && s_t0) {
     FILE *lg = fopen(s_log_path, "a");
     double secs = (SDL_GetTicksNS() - s_t0) / 1e9;
@@ -1712,6 +1741,7 @@ static void end_of_frame(uint8_t *ram)
   native_draw_frame(s_pixels, s_fw, ml, mr, s_dialogue_visible ? s_dialogue : NULL);
   if (s_headless) video_frame(s_pixels);
   s_frame++;
+  achievements_frame(ram);
   run_sound();
 
   uint16_t pad = 0;
@@ -1772,6 +1802,7 @@ static void end_of_frame(uint8_t *ram)
   s_hud_pad = 0;
   if (s_mods) pad = mods_mouse_pad(pad);
   if (s_mods) { bool key = s_bag_key || s_script_bag > 0; if (s_script_bag > 0) s_script_bag--; pad = mods_bag_pad(pad, key); }
+  if (s_mods) pad = mods_feed_pad(pad);
   if (s_mods) pad = wife_pad(pad);
   if (s_mods) pad = goddess_pad(pad);
   if (s_mods) pad = suitors_pad(pad);
@@ -1936,15 +1967,62 @@ static uint32_t crc32_of(const uint8_t *d, size_t n)
   for (size_t i = 0; i < n; i++) { c ^= d[i]; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; }
   return c ^ 0xFFFFFFFFu;
 }
+/* --saves <folder> (RecompLauncher's, so it can back them up): the diary
+ * and the states of <rom>.sfc are <folder>/<rom>.srm, .st1 ... .st10. The
+ * first time, those found next to the ROM are copied there (and left). */
+static void copy_file(const char *from, const char *to)
+{
+  size_t n = 0;
+  void *d = SDL_LoadFile(from, &n);
+  if (!d) return;
+  SDL_IOStream *o = SDL_IOFromFile(to, "wb");
+  if (o) { SDL_WriteIO(o, d, n); SDL_CloseIO(o); }
+  SDL_free(d);
+}
+static void saves_moved(void)
+{
+  char old[1100], name[600];
+  snprintf(old, sizeof old, "%s", s_sram_path);
+  const char *b = strrchr(old, '/'), *b2 = strrchr(old, '\\');
+  if (b2 > b) b = b2;
+  snprintf(name, sizeof name, "%s", b ? b + 1 : old);
+  SDL_CreateDirectory(s_save_dir);
+  size_t l = strlen(s_save_dir);
+  bool sep = l && (s_save_dir[l - 1] == '/' || s_save_dir[l - 1] == '\\');
+  snprintf(s_sram_path, sizeof s_sram_path, "%s%s%s", s_save_dir, sep ? "" : "/", name);
+  SDL_PathInfo info;
+  if (SDL_GetPathInfo(s_sram_path, &info)) return;      /* moved already */
+  if (!SDL_GetPathInfo(old, &info)) return;             /* nothing to move */
+  copy_file(old, s_sram_path);
+  { char from[1200], to[1200];                          /* the bag's counts */
+    snprintf(from, sizeof from, "%.*s.bag", (int)(strlen(old) - 4), old);
+    snprintf(to, sizeof to, "%.*s.bag", (int)(strlen(s_sram_path) - 4), s_sram_path);
+    if (SDL_GetPathInfo(from, &info)) copy_file(from, to); }
+  for (int slot = 1; slot <= 10; slot++) {
+    char from[1200], to[1200], ext[8];
+    snprintf(ext, sizeof ext, ".st%d", slot);
+    snprintf(from, sizeof from, "%.*s%s", (int)(strlen(old) - 4), old, ext);
+    snprintf(to, sizeof to, "%.*s%s", (int)(strlen(s_sram_path) - 4), s_sram_path, ext);
+    if (SDL_GetPathInfo(from, &info)) copy_file(from, to);
+  }
+}
 /* the ROM at `path` in use, with its battery RAM */
 static bool use_rom(const char *path)
 {
   uint32_t size = 0;
   uint8_t *rom = romfile_read(path, &size, NULL);
   if (!rom) return false;
-  /* the community's mods (mods/), on this copy in memory */
+  /* the community's mods (mods/), on this copy in memory; the routines
+   * whose code they change run from the patched ROM (romcode.c) */
   char why[300];
+  uint32_t orig_size = size;
+  uint8_t *orig = malloc(size);
+  if (orig) memcpy(orig, rom, size);
   int mods = modpack_apply(&rom, &size, why, sizeof why);
+  /* the routines' addresses (routines.inc) are the USA ROM's: a mod's code
+   * runs from the ROM only on that one */
+  romcode_setup(orig, orig_size, mods && hm_rom_identify(orig, orig_size) == HM_ROM_USA ? rom : NULL, size);
+  free(orig);
   if (why[0]) { char t[400]; snprintf(t, sizeof t, "%s %s", T("A mod could not be used:"), why); host_toast(t); }
   if (mods && s_log_path[0]) { FILE *lg = fopen(s_log_path, "a"); if (lg) { fprintf(lg, "mods %s\n", g_cfg.mods_on); fclose(lg); } }
   sram_save();
@@ -1955,13 +2033,54 @@ static bool use_rom(const char *path)
   char *dot = strrchr(s_sram_path, '.');
   if (dot && !strchr(dot, '/') && !strchr(dot, '\\')) *dot = 0;
   strncat(s_sram_path, ".srm", sizeof s_sram_path - strlen(s_sram_path) - 1);
+  if (s_save_dir[0]) saves_moved();
   memset(s_sram, 0, sizeof s_sram);
   FILE *f = fopen(s_sram_path, "rb");
   if (f) { size_t got = fread(s_sram, 1, SRAM_SIZE, f); (void)got; fclose(f); }
   memcpy(s_sram_saved, s_sram, SRAM_SIZE);
+  bag_load();
   return true;
 }
 bool host_running(void) { return s_booted; }
+/* the launcher's list of mods: what mod i alone does to the game's code
+ * and the improvements, and which other mods change the same bytes (the
+ * ROM to be played, read again) */
+static uint8_t *mod_alone(int i, const uint8_t *orig, uint32_t size, uint32_t *sz)
+{
+  uint8_t *rom = malloc(size);
+  if (!rom) return NULL;
+  memcpy(rom, orig, size);
+  *sz = size;
+  if (modpack_apply_one(i, &rom, sz)) return rom;
+  free(rom);
+  return NULL;
+}
+bool host_mod_report(int i, ModReport *rep)
+{
+  memset(rep, 0, sizeof *rep);
+  const char *path = s_booted ? s_rom_path : g_cfg.rom;
+  uint32_t size = 0, sz = 0;
+  uint8_t *orig = path[0] ? romfile_read(path, &size, NULL) : NULL;
+  if (!orig) return false;
+  rep->version = hm_rom_identify(orig, size);
+  rep->fits = modpack_fits(i, rep->version);
+  if (!rep->fits || rep->version != HM_ROM_USA) { free(orig); return true; }   /* what it does: only on the USA ROM */
+  uint8_t *rom = mod_alone(i, orig, size, &sz);
+  bool ok = rom && romcode_report(orig, size, rom, sz, &rep->code);
+  for (int j = 0; ok && j < modpack_count() && rep->n < 8; j++) {
+    if (j == i || !modpack_get(j)->patches) continue;
+    uint32_t sz2 = 0;
+    uint8_t *other = mod_alone(j, orig, size, &sz2);
+    if (!other) continue;
+    bool both = false;
+    for (uint32_t k = 0; k < size && k < sz && k < sz2 && !both; k++) both = rom[k] != orig[k] && other[k] != orig[k];
+    if (both) rep->with[rep->n++] = j;
+    free(other);
+  }
+  free(rom);
+  free(orig);
+  return ok;
+}
 const char *host_rom(void) { return s_rom_path; }
 
 /* the system's file window (its answer may come on another thread) */
@@ -2061,7 +2180,7 @@ PickResult host_poll_file(char *out, size_t n)
   bool zipped;
   uint32_t size;
   uint8_t *rom = romfile_read(s_dialog_path, &size, &zipped);
-  if (!rom || memcmp(rom + 0x7fc0, "HARVEST MOON", 12)) {
+  if (!rom || (memcmp(rom + 0x7fc0, "HARVEST MOON", 12) && crc32_of(rom,size)!=0xD10C3CFAu)) {
     free(rom);
     host_toast(zipped ? T("No readable Harvest Moon ROM was found in the ZIP.")
                       : T("Not Harvest Moon: this program only plays Harvest Moon (SNES)."));
@@ -2130,6 +2249,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[i], "--widescreen")) cli_ws = true;
     else if (!strcmp(argv[i], "--wav") && i + 1 < argc) s_wav = fopen(argv[++i], "wb");
     else if (!strcmp(argv[i], "--game") && i + 1 < argc) rom_arg = argv[++i];   /* the ROM, named (as RecompLauncher passes it) */
+    else if (!strcmp(argv[i], "--saves") && i + 1 < argc) snprintf(s_save_dir, sizeof s_save_dir, "%s", argv[++i]);   /* (as RecompLauncher passes it) */
     else if (argv[i][0] != '-') rom_arg = argv[i];
   }
   if (s_headless && !cli_mods) {
@@ -2245,6 +2365,7 @@ int main(int argc, char **argv)
 
   g_hm_frame_hook = end_of_frame;
   g_native_lag_frame = lag_frame;
+  achievements_init();
   s_booted = true;
   switch ((s_jump = SET_JUMP())) {
   case J_START: boot(); break;
@@ -2267,6 +2388,7 @@ int main(int argc, char **argv)
   case J_ENDLESS:
     native_state_load(s_load_buf, s_load_len);
     mods_reset_dog_call();
+    if (s_jump == J_STATE) achievements_state_loaded();
     if (s_jump == J_ENDLESS) mods_endless_restored();
     s_regs = s_load_regs;
     g_hm_next = 0x808083;

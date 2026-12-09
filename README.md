@@ -7,6 +7,12 @@
 
 **English** · [Español](README.es.md) · [Português do Brasil](README.pt-BR.md)
 
+[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
+
+## 2.3.1
+
+The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
+
 ## What's new in Native Edition
 
 ### Widescreen and camera
@@ -48,7 +54,6 @@ Computed with `python3 tools/progress.py --decomp ../HM-Decomp` over the HM-Deco
 ![platform: Windows / macOS / Linux / Android](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Windows%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)
 ![ROM: not included](https://img.shields.io/badge/ROM-not%20included-red)
 
-[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
 The whole game rewritten, routine by routine, as C a person can read and
 change, and **playable on that C alone**. Every routine was checked against
@@ -63,20 +68,21 @@ DasK) and is a sister project of
 ## Play it
 
 > [!IMPORTANT]
-> **You need your own, legally obtained copy of Harvest Moon (USA).** No
+> **You need your own, legally obtained copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** No
 > ROM and nothing taken from it is included: the first time, the program
-> asks for your copy, checks it and remembers it. Please don't ask for ROMs.
+> asks for your copy, checks it and remembers it (**Change ROM**, in its
+> menu, plays another one). Please don't ask for ROMs.
 
 Download a Native Edition build from this fork's releases, or [build from source](#building-and-checking).
 
-**[⬇ Download v1.0.0](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v1.0.0)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
+**[⬇ Download v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
 
 | | Download | Or build it yourself |
 |---|---|---|
-| **Windows** 10/11 | [**HarvestMoon-1.0.0-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
-| **Mac** (macOS 11+) | [**HarvestMoon-1.0.0-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
-| **Android** 8+ | [**HarvestMoon-1.0.0-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
-| **Linux** (x86_64) | [**HarvestMoon-1.0.0-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v1.0.0/HarvestMoon-1.0.0-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
+| **Windows** 10/11 | [**HarvestMoon-2.3.1-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
+| **Mac** (macOS 11+) | [**HarvestMoon-2.3.1-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
+| **Android** 8+ | [**HarvestMoon-2.3.1-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
+| **Linux** (x86_64) | [**HarvestMoon-2.3.1-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
 
 The in-game ROM picker also accepts a ZIP containing a .sfc or .smc file and starts the game after extraction. During play, open **Options → Back up diaries** to export both cartridge diaries as one .srm file. **Restore diaries** imports that file and restarts the game. Numbered save states are stored separately.
 
@@ -158,10 +164,46 @@ and today's care. The menu uses sprites from your ROM alongside custom HUD artwo
 |---|---|---|---|
 | ![Inventory](docs/screenshots/pause_tools.png) | ![Hearts](docs/screenshots/pause_hearts.png) | ![Farm](docs/screenshots/pause_farm.png) | ![Animals](docs/screenshots/pause_animals.png) |
 
+### New: male suitors
+
+Five men can be courted as the girls are (an improvement, off by default):
+**Eve's fan**, **a carpenter**, **Ann's father** and **the two shipping
+workers**. Each has his own favourite gifts, lines in the game's text box,
+hearts in the pause menu, a **heart event** at five hearts, a dance at the
+Flower and Harvest festivals and his own line on the Star Night. At ten
+hearts the Blue Feather brings **the wedding** (the game's own scene);
+married, he lives the wife's day in the house and on the farm, and with
+"Your wife helps" he does her chores. Children come by **adoption**: two
+Harvest Sprites bring the baby to the crib. He is in **the ending** too.
+Everything is kept in the diary ([details](CHANGELOG.md),
+[the plan](docs/suitors/PLAN.md)).
+
+| The wedding | At home |
+|---|---|
+| ![The wedding](docs/screenshots/suitors_wedding.png) | ![At home](docs/screenshots/suitors_home.png) |
+
+### New: the Goddess of Spring
+
+Offerings at her pond on the mountain raise her hearts (an improvement, off
+by default). At ten hearts, a **Golden Feather** shown at her pond calls her
+out of the water; a week later **the wedding** plays in front of the church,
+with the seven Harvest Sprites as guests. Married, she floats through the
+wife's day, blesses the field at midday, talks to you, can have
+**children** and walks with you in **the ending**. Her face and hearts are
+in the pause menu ([details](CHANGELOG.md)).
+
+| Her hearts | The wedding | At home | Talking | A child | The ending |
+|---|---|---|---|---|---|
+| ![Hearts](docs/screenshots/goddess_hearts.png) | ![Wedding](docs/screenshots/goddess_wedding.png) | ![Home](docs/screenshots/goddess_home.png) | ![Talking](docs/screenshots/goddess_talk.png) | ![Child](docs/screenshots/goddess_child.png) | ![Ending](docs/screenshots/goddess_ending.png) |
+
 ### More improvements
 
-- **Crop bag** (with the pause menu): Q keeps what you carry, up to 9;
-  held at the shipping box, it ships them all.
+- **Crop bag** (with the pause menu): Q keeps what you carry, fodder from
+  the silo too: 9 places of up to 10 of a kind, and takes out of the place
+  you mark in the pause menu; held at the shipping box, it ships that
+  place, all of it.
+- **Hand feeding**: in the barn, A with fodder in your hands facing a grown
+  cow, and she eats it from your hand (fed for the day, her trough empty).
 - **Your wife helps**: married, with her ten hearts, she offers to help
   for a day, three or a week; mornings she feeds the animals and waters
   (half of the work at most, each plant as long as you would).
@@ -241,12 +283,17 @@ AI's help, that's fine: just don't use it.
 This repository and its releases **contain no ROM and nothing generated
 from one** (no code, graphics, text or music of the game): the programs read
 your copy when they start. You need your own legal copy of *Harvest Moon
-(USA)*: SHA-256
-`73a3aa87ddd5ce5df5ba51292316f42b6e128280179b0a1b11b4dcddc17d4163`.
+(USA)*, SHA-256
+`73a3aa87ddd5ce5df5ba51292316f42b6e128280179b0a1b11b4dcddc17d4163`, of
+*Harvest Moon (Europe)*, SHA-256
+`8132c05907286564bff12906df6f30c2dc6166c7e3f2a6dcafadef8aa29106df`, or of
+*Bokujou Monogatari (Japan)*, SHA-256
+`c6f59a195737ff5c5eaa15a9f38e8ec38dcb9f6b62a649a93ac4e0d14ba90392`
+(see [docs/versiones/MAP.md](docs/versiones/MAP.md)).
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE), the same as HarvestMoonSNESRecomp:
+[PolyForm Noncommercial 2.3.1](LICENSE), the same as HarvestMoonSNESRecomp:
 free for non-commercial use. It covers this repository's code only, not the
 game or its data.
 
@@ -260,6 +307,9 @@ game or its data.
 - [HarvestMoonSNESRecomp](https://github.com/RodriLoy/HarvestMoonSNESRecomp):
   the improvements, the pause menu and the RAM map `hm_ram.h`.
 - [SDL3](https://libsdl.org): window, sound and gamepads.
+- [Recomp Achievements](https://github.com/elripalda/RecompAchievements)
+  (RecompLauncher, with rcheevos and cJSON, MIT): the achievements
+  (`third_party/rl_achievements/`, with its license).
 - [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
   [Tiny5](https://github.com/Gissio/font_tiny5) (SIL OFL): the menus' type.
   The icons and the launcher's farm are drawn for this project.

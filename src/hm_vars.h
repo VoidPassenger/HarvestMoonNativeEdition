@@ -260,6 +260,9 @@
 #define HM_HORSE_NAME            0x089D  /* 4 bytes */
 #define HM_SEASON_TEXT           0x08B3  /* 6 x 16b: the season's name, as text codes
                                             (LoadDateNames) */
+#define HM_JP_SEASON_TEXT        0x08B1  /* 16b: the Japanese version's instead, one
+                                            code (its RAM: hm_decomp.h) */
+#define HM_JP_WEEKDAY_TEXT       0x08B3  /* 16b: and its weekday's */
 #define HM_PLAYER_NAME_WORDS     0x08D5  /* 4 x 16b: 16-bit copies of the names: the
                                             player's, */
 #define HM_DOG_NAME_WORDS        0x08DD  /* the dog's, */
@@ -522,25 +525,25 @@
 /* ── Tables in the ROM ─────────────────────────────────────────────────────────────────
  * The bus addresses of ROM tables that several files read (not RAM, so no
  * HM_). The name in HM-Decomp is in brackets. */
-#define DMA_CHANNEL_BITS         0x808B3C /* 8 bytes: 1 << the channel */
-#define MAPS_GRAPHICS_TABLE      0x80AA7C /* a word per map: its graphics
+#define DMA_CHANNEL_BITS         HM_ROM(0x808B3C) /* 8 bytes: 1 << the channel */
+#define MAPS_GRAPHICS_TABLE      HM_ROM(0x80AA7C) /* a word per map: its graphics
                                              (Maps_Graphics_Table) */
-#define DOOR_TABLE               0x80B6F5 /* the doors: the destination map, the map
+#define DOOR_TABLE               HM_ROM(0x80B6F5) /* the doors: the destination map, the map
                                              animation, when it is shut, where the player
                                              arrives (the DOOR_* fields of
                                              playerstate.c); interact.c reads its opening
                                              hours (Unk_Table13) */
-#define SHED_ITEM_TABLE          0x81BE0F /* 8 bytes per item: +6 its byte in
+#define SHED_ITEM_TABLE          HM_ROM(0x81BE0F) /* 8 bytes per item: +6 its byte in
                                              HM_SHED_ITEMS, +7 its bit; also the shed's
                                              list */
-#define FEED_BOX_BITS            0x82A571 /* a word per feed box: its bit (1 << n) in
+#define FEED_BOX_BITS            HM_ROM(0x82A571) /* a word per feed box: its bit (1 << n) in
                                              HM_COW_TROUGHS / HM_CHICKEN_TROUGHS
                                              (Cow_Feed_Flags) */
-#define PICK_UP_ITEMS            0x82CFB4 /* per tile type x 4 + the season: the item
+#define PICK_UP_ITEMS            HM_ROM(0x82CFB4) /* per tile type x 4 + the season: the item
                                              picked up there (DATA8_82CFB4) */
-#define NAME_LETTER_AT           0x82EB4D /* the names screen: the VRAM place of each
+#define NAME_LETTER_AT           HM_ROM(0x82EB4D) /* the names screen: the VRAM place of each
                                              letter (DATA16_82EB4D) */
-#define CHICKEN_PLACES           0x83CA10 /* 4 bytes per chicken (nest): x, y in the coop
+#define CHICKEN_PLACES           HM_ROM(0x83CA10) /* 4 bytes per chicken (nest): x, y in the coop
                                              (DATA16_83CA10) */
-#define COW_PLACES               0x83CA44 /* 4 bytes per cow: x, y in the barn
+#define COW_PLACES               HM_ROM(0x83CA44) /* 4 bytes per cow: x, y in the barn
                                              (Table_CowsSpawnPos) */

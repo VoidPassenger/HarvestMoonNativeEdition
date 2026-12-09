@@ -99,7 +99,9 @@ endif()
 target_include_directories(HarvestMoonNative PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src
   ${RUNNER} ${RUNNER}/snes)
-target_link_libraries(HarvestMoonNative PRIVATE hm_chips SDL3::SDL3)
+# Recomp Achievements, RecompLauncher's achievements (third_party/rl_achievements)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/rl_achievements ${CMAKE_CURRENT_BINARY_DIR}/rl_achievements)
+target_link_libraries(HarvestMoonNative PRIVATE hm_chips SDL3::SDL3 rl_achievements)
 if(NOT MSVC)
   target_link_libraries(HarvestMoonNative PRIVATE m)
 endif()
@@ -110,11 +112,13 @@ if(WIN32)
   target_link_libraries(HarvestMoonNative PRIVATE winhttp)
   set_target_properties(HarvestMoonNative PROPERTIES WIN32_EXECUTABLE ON)
   # file names in UTF-8 (a ROM in a folder with accents opens): MSVC merges
-  # the .manifest itself, MinGW takes it as a resource
+  # the .manifest itself, MinGW takes it as a resource; both put the
+  # program's icon in (win/HarvestMoon.ico)
+  enable_language(RC)
   if(MSVC)
-    target_sources(HarvestMoonNative PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/win/utf8.manifest)
+    target_sources(HarvestMoonNative PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/win/utf8.manifest
+      ${CMAKE_CURRENT_SOURCE_DIR}/win/icon.rc)
   else()
-    enable_language(RC)
     target_sources(HarvestMoonNative PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/win/utf8.rc)
   endif()
 endif()

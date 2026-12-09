@@ -23,16 +23,16 @@
 #include "hm_vars.h"
 #include "hm_regs.h"
 
-#define TEXT_POINTERS     0x839BF6
-#define ARROW_PLACES      0x83947D   /* 12 words: VRAM address of each arrow place */
+#define TEXT_POINTERS     HM_ROM(0x839BF6)
+#define ARROW_PLACES      HM_ROM(0x83947D)   /* 12 words: VRAM address of each arrow place */
 #define ARROW_FRAME_0     0x9457     /* $83:9457: 2x2 tilemap entries, arrow up */
 #define ARROW_FRAME_1     0x945F     /* $83:945F: the other frame */
 #define BOX_OPEN_FLAG     0x4000
-#define BLANK_LETTERS     0x9CBBA3   /* ROM: the box's letter tiles, blank */
+#define BLANK_LETTERS     HM_ROM(0x9CBBA3)   /* ROM: the box's letter tiles, blank */
 
 /* VRAM (word addresses) */
 #define VRAM_LETTERS      0x5000     /* the box's letter tiles (the first letter at + $10) */
-#define VRAM_WAIT_MARK    0x5528     /* where the "waiting" mark blinks */
+#define VRAM_WAIT_MARK    (hm_wide_letters() ? 0x5520 : 0x5528)   /* where the "waiting" mark blinks */
 
 /* $0189 is HM_TEXT_TICK (hm_ram.h): the frames between letters (0-4) */
 #define NAME_LAST         0x018D     /* the name's letters - 1 */
@@ -57,7 +57,7 @@
 #define POWER             0x7E       /* PrintDigit: the power of ten (16b), then the digit */
 #define POWER_HIGH        0x80       /*   the power's high byte */
 
-static uint32_t db_addr(const HmRegs *r, uint16_t addr) { return (uint32_t)r->db << 16 | addr; }
+static uint32_t db_addr(const HmRegs *r, uint16_t addr) { return hm_rom_at((uint32_t)r->db << 16 | addr); }
 static uint8_t rd8(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd8(ram, db_addr(r, a)); }
 static uint16_t rd16(uint8_t *ram, const HmRegs *r, uint16_t a) { return hm_bus_rd16(ram, db_addr(r, a)); }
 static void wr8(uint8_t *ram, const HmRegs *r, uint16_t a, uint8_t v) { hm_bus_wr8(ram, db_addr(r, a), v); }
@@ -79,6 +79,7 @@ static uint16_t extra_scroll(uint8_t *ram, const HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_StartTextBox(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83935F);
   uint16_t text = r->x;
   wr16(ram, r, HM_TEXT_NUMBER, text);
   wr16(ram, r, HM_TEXT_X, VRAM_LETTERS + 0x10);       /* LDA #$5000; CLC; ADC #$10 */
@@ -119,6 +120,7 @@ void hm_StartTextBox(uint8_t *ram, HmRegs *r)
 
 void hm_ClearTextBox(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83932D);
   *hm_dp(ram, r, DMA_CHANNEL) = 6;
   *hm_dp(ram, r, DMA_BBAD) = BBAD_VRAM;               /* VRAM data port */
   r->x = VRAM_LETTERS;
@@ -147,6 +149,7 @@ void hm_ClearTextBox(uint8_t *ram, HmRegs *r)
 
 void hm_CloseTextBox(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8393F9);
   wr8(ram, r, HM_TEXT_BOX_STATE, 0);
   uint16_t extra = extra_scroll(ram, r);
   hm_dp_w16(ram, r, EXTRA_SCROLL, extra);
@@ -170,6 +173,7 @@ void hm_CloseTextBox(uint8_t *ram, HmRegs *r)
 
 void hm_DrawTextBoxArrow(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8394D7);
   uint16_t frame = r->a;
   hm_push8(ram, r, (uint8_t)(frame >> 8));            /* PHA */
   hm_push8(ram, r, (uint8_t)frame);
@@ -178,9 +182,10 @@ void hm_DrawTextBoxArrow(uint8_t *ram, HmRegs *r)
   r->x = hm_bus_rd16(ram, ARROW_PLACES + 2u * place);
   hm_pull8(ram, r); hm_pull8(ram, r);                 /* PLA */
   uint16_t tiles = frame == 1 ? ARROW_FRAME_1 : ARROW_FRAME_0;
-  hm_dp_w16(ram, r, SOURCE, tiles);
+  uint32_t tiles_at = hm_rom_at(0x830000 | tiles);    /* as it is in the loaded ROM */
+  hm_dp_w16(ram, r, SOURCE, (uint16_t)tiles_at);
   r->a = (uint16_t)((tiles & 0xFF00) | 0x83);         /* SEP; LDA #$83 */
-  *hm_dp(ram, r, SOURCE_BANK) = 0x83;
+  *hm_dp(ram, r, SOURCE_BANK) = (uint8_t)(tiles_at >> 16);
   hm_jsl(ram, r, RET_4D7_DRAW, 0x83);
   hm_DrawTilemapBlock2x2(ram, r);
   hm_rtl(ram, r);
@@ -199,6 +204,7 @@ void hm_DrawTextBoxArrow(uint8_t *ram, HmRegs *r)
 
 void hm_BlinkTextBoxArrow(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x839495);
   hm_dp_w16(ram, r, BLINK_LETTER, r->a);
   if ((rd16(ram, r, HM_ARROW_BLINK) & 0x007F) == 0x14)
     wr8(ram, r, HM_ARROW_BLINK, (uint8_t)((rd8(ram, r, HM_ARROW_BLINK) & 0x80) ^ 0x80));
@@ -220,6 +226,7 @@ void hm_BlinkTextBoxArrow(uint8_t *ram, HmRegs *r)
 
 void hm_TextBoxArrow(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x839447);
   hm_push8(ram, r, (uint8_t)(RET_447_BLINK >> 8));    /* JSR */
   hm_push8(ram, r, (uint8_t)RET_447_BLINK);
   hm_BlinkTextBoxArrow(ram, r);
@@ -239,8 +246,8 @@ void hm_TextBoxArrow(uint8_t *ram, HmRegs *r)
  * next tile ($0185, VRAM; +8 words per letter; a line is 16 tiles, its
  * bottom halves $80 words further, so at $xx80 the cursor jumps $80).
  * ═════════════════════════════════════════════════════════════════════════ */
-#define FONT_GROUPS       0x8398AE
-#define POWERS_OF_TEN     0x8398D6   /* 8 x 3 bytes: 1, 10, ... 10,000,000 */
+#define FONT_GROUPS       HM_ROM(0x8398AE)
+#define POWERS_OF_TEN     HM_ROM(0x8398D6)   /* 8 x 3 bytes: 1, 10, ... 10,000,000 */
 #define LETTER_WAITING    0x00B1
 #define LETTER_ZERO       0x00BC
 
@@ -270,6 +277,7 @@ static void jsl(uint8_t *ram, HmRegs *r, uint16_t ret, void (*fn)(uint8_t *, HmR
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_FindLetterGraphics(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x839862);
   uint16_t code = r->a, group = (uint16_t)(code >> 6);
   hm_dp_w16(ram, r, LETTER_COLUMN, code);
   hm_dp_w16(ram, r, LETTER_ROW, group);
@@ -292,8 +300,9 @@ void hm_FindLetterGraphics(uint8_t *ram, HmRegs *r)
 /* ─────────────────────────────────────────────────────────────────────────
  * DrawLetter ($83:9823, JSL, RTL; CODE_839823 in HM-Decomp). A = letter
  * code: copies it to the tile at the cursor $0185 (CopyLetterToVram). Callers
- * pass X = 1 or 0 (a wide letter?), but the routine starts with LDX #0
- * and the width is always 0: one 8x8 tile per half.
+ * pass X = 1 or 0 (a wide letter), but the routine starts with LDX #0
+ * and the width is always 0: one 8x8 tile per half. The Japanese version
+ * has no LDX #0: its letters are two tiles wide but for the digits (X = 0).
  * Leftovers: those of CopyLetterToVram. The PHX of 0 stays on the stack.
  * ───────────────────────────────────────────────────────────────────────── */
 #define RET_823_FIND    0x982B
@@ -301,11 +310,13 @@ void hm_FindLetterGraphics(uint8_t *ram, HmRegs *r)
 
 void hm_DrawLetter(uint8_t *ram, HmRegs *r)
 {
-  r->x = 0;
-  push16(ram, r, 0);                                  /* LDX #0; PHX */
+  HM_ROM_ENTRY(ram, r, 0x839823);
+  uint16_t width = hm_wide_letters() ? (uint8_t)r->x : 0;   /* the Japanese version: the caller's X */
+  r->x = width;
+  push16(ram, r, width);                              /* LDX #0; PHX */
   jsr(ram, r, RET_823_FIND, hm_FindLetterGraphics);
   hm_pull8(ram, r); hm_pull8(ram, r);                 /* PLX */
-  r->a = 0;                                           /* TXA: the width */
+  r->a = width;                                       /* TXA: the width */
   r->x = rd16(ram, r, HM_TEXT_X);
   jsl(ram, r, RET_823_COPY, hm_CopyLetterToVram);
 }
@@ -314,15 +325,18 @@ void hm_DrawLetter(uint8_t *ram, HmRegs *r)
  * AdvanceLetterCursor ($83:9838, JSR, RTS; CODE_839838 in HM-Decomp). The
  * cursor $0185 goes one tile (8 words) forward; at the end of a line
  * ($xx80) it skips the $80 words of the bottom halves. Like DrawLetter,
- * it ignores the X its callers pass (LDX #0): $80 = 8 always.
+ * it ignores the X its callers pass (LDX #0): $80 = 8 always. The
+ * Japanese version takes it: X * 8 + 8.
  * Leftovers: X = 0; A = the low byte of $0185 and C from CMP #$80, or
  * A = the new $0185 and C from that ADC.
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_AdvanceLetterCursor(uint8_t *ram, HmRegs *r)
 {
-  r->x = 0;
-  hm_dp_w16(ram, r, CURSOR_STEP, 8);                  /* TXA; ASL x3; ADC #8 */
-  uint16_t at = (uint16_t)(rd16(ram, r, HM_TEXT_X) + 8);
+  HM_ROM_ENTRY(ram, r, 0x839838);
+  if (!hm_wide_letters()) r->x = 0;                   /* (the Japanese version: the caller's X) */
+  uint16_t step = (uint16_t)(((uint8_t)r->x << 3) + 8);
+  hm_dp_w16(ram, r, CURSOR_STEP, step);               /* TXA; ASL x3; ADC #8 */
+  uint16_t at = (uint16_t)(rd16(ram, r, HM_TEXT_X) + step);
   wr16(ram, r, HM_TEXT_X, at);
   if ((at & 0xFF) != 0x80) {
     r->a = at & 0xFF;
@@ -348,6 +362,7 @@ void hm_AdvanceLetterCursor(uint8_t *ram, HmRegs *r)
 
 void hm_BlinkTextCursor(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x83975F);
   hm_dp_w16(ram, r, BLINK_LETTER, r->a);
   if ((rd16(ram, r, HM_ARROW_BLINK) & 0x007F) == 0x14)
     wr8(ram, r, HM_ARROW_BLINK, (uint8_t)((rd8(ram, r, HM_ARROW_BLINK) & 0x80) ^ 0x80));
@@ -379,6 +394,7 @@ void hm_BlinkTextCursor(uint8_t *ram, HmRegs *r)
 
 void hm_PrintDigit(uint8_t *ram, HmRegs *r)
 {
+  HM_ROM_ENTRY(ram, r, 0x8397A6);
   uint8_t n = rd8(ram, r, HM_PRINT_LEFT);
   uint16_t x = (uint8_t)(n * 3);                       /* 8-bit ASL; CLC; ADC */
   uint16_t power_lo = hm_bus_rd16(ram, POWERS_OF_TEN + x);
@@ -433,13 +449,14 @@ void hm_PrintDigit(uint8_t *ram, HmRegs *r)
  * "waiting at the end of the box": only the arrow blinks (TextBoxArrow),
  * bit 7 "a digit was printed" (no more leading zeros).
  * Codes $BC-$C5 (digits) and $270 are "narrow" ($0190 = 0), others 1; the
- * width is ignored anyway (see DrawLetter).
+ * USA version ignores the width (see DrawLetter), the Japanese one draws the
+ * others two tiles wide.
  * Quirk: after a number or a name, $0187 += 2 is done in 8 bits (only the
  * low byte), so a text longer than 256 codes would jump back.
  * ═════════════════════════════════════════════════════════════════════════ */
-#define TEXT_NUMBERS      0x8398EE
-#define TEXT_NAMES        0x839AAE
-#define CHOICE_PLACES     0x8398CC
+#define TEXT_NUMBERS      HM_ROM(0x8398EE)
+#define TEXT_NAMES        HM_ROM(0x839AAE)
+#define CHOICE_PLACES     HM_ROM(0x8398CC)
 #define CODE_WAIT         0x00A2
 #define CODE_SPACE        0x00B1
 #define CODE_NUMBER       0xFFFC
@@ -486,9 +503,11 @@ static void print_number(uint8_t *ram, HmRegs *r)
     wr8(ram, r, HM_PRINT_LEFT, text_byte(ram, r, y)); /* digits */
     y = (uint16_t)(y + 2);
     uint16_t x = (uint16_t)((text_word(ram, r, y) - 1) << 2);
-    hm_dp_w16(ram, r, SOURCE, hm_bus_rd16(ram, (TEXT_NUMBERS + x) & 0xFFFFFF));
+    uint16_t at = hm_bus_rd16(ram, (TEXT_NUMBERS + x) & 0xFFFFFF);
     x = (uint16_t)(x + 2);
-    *hm_dp(ram, r, SOURCE_BANK) = hm_bus_rd8(ram, (TEXT_NUMBERS + x) & 0xFFFFFF);
+    uint32_t from = hm_ram_usa((uint32_t)hm_bus_rd8(ram, (TEXT_NUMBERS + x) & 0xFFFFFF) << 16 | at);
+    hm_dp_w16(ram, r, SOURCE, (uint16_t)from);        /* (the Japanese RAM: hm_decomp.h) */
+    *hm_dp(ram, r, SOURCE_BANK) = (uint8_t)(from >> 16);
     wr8(ram, r, HM_PRINT_NUMBER, 0); wr8(ram, r, HM_PRINT_NUMBER + 1, 0); wr8(ram, r, HM_PRINT_NUMBER + 2, 0);
     wr8(ram, r, HM_TEXT_BOX_STATE, rd8(ram, r, HM_TEXT_BOX_STATE) & 0x7F);
     x = (uint16_t)(x + 1);
@@ -523,9 +542,11 @@ static void print_name(uint8_t *ram, HmRegs *r)
   uint16_t y = (uint16_t)(rd16(ram, r, HM_TEXT_CODE_AT) * 2 + 4);
   r->y = y;
   uint16_t x = (uint16_t)((text_word(ram, r, y) - 1) << 2);
-  hm_dp_w16(ram, r, SOURCE, hm_bus_rd16(ram, (TEXT_NAMES + x) & 0xFFFFFF));
+  uint16_t at = hm_bus_rd16(ram, (TEXT_NAMES + x) & 0xFFFFFF);
   x = (uint16_t)(x + 2);
-  *hm_dp(ram, r, SOURCE_BANK) = hm_bus_rd8(ram, (TEXT_NAMES + x) & 0xFFFFFF);
+  uint32_t from = hm_ram_usa((uint32_t)hm_bus_rd8(ram, (TEXT_NAMES + x) & 0xFFFFFF) << 16 | at);
+  hm_dp_w16(ram, r, SOURCE, (uint16_t)from);          /* (the Japanese RAM: hm_decomp.h) */
+  *hm_dp(ram, r, SOURCE_BANK) = (uint8_t)(from >> 16);
   uint8_t left = (uint8_t)(rd8(ram, r, HM_PRINT_LEFT) - 1);
   wr8(ram, r, HM_PRINT_LEFT, left);
   uint8_t which = (uint8_t)(rd8(ram, r, NAME_LAST) - left);  /* SEC; SBC $018C */
@@ -542,6 +563,7 @@ static void print_name(uint8_t *ram, HmRegs *r)
 
 static void print_text_frame(uint8_t *ram, HmRegs *r, bool sound)
 {
+  HM_ROM_ENTRY(ram, r, 0x83951C);
   uint8_t flags = rd8(ram, r, HM_TEXT_BOX_STATE);
   set_a8(r, flags & 0x20);                            /* AND #$20 */
   if (flags & 0x20) {                                 /* JMP CODE_839447 */
