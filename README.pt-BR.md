@@ -9,48 +9,17 @@
 
 [![Baixe no RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
-## 2.3.2
+## O que muda nesta edição
 
-- **Corações por proximidade.** A melhoria vem desativada por padrão. Ative em Melhorias → Qualidade de vida para ver retrato, nome e contagem de corações acima dos candidatos próximos. Com Pretendentes masculinos ativo, os cinco homens usam os mesmos cartões. Aparecem até três candidatos no computador e um no Android.
-- **Menu de pausa.** A aba Corações usa os retratos de frente corrigidos dos cinco pretendentes masculinos da versão 1.5.2 do projeto original.
-- **Diálogo inicial e lojas.** A primeira conversa na fazenda mantém o alinhamento horizontal ao abrir a tela de nome. O botão de toque aparece na porta de uma loja fechada quando há um aviso para ler. No primeiro dia, o balcão mostra as ações disponíveis, e é possível se aproximar dos personagens para conversar.
-- **RecompLauncher.** Os pacotes de computador trazem o manifesto ao lado do executável na raiz do arquivo compactado. O manifesto oferece os sete idiomas, a opção de seguir o sistema e os três modos de tela. A imagem suave é o padrão.
+Em **Opções → Idioma**, escolha entre inglês, espanhol, italiano, português do Brasil, francês, alemão e russo para os menus, inventário e dicas da interface. As falas originais da história seguem o idioma da ROM.
 
-## 2.3.1
+### Menus e configurações
 
-Use o botão de globo no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM ou o idioma da interface. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos com uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
-
-A sacola comporta nove pilhas de dez, inclusive forragem. Selecione um espaço para retirar ou vender seus itens. A alimentação manual é opcional e a aba Animais mostra quem comeu hoje. Há suporte às ROMs americana, europeia e japonesa, a hacks de código, à pasta de saves do RecompLauncher e a backups dos diários.
-
-## Como jogar
-
-Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (EUA ou Europa)** ou **Bokujou Monogatari (Japão)**, em formato `.sfc` ou `.smc`. Você também pode selecionar um ZIP com a ROM dentro. O jogo extrai a ROM e inicia automaticamente. O jogo lembra a ROM escolhida na próxima vez que você abrir.
-
-Durante o jogo, use **Opções → Fazer backup dos diários** para exportar os dois diários do cartucho em um arquivo .srm. **Restaurar diários** importa esse arquivo e reinicia o jogo. Os estados salvos numerados ficam separados.
-
-O novo pacote Android, `io.github.voidpassenger.hmnative`, é instalado como outro aplicativo. Para migrar, copie o arquivo .srm da instalação anterior antes de desinstalá-la e use **Restaurar diários** na nova.
-
-No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pasta. No Android, instale o APK do fork e selecione a ROM no aparelho. A interface aceita teclado, mouse, controle USB ou Bluetooth e tela sensível ao toque, conforme o dispositivo.
-
-### Downloads
-
-
-**[⬇ Baixar a v2.3.2](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.2)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
-
-| Plataforma | Download |
-|---|---|
-| **Windows** 10/11 | [**HarvestMoon-2.3.2-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
-| **Mac** (macOS 11+) | [**HarvestMoon-2.3.2-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): extraia e abra `Harvest Moon.command` |
-| **Android** 8+ | [**HarvestMoon-2.3.2-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): abra no aparelho para instalar |
-| **Linux** (x86_64) | [**HarvestMoon-2.3.2-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
+O globo no menu Native Edition e na tela de título abre as opções de ROM e idioma. Ao escolher uma ROM, aparecem as edições compatíveis e uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
 
 | Menu inicial | Configurações na tela de título | Opções |
 |---|---|---|
 | ![Menu inicial](docs/screenshots/launcher.png) | ![Configurações na tela de título](docs/screenshots/title_options.png) | ![Opções](docs/screenshots/options.png) |
-
-## O que muda nesta edição
-
-Em **Opções → Idioma**, escolha entre inglês, espanhol, italiano, português do Brasil, francês, alemão e russo para os menus, inventário e dicas da interface. As falas originais da história seguem o idioma da ROM.
 
 ### Tela e câmera
 
@@ -65,6 +34,7 @@ O zoom acompanha o personagem em 100%, 125%, 150% ou 200%. Mesmo perto dos canto
 ### Controles por toque
 
 - Os **botões por ação** aparecem conforme a situação. Há ícones para conversar, presentear, usar ferramentas, pescar, ler o diário ou entrar e sair da fonte termal. Na loja, **$** inicia a compra e **✓** confirma. Toque durante a escrita de uma fala para revelar o restante da página.
+- O diálogo inicial mantém o alinhamento ao abrir a tela de nome. O botão de toque aparece diante de uma loja fechada quando há um aviso para ler. No primeiro dia, os balcões indicam as ações disponíveis.
 - Escolha entre analógico, direcional circular e botões clássicos do SNES. O analógico acompanha um toque próximo à base. Ao segurar uma ação, você pode deslizar o dedo para fora do botão e soltá-lo quando quiser. No Android, ative **Toque para andar** para caminhar até um ponto do cenário. O direcional reaparece nas escolhas de diálogo.
 - No editor, arraste para mover, use o gesto de pinça para redimensionar e ajuste a opacidade dos botões. Também é possível ocultar controles, ajustar o conjunto ou restaurar o padrão.
 - O menu inicial mantém as nuvens animadas. Pelo toque, você pode pular a demonstração, escolher uma partida e voltar. Começar uma partida sobre um diário ocupado pede confirmação.
@@ -108,11 +78,31 @@ Os dez espaços de estado salvo exibem uma captura focada no personagem para aju
 
 A opção **parar o relógio** congela a passagem das horas e permite avançar ao dia seguinte ao dormir. Há cheats de dinheiro, energia, madeira, água, ração, corações, felicidade, envios, clima e colisões. Com um diário carregado, também dá para encher o galpão, equipar uma ferramenta, melhorar a casa, obter frutas de poder e ajustar a hora ou a data ao acordar.
 
+A **sacola de colheita** guarda até dez unidades iguais em cada um dos nove espaços, inclusive forragem. Pressione Q para guardar ou retirar um item, segure Q na caixa de envio para enviar a pilha selecionada ou pressione X no menu de pausa para enviar uma unidade. Com **Alimentação manual** ativada, dê forragem a uma vaca adulta diretamente da mão. A aba Animais mostra quais vacas e galinhas já comeram.
+
 Em instalações novas, o computador começa em tela cheia e 16:9. O Android começa sem limite de largura, com analógico e botões por ação. A imagem suave, os indicadores e o menu estilo Harvest Moon 64 vêm ativados. O galpão remoto, a sacola de colheita e o toque para andar vêm desativados. As preferências já salvas são respeitadas.
 
-Em **Melhorias → Mods**, você pode ativar **Deusa da Primavera** e **Pretendentes masculinos** separadamente. Os dois começam desativados.
+### Pretendentes masculinos
 
-## Atalhos padrão
+Cinco homens podem ser cortejados com presentes, eventos, danças e casamento. A melhoria vem desativada em **Melhorias → Mods**. A aba Corações do menu de pausa mostra os retratos de frente corrigidos dos cinco pretendentes.
+
+| Casamento | Em casa |
+|---|---|
+| ![Casamento](docs/screenshots/suitors_wedding.png) | ![Em casa](docs/screenshots/suitors_home.png) |
+
+### Deusa da Primavera
+
+Faça oferendas no lago da montanha para ganhar afeição. Com a Pena Dourada, você pode pedir a mão da Deusa. A história inclui casamento, vida na fazenda, filhos e um final próprio. A melhoria vem desativada em **Melhorias → Mods**.
+
+| Corações | Casamento | Em casa |
+|---|---|---|
+| ![Hearts](docs/screenshots/goddess_hearts.png) | ![Wedding](docs/screenshots/goddess_wedding.png) | ![Home](docs/screenshots/goddess_home.png) |
+
+| Conversa | Filho | Final |
+|---|---|---|
+| ![Talking](docs/screenshots/goddess_talk.png) | ![Child](docs/screenshots/goddess_child.png) | ![Ending](docs/screenshots/goddess_ending.png) |
+
+### Atalhos padrão
 
 | Ação | Teclado |
 |---|---|
@@ -125,8 +115,45 @@ Em **Melhorias → Mods**, você pode ativar **Deusa da Primavera** e **Pretende
 | Carregar ou gravar um estado | F1 a F10 ou Shift + F1 a F10 |
 | Alternar tela cheia | F11 |
 
-## Compilação, créditos e licença
+## Como jogar
+
+Use uma compilação de **Native Edition** para sua plataforma e selecione sua própria ROM de **Harvest Moon (EUA ou Europa)** ou **Bokujou Monogatari (Japão)**, em formato `.sfc` ou `.smc`. Você também pode selecionar um ZIP com a ROM dentro. O jogo extrai a ROM e inicia automaticamente. O jogo lembra a ROM escolhida na próxima vez que você abrir.
+
+Durante o jogo, use **Opções → Fazer backup dos diários** para exportar os dois diários do cartucho em um arquivo .srm. **Restaurar diários** importa esse arquivo e reinicia o jogo. Os estados salvos numerados ficam separados.
+
+O novo pacote Android, `io.github.voidpassenger.hmnative`, é instalado como outro aplicativo. Para migrar, copie o arquivo .srm da instalação anterior antes de desinstalá-la e use **Restaurar diários** na nova.
+
+No Windows, extraia todos os arquivos do pacote na mesma pasta antes de abrir o jogo. No Android, instale o APK do fork e selecione a ROM no aparelho. A interface aceita teclado, mouse, controle USB ou Bluetooth e tela sensível ao toque, conforme o dispositivo.
+
+### Downloads
+
+**[Baixar a versão mais recente](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/latest)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
+
+| Plataforma | Download |
+|---|---|
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows8/windows8-original.svg" width="18" height="18" alt=""> **Windows** 10/11 | [ZIP para Windows](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): extraia em uma pasta e abra `HarvestMoonNative.exe` |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/apple/apple-original.svg" width="18" height="18" alt=""> **macOS** 11+ | [ZIP para macOS](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): extraia em uma pasta e abra `Harvest Moon.command` |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="18" height="18" alt=""> **Android** 8+ | [APK para Android](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): abra no aparelho para instalar |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="18" height="18" alt=""> **Linux** (x86_64) | [tar.gz para Linux](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): extraia em uma pasta e execute `./HarvestMoonNative` |
+
+## Sobre a reimplementação original
+
+O projeto original reimplementa em C as 778 rotinas do jogo de Super Nintendo. O autor verificou as 45.176 instruções em comparação com a ROM original. A reimplementação se baseia no desassemblado da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp).
+
+### Compilação
 
 Os scripts de compilação são `build.bat` para Windows, `build_mac.command` para macOS e `build_android.bat` para gerar o APK no Windows. No Linux, use `cmake -S native -B build/native` e depois `cmake --build build/native`. Consulte as [instruções de compilação e verificação](README.md#building-and-checking).
 
-O projeto de origem se baseia no trabalho da comunidade [HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp). Os [créditos completos](README.md#credits) identificam os projetos, bibliotecas e fontes utilizados. O código é distribuído sob a [licença PolyForm Noncommercial 1.0.0](LICENSE). Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.
+## Créditos
+
+O projeto [HarvestMoonSnesDecomp](https://github.com/RodoLy/HarvestMoonSnesDecomp) é a base desta edição. Consulte os [créditos completos](README.md#credits) para ver os projetos, bibliotecas e fontes utilizados.
+
+Os ícones das plataformas são do [Devicon](https://devicon.dev/).
+
+## Aviso legal
+
+Use sua própria cópia de Harvest Moon dos EUA ou da Europa, ou de Bokujou Monogatari do Japão. O programa lê a ROM na inicialização. Harvest Moon e os elementos do jogo pertencem aos respectivos titulares.
+
+### Licença
+
+O código é distribuído sob a [licença PolyForm Noncommercial 1.0.0](LICENSE).

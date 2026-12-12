@@ -9,19 +9,6 @@
 
 [![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
-## 2.3.2
-
-- **Nearby hearts.** This improvement starts off. Enable it under Improvements → Quality of life to show a portrait, name and heart count above nearby candidates. With Male suitors enabled, all five men use the same cards. The display shows up to three of the closest candidates on desktop and one on Android.
-- **Pause menu.** The Hearts tab now uses the corrected front-facing portraits for the five male suitors from upstream 1.5.2.
-- **Opening dialogue and shop prompts.** The first farm conversation keeps its horizontal alignment as the name screen opens. Contextual touch controls show a prompt at a closed shop door when there is a message to read. During the first day, shop counters offer buttons for available actions, and nearby characters can still be approached directly.
-- **RecompLauncher.** Desktop archives place the setup manifest beside the executable at the root. The manifest offers the seven interface languages, system language, and all three widescreen modes. Smooth pixels are the default.
-
-## 2.3.1
-
-Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
-
-The crop bag holds nine stacks of ten, including fodder. Select a slot to take or ship its items. Optional hand feeding and daily feeding indicators are available in the barn and Animals tab. USA, Europe and Japan ROMs, community code patches, RecompLauncher save folders and diary backups are supported.
-
 ## What's new in Native Edition
 
 ### Widescreen and camera
@@ -30,6 +17,10 @@ The crop bag holds nine stacks of ten, including fodder. Select a slot to take o
 - The lookout extends the mountain slopes, sky and forest. Roadside fixes address clipped bushes, repeated objects, fence seams and grass that kept its dry color in the rain. Fades on supported maps cover the wider scene.
 - Player-centered zoom offers **100%, 125%, 150% and 200%**. Dialogue boxes stay horizontally centered near map edges and keep their reading size with zoom enabled. Camera fixes also cover cutscene and menu transitions.
 
+| Original (4:3) | Widescreen |
+|---|---|
+| ![4:3](docs/screenshots/widescreen_off.png) | ![16:9](docs/screenshots/widescreen.png) |
+
 ### Touch controls and menus
 
 - **Contextual buttons** show actions as they become available, including talking, picking up or giving an item, using tools, fishing, reading a diary, and entering or leaving the hot spring. At a shop, **$** starts the purchase and **✓** advances or confirms the dialogue. Tapping while dialogue is being written reveals the page.
@@ -37,6 +28,23 @@ The crop bag holds nine stacks of ten, including fodder. Select a slot to take o
 - Drag controls to reposition them, drag or pinch to resize them, change individual or global opacity, hide controls or restore the default layout. Contextual mode also lets you position the player portrait, clock, equipment and animal shortcuts.
 - The title and save-selection screens support touch, including skipping the attract demo, choosing a save and going back. Starting a new game over an occupied slot asks for confirmation. The launcher places the Native Edition logo beside the menu over the animated clouds. In-game settings support clicking, tapping and scrolling. On mobile, controller hints appear when a controller is connected.
 - Under **Options → Language**, choose English, Spanish, Italian, Brazilian Portuguese, French, German or Russian for the native menus, inventory and hints. Original story dialogue uses the language of the loaded ROM.
+
+- The opening dialogue stays aligned when the name-entry screen opens. A closed shop door shows a touch prompt when there is a notice to read. During the first day, counters display the actions available there.
+
+**On Android** the controls are drawn on the screen in the look of the
+game's menus (they hide when you use a gamepad or the device's buttons).
+On a two-screen device like the **AYN Thor**, the pause menu stays live on
+the lower screen, used by touch (launch the app on the top screen).
+
+| Classic buttons in widescreen | Classic buttons in 4:3 |
+|---|---|
+| ![Classic buttons in widescreen](docs/screenshots/android_classic_wide.jpg) | ![Classic buttons in 4:3](docs/screenshots/android_classic_4_3.jpg) |
+
+In contextual mode, buttons appear for the actions available to the player, such as using a tool or picking up an animal.
+
+| Widescreen | 4:3 with a tool | 4:3 with an interaction available |
+|---|---|---|
+| <img src="docs/screenshots/android_context_wide.jpg" alt="Widescreen" width="260"> | <img src="docs/screenshots/android_context_tools.jpg" alt="4:3 with a tool" width="260"> | <img src="docs/screenshots/android_context_dog.jpg" alt="4:3 with an interaction available" width="260"> |
 
 ### Gameplay HUD, animals and inventory
 
@@ -59,87 +67,9 @@ The crop bag holds nine stacks of ten, including fodder. Select a slot to take o
 - With a diary loaded, you can upgrade the house overnight, fill the tool shed, grant ten power berries, equip a chosen tool in the hand or backpack, set the time or change the next wake-up date.
 - Fresh desktop installations start in **fullscreen 16:9**. Android starts in **Without limit** with contextual buttons and an analog stick. Smooth picture mode, gameplay icons and the Harvest Moon 64-style menu start enabled. Remote tool shed, crop bag and Android tap-to-walk start disabled. Existing installations keep their saved preferences.
 
-## About the upstream reimplementation
-
-<!-- progress -->
-![Rewritten in C: 100.00%](https://img.shields.io/badge/rewritten%20in%20C-100.00%25-2f855a)
-
-**100.00%** of the game's code rewritten in C and verified: 45176 of 45176 instructions, 778 of 778 routines (100.0%).
-Computed with `python3 tools/progress.py --decomp ../HM-Decomp` over the HM-Decomp disassembly.
-<!-- /progress -->
-![platform: Windows / macOS / Linux / Android](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Windows%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue)
-![ROM: not included](https://img.shields.io/badge/ROM-not%20included-red)
-
-
-The whole game rewritten, routine by routine, as C a person can read and
-change, and **playable on that C alone**. Every routine was checked against
-the original byte for byte (the whole memory, the CPU registers and the DMA
-registers must come out identical). Strictly speaking it is a C
-*reimplementation*: the game was written in 65816 assembly, so there was no
-original C to recover. It builds on the community disassembly
-[HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp) (ElisaS-Codes and
-DasK) and is a sister project of
-[HarvestMoonSNESRecomp](https://github.com/RodriLoy/HarvestMoonSNESRecomp).
-
-## Play it
-
-> [!IMPORTANT]
-> **You need your own, legally obtained copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** No
-> ROM and nothing taken from it is included: the first time, the program
-> asks for your copy, checks it and remembers it. Please don't ask for ROMs.
-
-Download a Native Edition build from this fork's releases, or [build from source](#building-and-checking).
-
-**[⬇ Download v2.3.2](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.2)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
-
-| | Download | Or build it yourself |
-|---|---|---|
-| **Windows** 10/11 | [**HarvestMoon-2.3.2-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
-| **Mac** (macOS 11+) | [**HarvestMoon-2.3.2-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
-| **Android** 8+ | [**HarvestMoon-2.3.2-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
-| **Linux** (x86_64) | [**HarvestMoon-2.3.2-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
-
-The in-game ROM picker also accepts a ZIP containing a .sfc or .smc file and starts the game after extraction. During play, open **Options → Back up diaries** to export both cartridge diaries as one .srm file. **Restore diaries** imports that file and restarts the game. Numbered save states are stored separately.
-
-Android installs the new package, `io.github.voidpassenger.hmnative`, as a separate app. To migrate, copy your .srm before uninstalling the previous app, then use **Restore diaries** in the new one.
-
-**Or from [RecompLauncher](https://recomplauncher.com)** (Windows, Mac,
-Linux): it installs the game, asks for your ROM once, checks it and starts
-the game straight away, with fullscreen, widescreen and window size on the
-game's page. The file that tells it how is
-[`recomplauncher.json`](recomplauncher.json), in every download (it points to this fork's releases). By hand,
-the same start is `HarvestMoonNative --no-launcher --game "path/to/rom.sfc"`.
-With only a controller: **L3** (or Guide) opens the game's own menu, the
-line at its bottom names your pad's buttons for choosing and going back.
-
-> [!NOTE]
-> **The first time, your computer or phone will warn you: that is
-> expected.** The programs are not signed with a paid certificate and the
-> APK is not from the Play Store. Windows: **More info → Run anyway**. Mac:
-> right-click → **Open**. Android: allow installing apps from your browser
-> or file manager. The downloads are built by GitHub from this public
-> source (the **Actions** tab) and each release lists their SHA-256.
-
-**On Android** the controls are drawn on the screen in the look of the
-game's menus (they hide when you use a gamepad or the device's buttons).
-On a two-screen device like the **AYN Thor**, the pause menu stays live on
-the lower screen, used by touch (launch the app on the top screen).
-
-| Classic buttons in widescreen | Classic buttons in 4:3 |
-|---|---|
-| ![Classic buttons in widescreen](docs/screenshots/android_classic_wide.jpg) | ![Classic buttons in 4:3](docs/screenshots/android_classic_4_3.jpg) |
-
-In contextual mode, buttons appear for the actions available to the player, such as using a tool or picking up an animal.
-
-| Widescreen | 4:3 with a tool | 4:3 with an interaction available |
-|---|---|---|
-| <img src="docs/screenshots/android_context_wide.jpg" alt="Widescreen" width="260"> | <img src="docs/screenshots/android_context_tools.jpg" alt="4:3 with a tool" width="260"> | <img src="docs/screenshots/android_context_dog.jpg" alt="4:3 with an interaction available" width="260"> |
-
-## What it brings
-
-Native Edition also includes the following features from the original project.
-
 ### A launcher in the look of the game
+
+The globe button on the Native Edition menu and the title screen opens ROM and interface language settings. Select a ROM to see compatible editions and a short countdown. Press **OK** to open the file picker immediately.
 
 The program's first screen, drawn at the SNES's resolution with the game's
 wooden frames; in the game it opens with **Esc** (or L3 / Guide), with the
@@ -160,15 +90,6 @@ game paused.
 |---|---|
 | ![Keyboard](docs/screenshots/controls.png) | ![Gamepad](docs/screenshots/gamepad.png) |
 
-### Widescreen
-
-The original project added widescreen map and title rendering. Native Edition's
-additional scene coverage and aspect ratio settings are described above.
-
-| Original (4:3) | Widescreen |
-|---|---|
-| ![4:3](docs/screenshots/widescreen_off.png) | ![16:9](docs/screenshots/widescreen.png) |
-
 ### Harvest Moon 64-style pause menu *(M or R3)*
 
 Date, money and stamina; your tools and the tool shed; each girl's hearts;
@@ -179,7 +100,9 @@ and today's care. The menu uses sprites from your ROM alongside custom HUD artwo
 |---|---|---|---|
 | ![Inventory](docs/screenshots/pause_tools.png) | ![Hearts](docs/screenshots/pause_hearts.png) | ![Farm](docs/screenshots/pause_farm.png) | ![Animals](docs/screenshots/pause_animals.png) |
 
-### New: male suitors
+### Male suitors
+
+The Hearts tab in the pause menu uses the corrected front-facing portraits for all five male suitors.
 
 Five men can be courted as the girls are (an improvement, off by default):
 **Eve's fan**, **a carpenter**, **Ann's father** and **the two shipping
@@ -197,7 +120,7 @@ Everything is kept in the diary ([details](CHANGELOG.md),
 |---|---|
 | ![The wedding](docs/screenshots/suitors_wedding.png) | ![At home](docs/screenshots/suitors_home.png) |
 
-### New: the Goddess of Spring
+### The Goddess of Spring
 
 Offerings at her pond on the mountain raise her hearts (an improvement, off
 by default). At ten hearts, a **Golden Feather** shown at her pond calls her
@@ -207,18 +130,22 @@ wife's day, blesses the field at midday, talks to you, can have
 **children** and walks with you in **the ending**. Her face and hearts are
 in the pause menu ([details](CHANGELOG.md)).
 
-| Her hearts | The wedding | At home | Talking | A child | The ending |
-|---|---|---|---|---|---|
-| ![Hearts](docs/screenshots/goddess_hearts.png) | ![Wedding](docs/screenshots/goddess_wedding.png) | ![Home](docs/screenshots/goddess_home.png) | ![Talking](docs/screenshots/goddess_talk.png) | ![Child](docs/screenshots/goddess_child.png) | ![Ending](docs/screenshots/goddess_ending.png) |
+| Her hearts | The wedding | At home |
+|---|---|---|
+| ![Hearts](docs/screenshots/goddess_hearts.png) | ![Wedding](docs/screenshots/goddess_wedding.png) | ![Home](docs/screenshots/goddess_home.png) |
+
+| Talking | A child | The ending |
+|---|---|---|
+| ![Talking](docs/screenshots/goddess_talk.png) | ![Child](docs/screenshots/goddess_child.png) | ![Ending](docs/screenshots/goddess_ending.png) |
 
 ### More improvements
 
 - **Crop bag** (with the pause menu): Q keeps what you carry, fodder from
   the silo too: 9 places of up to 10 of a kind, and takes out of the place
   you mark in the pause menu; held at the shipping box, it ships that
-  place, all of it.
+  slot, all of it. X in the pause menu ships one item from the selected slot.
 - **Hand feeding**: in the barn, A with fodder in your hands facing a grown
-  cow, and she eats it from your hand (fed for the day, her trough empty).
+  cow, and she eats it from your hand (fed for the day, her trough empty). The Animals tab shows which cows and hens have eaten.
 - **Your wife helps**: married, with her ten hearts, she offers to help
   for a day, three or a week; mornings she feeds the animals and waters
   (half of the work at most, each plant as long as you would).
@@ -245,7 +172,67 @@ file is never changed. How to make one: [docs/MODS.md](docs/MODS.md).
 | Esc · M · Tab (held) | Launcher · pause menu · fast forward |
 | F1…F10 · Shift+F1…F10 · F11 | Load · save a state · full screen |
 
-## The code
+## Play it
+
+> [!IMPORTANT]
+> **You need your own, legally obtained copy of Harvest Moon (USA or Europe) or Bokujou Monogatari (Japan).** No
+> ROM and nothing taken from it is included: the first time, the program
+> asks for your copy, checks it and remembers it. Please don't ask for ROMs.
+
+Download a Native Edition build from this fork's releases, or [build from source](#building-and-checking).
+
+**[Download the latest release](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/latest)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
+
+| Platform | Download | Or build it yourself |
+|---|---|---|
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows8/windows8-original.svg" width="18" height="18" alt=""> **Windows** 10/11 | [Windows ZIP](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/apple/apple-original.svg" width="18" height="18" alt=""> **macOS** 11+ | [macOS ZIP](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="18" height="18" alt=""> **Android** 8+ | [Android APK](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="18" height="18" alt=""> **Linux** (x86_64) | [Linux tar.gz](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
+
+The in-game ROM picker also accepts a ZIP containing a .sfc or .smc file and starts the game after extraction. During play, open **Options → Back up diaries** to export both cartridge diaries as one .srm file. **Restore diaries** imports that file and restarts the game. Numbered save states are stored separately.
+
+Android installs the new package, `io.github.voidpassenger.hmnative`, as a separate app. To migrate, copy your .srm before uninstalling the previous app, then use **Restore diaries** in the new one.
+
+**Or from [RecompLauncher](https://recomplauncher.com)** (Windows, Mac,
+Linux): it installs the game, asks for your ROM once, checks it and starts
+the game straight away, with fullscreen, widescreen and window size on the
+game's page. The file that tells it how is
+[`recomplauncher.json`](recomplauncher.json), in each desktop package. By hand,
+the same start is `HarvestMoonNative --no-launcher --game "path/to/rom.sfc"`.
+With only a controller: **L3** (or Guide) opens the game's own menu, the
+line at its bottom names your pad's buttons for choosing and going back.
+
+> [!NOTE]
+> **The first time, your computer or phone will warn you: that is
+> expected.** The programs are not signed with a paid certificate and the
+> APK is not from the Play Store. Windows: **More info → Run anyway**. Mac:
+> right-click → **Open**. Android: allow installing apps from your browser
+> or file manager. The downloads are built by GitHub from this public
+> source (the **Actions** tab) and each release lists their SHA-256.
+
+## About the upstream reimplementation
+
+<!-- progress -->
+![Rewritten in C: 100.00%](https://img.shields.io/badge/rewritten%20in%20C-100.00%25-2f855a)
+
+**100.00%** of the game's code rewritten in C and verified: 45176 of 45176 instructions, 778 of 778 routines (100.0%).
+Computed with `python3 tools/progress.py --decomp ../HM-Decomp` over the HM-Decomp disassembly.
+<!-- /progress -->
+![ROM: not included](https://img.shields.io/badge/ROM-not%20included-red)
+
+
+The whole game rewritten, routine by routine, as C a person can read and
+change, and **playable on that C alone**. Every routine was checked against
+the original byte for byte (the whole memory, the CPU registers and the DMA
+registers must come out identical). Strictly speaking it is a C
+*reimplementation*: the game was written in 65816 assembly, so there was no
+original C to recover. It builds on the community disassembly
+[HM-Decomp](https://github.com/ElisaS-Codes/HM-Decomp) (ElisaS-Codes and
+DasK) and is a sister project of
+[HarvestMoonSNESRecomp](https://github.com/RodriLoy/HarvestMoonSNESRecomp).
+
+### The code
 
 All 778 routines of the game are in `src/`, one file per system (the
 weather, the farm, the animals, the events, the menus…), with readable
@@ -280,7 +267,7 @@ tools/build.sh --rom /path/to/your/rom.sfc
 HM_ROM=/path/to/your/rom.sfc tools/check.sh 2000 10
 ```
 
-## Why the original project exists
+### Why the original project exists
 
 The upstream author describes the original project below.
 
@@ -292,25 +279,6 @@ play on that code alone.
 supervised every step: what to do, how it should behave, testing it on my
 own PC and deciding what stays. If you don't like that it was made with
 AI's help, that's fine: just don't use it.
-
-## Legal notice
-
-This repository and its releases **contain no ROM and nothing generated
-from one** (no code, graphics, text or music of the game): the programs read
-your copy when they start. You need your own legal copy of *Harvest Moon
-(USA)*, SHA-256
-`73a3aa87ddd5ce5df5ba51292316f42b6e128280179b0a1b11b4dcddc17d4163`, of
-*Harvest Moon (Europe)*, SHA-256
-`8132c05907286564bff12906df6f30c2dc6166c7e3f2a6dcafadef8aa29106df`, or of
-*Bokujou Monogatari (Japan)*, SHA-256
-`c6f59a195737ff5c5eaa15a9f38e8ec38dcb9f6b62a649a93ac4e0d14ba90392`
-(see [docs/versiones/MAP.md](docs/versiones/MAP.md)).
-
-## License
-
-[PolyForm Noncommercial 1.0.0](LICENSE), the same as HarvestMoonSNESRecomp:
-free for non-commercial use. It covers this repository's code only, not the
-game or its data.
 
 ## Credits
 
@@ -328,6 +296,27 @@ game or its data.
 - [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
   [Tiny5](https://github.com/Gissio/font_tiny5) (SIL OFL): the menus' type.
   The icons and the launcher's farm are drawn for this project.
-- **Harvest Moon** © 1996 Pack-In-Video / AMCCUS, © 1997 Natsume. All
-  names, characters and graphics belong to their owners; this is a
-  non-profit fan project, not affiliated with or endorsed by them.
+- [Devicon](https://devicon.dev/) supplies the platform icons.
+
+## Legal notice
+
+This repository and its releases **contain no ROM and nothing generated
+from one** (no code, graphics, text or music of the game): the programs read
+your copy when they start. You need your own legal copy of *Harvest Moon
+(USA)*, SHA-256
+`73a3aa87ddd5ce5df5ba51292316f42b6e128280179b0a1b11b4dcddc17d4163`, of
+*Harvest Moon (Europe)*, SHA-256
+`8132c05907286564bff12906df6f30c2dc6166c7e3f2a6dcafadef8aa29106df`, or of
+*Bokujou Monogatari (Japan)*, SHA-256
+`c6f59a195737ff5c5eaa15a9f38e8ec38dcb9f6b62a649a93ac4e0d14ba90392`
+(see [docs/versiones/MAP.md](docs/versiones/MAP.md)).
+
+**Harvest Moon** © 1996 Pack-In-Video / AMCCUS, © 1997 Natsume. All
+names, characters and graphics belong to their owners; this is a
+non-profit fan project, not affiliated with or endorsed by them.
+
+### License
+
+[PolyForm Noncommercial 1.0.0](LICENSE), the same as HarvestMoonSNESRecomp:
+free for non-commercial use. It covers this repository's code only, not the
+game or its data.
