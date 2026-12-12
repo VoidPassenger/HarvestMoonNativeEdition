@@ -1122,6 +1122,8 @@ void hm_DrawShelfItem(uint8_t *ram, HmRegs *r);
 void hm_RunMapExtras(uint8_t *ram, HmRegs *r);
 void hm_ReplaceTilesFarm(uint8_t *ram, HmRegs *r);
 void hm_ReplaceTilesMountain(uint8_t *ram, HmRegs *r);
+void hm_OpenMountainPath(uint8_t *ram, HmRegs *r);
+extern int g_hm_open_mountain_path;
 void hm_ReplaceTilesHouse1(uint8_t *ram, HmRegs *r);
 void hm_ReplaceTilesHouse2(uint8_t *ram, HmRegs *r);
 void hm_ReplaceTilesHouse3(uint8_t *ram, HmRegs *r);

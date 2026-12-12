@@ -26,9 +26,12 @@ En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués
 |---|---|
 | ![Retrato, nombre y corazones sobre Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nombre y corazones sobre Ann](docs/screenshots/nearby_hearts_ann.png) |
 
-- **Animales e inventario.** El perro, el potro y el caballo adulto rodean obstáculos para llegar hasta ti cuando los llamas con un silbido. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
+- **Animales e inventario.** El perro, el potro y el caballo adulto rodean obstáculos para llegar hasta ti cuando los llamas con un silbido. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El perro y el caballo aparecen de perfil durante el juego y en la pestaña Animales. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
 - **Trucos.** Se corrigió la detención del reloj. Puedes modificar el agua, pienso, corazones, felicidad, envíos y colisiones, además del dinero, la energía y el tiempo atmosférico. Con un diario cargado también puedes equipar herramientas, llenar el cobertizo, mejorar la casa, obtener bayas de poder o cambiar la hora y la fecha al despertar.
 - **Herramientas y caballo.** Puedes conseguir las cuatro herramientas de oro y el aspersor, adelantar el encuentro del cruce y convertir a tu caballo en adulto con alforjas. Las tres opciones empiezan desactivadas.
+- **Limpieza de la granja.** En Mejoras → Trucos, quita de una vez las malas hierbas, las piedras, las rocas grandes y los tocones. Se conservan las cercas, las cercas rotas y los cultivos.
+- **Sendero de la montaña.** Un truco opcional abre el paso bloqueado por la roca antes del terremoto, sin cambiar la fecha ni marcar como completado el evento de la historia.
+
 - **Valores iniciales.** En escritorio se usa pantalla completa en 16:9. Android empieza sin límite de anchura, con palanca analógica y botones contextuales. La imagen suave, los indicadores y el menú estilo Harvest Moon 64 están activos. El cobertizo remoto, la bolsa de cosecha y caminar por toque son opcionales.
 
 ### Un launcher con el aspecto del juego

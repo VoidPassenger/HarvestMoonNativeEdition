@@ -390,6 +390,17 @@
       "defaults": { "Cheats/GrownHorse": "0" }
     },
     {
+      "id": "open_mountain_path",
+      "label": "Open the mountain path",
+      "help": "Clear the rock that blocks the mountain path before the earthquake.",
+      "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "Cheats/OpenMountainPath": "0" } },
+        { "label": "On", "set": { "Cheats/OpenMountainPath": "1" } }
+      ],
+      "defaults": { "Cheats/OpenMountainPath": "0" }
+    },
+    {
       "id": "weather",
       "label": "Weather",
       "help": "Choose the weather of ordinary days. Festivals are left alone.",

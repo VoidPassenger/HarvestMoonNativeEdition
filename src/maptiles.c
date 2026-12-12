@@ -332,12 +332,19 @@ void hm_ReplaceTilesFarm(uint8_t *ram, HmRegs *r)
  * which is the RTS of ReplaceTilesForkWinter): with rain or snow, $E2 at
  * ($180, $20); then, if $7F1F64 bit 1, $E1 at ($170, $270) with its types.
  * ───────────────────────────────────────────────────────────────────────── */
+int g_hm_open_mountain_path;
+
+void hm_OpenMountainPath(uint8_t *ram, HmRegs *r)
+{
+  stamp_typed(ram, r, 0xE1, 0x0170, 0x0270, 0xACAC, 0xACB5);
+}
+
 void hm_ReplaceTilesMountain(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81AC80);
   if (flag(ram, r, db_(r, HM_WEATHER_FLAGS), 0x0002) || flag(ram, r, db_(r, HM_WEATHER_FLAGS), 0x0008))
     stamp(ram, r, 0xE2, 0x0180, 0x0020, 0xACC5);
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0002)) stamp_typed(ram, r, 0xE1, 0x0170, 0x0270, 0xACAC, 0xACB5);
+  if (flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0002) || g_hm_open_mountain_path) hm_OpenMountainPath(ram, r);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

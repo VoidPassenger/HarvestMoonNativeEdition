@@ -34,6 +34,7 @@
 #include "launcher.h"
 #include "romfile.h"
 #include "mods.h"
+#include "achievements.h"
 #include "pause.h"
 #include "hm_decomp.h"
 #include "hm_ram.h"
@@ -51,7 +52,7 @@ enum {
   A_PLAY = 1, A_GAMES, A_OPTIONS, A_CONTROLS, A_MODS, A_STATES, A_RESET, A_QUIT, A_BROWSE,
   A_BACKUP, A_RESTORE, A_DEFAULT_OPTIONS, A_DEFAULT_KEYS, A_DEFAULT_PAD, A_HOTKEYS, A_PADHELP, A_PACKDIR, A_PACKHELP,
   A_POSITION, A_RESTORE_TOUCH,
-  A_GRANT_HAND,A_GRANT_PACK,A_SHED,A_BERRIES,A_DATE,A_TIME,A_UPGRADE,
+  A_GRANT_HAND,A_GRANT_PACK,A_SHED,A_BERRIES,A_DATE,A_TIME,A_UPGRADE,A_CLEAR_FARM,
   A_GAME = 100, A_SLOT = 200,
 };
 enum {
@@ -61,7 +62,7 @@ enum {
   V_TOUCH_HUD, V_KEY_HUD, V_PAD_HUD, V_CONTROL, V_SIZE, V_TRANSPARENCY, V_HIDE, V_DOG, V_HORSE,
   V_WATER,V_LIVESTOCK_FEED,V_AFFECTION,V_JOY,V_SHIPMENTS,V_WALLS, V_TOOL_ID,V_HOUR,V_YEAR,V_SEASON,V_WEEKDAY,V_DATE,
   V_BORDER_BACKGROUND,
-  V_GODDESS, V_SUITORS, V_NEARBY_HEARTS, V_GOLD_TOOLS, V_EARLY_HORSE, V_GROWN_HORSE,
+  V_GODDESS, V_SUITORS, V_NEARBY_HEARTS, V_GOLD_TOOLS, V_EARLY_HORSE, V_GROWN_HORSE, V_OPEN_MOUNTAIN_PATH,
   V_PACK = 1000,          /* + the mod's place (modpack.c) */
 };
 
@@ -279,6 +280,7 @@ static int get_value(int id)
   case V_GOLD_TOOLS: return c->gold_tools;
   case V_EARLY_HORSE: return c->early_horse;
   case V_GROWN_HORSE: return c->grown_horse;
+  case V_OPEN_MOUNTAIN_PATH: return c->open_mountain_path;
   case V_SECOND: return c->second_screen;
   }
   if (id >= V_PACK) { const ModPack *m = modpack_get(id - V_PACK); return m && m->on; }
@@ -355,6 +357,7 @@ static void set_value(int id, int v)
   case V_GOLD_TOOLS: c->gold_tools = v; break;
   case V_EARLY_HORSE: c->early_horse = v; break;
   case V_GROWN_HORSE: c->grown_horse = v; break;
+  case V_OPEN_MOUNTAIN_PATH: c->open_mountain_path = v; break;
   case V_SECOND: c->second_screen = v; second_apply(); break;
   }
   if (id >= V_PACK) {
@@ -634,9 +637,12 @@ static void build(void)
       add(K_TOGGLE,V_WALLS,T("Walk through walls"),NULL);
       toggle(V_EARLY_HORSE, "Early horse encounter", "Find the foal when you enter the crossroads after the introduction, in any season. Your date stays the same.");
       toggle(V_GROWN_HORSE, "Adult horse with saddlebags", "Grow your horse and equip its saddlebags as soon as you own it. The change stays in the diary.");
+      toggle(V_OPEN_MOUNTAIN_PATH, "Open the mountain path", "Clear the rock that blocks the mountain path before the earthquake.");
       choice(V_WEATHER, "Weather", "Choose the weather of ordinary days. Festivals are left alone.",
              4, T("As the game"), T("Always sunny"), T("Always rain (waters your crops; snow in winter)"), T("No hurricanes or storms"));
       if (L.in_game && hm_diary_loaded(g_ram)) {
+        add(K_ACTION,A_CLEAR_FARM,T("Clear farm debris"),
+            T("Remove weeds, rocks and stumps from the farm. Fences and crops stay in place."));
         add(K_ACTION,A_UPGRADE,T("Upgrade house overnight"),NULL)->dim=(hm_rd16(g_ram,HM_FLAGS_64)&0x80)!=0;
         add(K_ACTION,A_SHED,T("Fill tool shed"),NULL);
         add(K_ACTION,A_BERRIES,T("Ten power berries"),NULL);
@@ -766,6 +772,7 @@ static void activate(Item *it, int dir)
     return;
   }
   switch (id) {
+  case A_CLEAR_FARM: confirm(A_CLEAR_FARM, 0); return;
   case A_UPGRADE:
     if (!(hm_rd16(g_ram,HM_FLAGS_64)&0x80)) {
       hm_wr16(g_ram,HM_FLAGS_66,hm_rd16(g_ram,HM_FLAGS_66)|0x80);
@@ -1088,6 +1095,13 @@ int launcher_update(const UiInput *in)
     int what = L.confirm;
     L.confirm = 0;
     if (!yes) return LA_NONE;
+    if (what == A_CLEAR_FARM) {
+      int count = mods_clear_farm();
+      if (count > 0) achievements_cheat_used();
+      host_toast(T(count < 0 ? "Try again when you can move freely."
+                  : count == 0 ? "The farm is already clear." : "Farm debris cleared."));
+      return LA_NONE;
+    }
     if (what == A_RESTORE) { host_diary_dialog(true); return LA_NONE; }
     if (what == A_RESET) return LA_RESET;
     if (what == A_QUIT) return LA_QUIT;
@@ -1623,8 +1637,10 @@ static void draw_confirm(void)
   const char *q = L.confirm == A_RESTORE ? T("Replace both diaries and restart?")
                 : L.confirm == A_RESET ? T("Restart the game?")
                 : L.confirm == A_QUIT ? T("Quit the game?")
+                : L.confirm == A_CLEAR_FARM ? T("Clear weeds, rocks and stumps?")
                 : T("Play this other ROM? The game starts again.");
-  const char *note = T("What was not saved in a diary is lost.");
+  const char *note = L.confirm == A_CLEAR_FARM ? T("Only the farm's field is affected.")
+                                             : T("What was not saved in a diary is lost.");
   ui_text_wrap(UI_BODY, x + 10, y + 18, w - 20, 13, 2, q, C_INK);
   ui_text(UI_SMALL, x + 10, y + 42, note, C_INK_SOFT);
   const char *opt[2] = { T("Yes"), T("No") };

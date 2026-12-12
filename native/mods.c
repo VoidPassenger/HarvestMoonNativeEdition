@@ -1024,12 +1024,45 @@ bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h)
   return draw_sprite(sprite, flip, out, w, h, NULL);
 }
 
-bool mods_dog_portrait(uint32_t out[16 * 16])
+bool mods_pet_portrait(bool horse, uint32_t out[16 * 16])
 {
   if (!g_rom) return false;
-  /* First entry of the dog's standing animation table, with the farm's daytime OBJ colors. */
-  uint16_t facing_down = hm_bus_rd16(g_ram, HM_ROM(0xB38114));
-  return draw_sprite(facing_down, false, out, 16, 16, g_rom + hm_rom_file(0x14DE00));
+  /* Left-facing portraits with the farm's daytime OBJ colors. */
+  bool grown = horse && g_ram[HM_HORSE_AGE] == 0x15;
+  uint32_t table = grown ? 0xB38132 : horse ? 0xB3876E : 0xB3811D;
+  uint16_t sprite = hm_bus_rd16(g_ram, hm_rom_at(table));
+  enum { FRAME = 32, PORTRAIT = 16 };
+  const uint8_t *palette = g_rom + hm_rom_file(0x14DE00);
+  uint32_t pixels[FRAME * FRAME];
+  if (!draw_sprite(sprite, false, pixels, FRAME, FRAME, palette)) return false;
+
+  int top = 0;
+  while (top < FRAME) {
+    int x = 0;
+    while (x < FRAME && !pixels[top * FRAME + x]) x++;
+    if (x < FRAME) break;
+    top++;
+  }
+  int face_height = grown ? 14 : horse ? 12 : 13;
+  int face_width = grown ? 13 : horse ? 11 : 12;
+  int height = SDL_min(face_height, FRAME - top), left = FRAME, right = -1;
+  for (int y = top; y < top + height; y++) for (int x = 0; x < FRAME; x++) {
+    if (!pixels[y * FRAME + x]) continue;
+    left = SDL_min(left, x);
+    right = SDL_max(right, x);
+  }
+  if (right < left) return false;
+  right = SDL_min(right, left + face_width - 1);
+  int width = right - left + 1, span = SDL_max(width, height);
+  int w = (width * PORTRAIT + span / 2) / span, h = (height * PORTRAIT + span / 2) / span;
+  int x0 = (PORTRAIT - w) / 2, y0 = (PORTRAIT - h) / 2;
+  memset(out, 0, PORTRAIT * PORTRAIT * sizeof *out);
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+    int src_x = left + (2 * x + 1) * width / (2 * w);
+    int src_y = top + (2 * y + 1) * height / (2 * h);
+    out[(y0 + y) * PORTRAIT + x0 + x] = pixels[src_y * FRAME + src_x];
+  }
+  return true;
 }
 
 bool mods_item_sprite(uint8_t it, int kase, uint32_t out[256])
@@ -1442,6 +1475,108 @@ bool mods_shows_game_map(void)
   return s_pic_key >= 0 && (s_pic_key & 0x100) && (s_pic_key & 255) < HM_MAP_FIRST_PICTURE;
 }
 
+/* BG1 streams the map's 8px tiles into four 32x32 screens in VRAM. */
+static int bg1_vram_tile(int x, int y)
+{
+  return 0x6000 + ((x & 32) ? 0x400 : 0) + ((y & 32) ? 0x800 : 0) +
+         (y & 31) * 32 + (x & 31);
+}
+
+static void mountain_path_cheat(uint8_t *ram)
+{
+  bool enabled = g_cfg.open_mountain_path && hm_diary_loaded(ram);
+  if (enabled == (g_hm_open_mountain_path != 0)) return;
+  int map = ram[HM_MAP_ID];
+  if (enabled && map >= 0x10 && map <= 0x13 && !(hm_rd16(ram, HM_FLAGS_64) & 0x0002)) {
+    if (ram[HM_INPUT_STATE] != 1 || s_pic_key != (0x100 | map) || !g_ppu ||
+        PPU_bgTilemapAdr(g_ppu, 0) != 0x6000 || (hm_rd16(ram, HM_GAME_STATE) & 0x0080)) return;
+    int stride = hm_rd16(ram, 0x1a);
+    /* The quake replaces a 2 by 5 block of 16px tiles at (0x170, 0x270). */
+    enum { X = 0x170 / 8, Y = 0x270 / 8, COLS = 4, ROWS = 10 };
+    if (stride != 128 && stride != 256) return;
+    uint16_t before[ROWS][COLS];
+    for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++)
+      before[y][x] = hm_rd16(ram, 0x2000 + (Y+y)*stride + (X+x)*2);
+
+    uint8_t scratch[0x28], stack[0x40];
+    memcpy(scratch, ram + 0x72, sizeof scratch);
+    memcpy(stack, ram + 0x1FC0, sizeof stack);
+    HmRegs r = {.db=0x7e, .s=0x1fff};
+    hm_OpenMountainPath(ram, &r);
+    memcpy(ram + 0x72, scratch, sizeof scratch);
+    memcpy(ram + 0x1FC0, stack, sizeof stack);
+    for (int y = 0; y < ROWS; y += 2) for (int x = 0; x < COLS; x += 2) {
+      int vram = bg1_vram_tile(X+x, Y+y);
+      /* Update a cached block only if it represents this map tile. */
+      if (g_ppu->vram[vram] != before[y][x] || g_ppu->vram[vram+1] != before[y][x+1] ||
+          g_ppu->vram[vram+32] != before[y+1][x] || g_ppu->vram[vram+33] != before[y+1][x+1]) continue;
+      int at = 0x2000 + (Y+y)*stride + (X+x)*2;
+      g_ppu->vram[vram] = hm_rd16(ram, at);
+      g_ppu->vram[vram+1] = hm_rd16(ram, at+2);
+      g_ppu->vram[vram+32] = hm_rd16(ram, at+stride);
+      g_ppu->vram[vram+33] = hm_rd16(ram, at+stride+2);
+    }
+  }
+  g_hm_open_mountain_path = enabled;
+}
+
+static bool farm_debris(uint8_t tile)
+{
+  /* Weeds, rocks and the four quarters of stumps and boulders.
+   * Tile 0x06 is also the type of a broken fence, so leave it alone. */
+  return tile == 0x03 || tile == 0x04 || (tile >= 0x09 && tile <= 0x10);
+}
+
+int mods_clear_farm(void)
+{
+  int map = g_ram[HM_MAP_ID];
+  if (!hm_diary_loaded(g_ram) || g_ram[HM_INPUT_STATE] != 1 || s_pic_key != (0x100 | map) ||
+      (hm_rd16(g_ram, HM_GAME_STATE) & 0x0080)) return -1;
+  bool live = map < 4;
+  if (live && (!g_ppu || g_ram[HM_MAP_WIDTH] != 4 || PPU_bgTilemapAdr(g_ppu, 0) != 0x6000)) return -1;
+
+  /* The live map holds edits made since the last visit. Use its copy for
+   * cleanup on the farm and the saved field everywhere else. */
+  uint8_t *field = g_ram + (live ? HM_MAP_TILES : HM_FARM_TILES);
+  enum { SIDE = 64, SOIL = 0x02, BG1_MAP = 0x2000, ROW_BYTES = 256, STACK_AT = 0x1FE0 };
+  uint8_t scratch[0x24], stack[0x20];
+  if (live) {
+    memcpy(scratch, g_ram + 0x72, sizeof scratch);
+    memcpy(stack, g_ram + STACK_AT, sizeof stack);
+  }
+  int count = 0;
+  for (int i = 0; i < SIDE * SIDE; i++) {
+    if (!farm_debris(field[i])) continue;
+    field[i] = SOIL;
+    count++;
+    if (!live) continue;
+    int x = (i % SIDE) * 2, y = (i / SIDE) * 2;
+    int at = BG1_MAP + y * ROW_BYTES + x * 2;
+    int vram = bg1_vram_tile(x, y);
+    /* The same VRAM slot represents several world tiles. Refresh it
+     * only when its 2x2 entries match the old graphics of this tile. */
+    bool cached = g_ppu->vram[vram] == hm_rd16(g_ram, at) &&
+                  g_ppu->vram[vram+1] == hm_rd16(g_ram, at+2) &&
+                  g_ppu->vram[vram+32] == hm_rd16(g_ram, at+ROW_BYTES) &&
+                  g_ppu->vram[vram+33] == hm_rd16(g_ram, at+ROW_BYTES+2);
+    HmRegs r = {.a=0x0E, .x=x*8, .y=y*8, .db=0x7E, .s=0x1FFF};
+    hm_DrawTileChange(g_ram, &r);
+    if (cached) {
+      g_ppu->vram[vram] = hm_rd16(g_ram, at);
+      g_ppu->vram[vram+1] = hm_rd16(g_ram, at+2);
+      g_ppu->vram[vram+32] = hm_rd16(g_ram, at+ROW_BYTES);
+      g_ppu->vram[vram+33] = hm_rd16(g_ram, at+ROW_BYTES+2);
+    }
+  }
+  if (live) {
+    memcpy(g_ram + HM_FARM_TILES, field, SIDE * SIDE);
+    memcpy(g_ram + 0x72, scratch, sizeof scratch);
+    memcpy(g_ram + STACK_AT, stack, sizeof stack);
+    if (count) g_ram[HM_TOOL_HITS] = 0;
+  }
+  return count;
+}
+
 unsigned mods_ws_mirror(void)
 {
   if (s_show_summit) return 1u << 1; /* join the panorama at its actual edges */
@@ -1770,7 +1905,7 @@ void mods_reset(void)
   s_ws_l = s_ws_r = 0; s_pic_key = -1; s_show_fixed_road = s_show_summit = false;
   mods_reset_dog_call();
   wife_reset();
-  g_hm_freeze_clock=g_hm_walk_walls=g_hm_early_horse=g_hm_wake_day=0;
+  g_hm_freeze_clock=g_hm_walk_walls=g_hm_early_horse=g_hm_open_mountain_path=g_hm_wake_day=0;
   goddess_reset();
   suitors_reset();
   mods_bag_select(-1);                  /* no place marked in the bag */
@@ -1797,6 +1932,7 @@ void mods_frame(uint8_t *ram)
   pet_call_frame(ram,false);
   pet_call_frame(ram,true);
   cheats_frame(ram);
+  mountain_path_cheat(ram);
   if (g_cfg.gold_tools) upgrade_gold_tools(ram);
   qol_frame(ram);
   endless_frame(ram);

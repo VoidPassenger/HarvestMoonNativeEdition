@@ -41,7 +41,7 @@ typedef struct {
   bool gold_tools;
   /* cheats */
   bool money, stamina, freeze_clock, stock, bags;
-  bool early_horse, grown_horse;
+  bool early_horse, grown_horse, open_mountain_path;
   int weather;                       /* WEATHER_* */
   /* controls */
   char tool_order[25];

@@ -19,4 +19,5 @@ void achievements_init(void);
 void achievements_frame(const uint8_t *ram);
 /* the player loaded a state of the pause menu (not the endless mod's own) */
 void achievements_state_loaded(void);
+void achievements_cheat_used(void);
 void achievements_shutdown(void);

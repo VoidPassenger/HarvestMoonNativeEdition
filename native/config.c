@@ -251,6 +251,7 @@ void config_load(void)
         else if (!strcmp(k, "walls")) c->walls = yes(v);
         else if (!strcmp(k, "earlyhorse")) c->early_horse = yes(v);
         else if (!strcmp(k, "grownhorse")) c->grown_horse = yes(v);
+        else if (!strcmp(k, "openmountainpath")) c->open_mountain_path = yes(v);
         else if (!strcmp(k, "freezeclock")) c->freeze_clock = yes(v);
         else if (!strcmp(k, "stock")) c->stock = yes(v);
         else if (!strcmp(k, "bags")) c->bags = yes(v);
@@ -312,8 +313,8 @@ void config_save(void)
             c->remote_tool_shed,c->nearby_hearts,c->gold_tools,c->tool_order);
     fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
             c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);
-    fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\nEarlyHorse = %d\nGrownHorse = %d\n\n",
-            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls, c->early_horse, c->grown_horse);
+    fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\nEarlyHorse = %d\nGrownHorse = %d\nOpenMountainPath = %d\n\n",
+            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls, c->early_horse, c->grown_horse, c->open_mountain_path);
     fprintf(f, "[Touch]\n# Controls: 0 shown when the screen is touched, 1 always, 2 never\nControls = %d\nAnalogStick = %d\nSecondScreen = %d\n\n",
             c->touch, c->analog_stick, c->second_screen);
     fprintf(f,"ContextButtons = %d\nTouchWalk = %d\n",c->context_buttons,c->touch_walk);

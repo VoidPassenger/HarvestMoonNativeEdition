@@ -805,6 +805,7 @@ bool gameplay_pet_controls(void)
 }
 
 /* Portraits at native resolution, facing the player. */
+/* Fallback for the touch-layout preview before a ROM has been loaded. */
 static const char *const pet_face[2][12] = {
   {"............","..###..###..",".#bb####bb#.",".#bbboooob#.",".#bboooobb#.",
    ".#b#koook#b.",".#b#owwwwo#.","..##wwkkww#.","...#wwkkww#.","....#wwww#..",
@@ -882,7 +883,7 @@ uint16_t gameplay_pet_tap(int x, int y, int width)
 static void pet_art(int pet, int x, int y, int size)
 {
   uint32_t portrait[16 * 16];
-  if (!pet && mods_dog_portrait(portrait)) {
+  if (mods_pet_portrait(pet != 0, portrait)) {
     int art = size == 18 ? 16 : size, inset = (size - art) / 2;
     for (int j = 0; j < art; j++) for (int k = 0; k < art; k++) {
       uint32_t pixel = portrait[(j * 16 / art) * 16 + k * 16 / art];

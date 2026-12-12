@@ -45,7 +45,7 @@ static bool cheats_on(void)
 {
   const Config *c = &g_cfg;
   return c->money || c->stamina || c->freeze_clock || c->stock || c->bags || c->early_horse ||
-         c->grown_horse || c->gold_tools || c->weather != WEATHER_STOCK;
+         c->grown_horse || c->open_mountain_path || c->gold_tools || c->weather != WEATHER_STOCK;
 }
 
 static bool heart_event(const uint8_t *ram)
@@ -96,11 +96,15 @@ void achievements_frame(const uint8_t *ram)
   }
   /* a cheat turned on, at start or later in the pause menu: once is enough,
    * the whole session is Casual from then on */
-  if (!s_cheats_told && cheats_on()) {
-    rl_ach_casual("cheats");
-    s_cheats_told = true;
-  }
+  if (cheats_on()) achievements_cheat_used();
   rl_ach_frame();
+}
+
+void achievements_cheat_used(void)
+{
+  if (!s_on || s_cheats_told) return;
+  rl_ach_casual("cheats");
+  s_cheats_told = true;
 }
 
 void achievements_state_loaded(void)
