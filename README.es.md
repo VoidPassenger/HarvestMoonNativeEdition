@@ -22,12 +22,13 @@ En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués
 
 **Corazones cercanos** viene desactivada. Actívala en **Mejoras → Calidad de vida** para ver el retrato, el nombre y los corazones sobre cada personaje cercano con quien puedas casarte. Al activar **Pretendientes masculinos**, los cinco hombres también aparecen. Se muestran hasta tres personajes en escritorio y uno en Android.
 
-| Nina | Transportista |
+| Nina | Ann |
 |---|---|
-| ![Retrato, nombre y corazones sobre Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nombre y corazones sobre el transportista](docs/screenshots/nearby_hearts_suitor.png) |
+| ![Retrato, nombre y corazones sobre Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nombre y corazones sobre Ann](docs/screenshots/nearby_hearts_ann.png) |
 
-- **Animales e inventario.** El perro y el caballo adulto rodean obstáculos cuando los llamas. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
+- **Animales e inventario.** El perro, el potro y el caballo adulto rodean obstáculos cuando los llamas. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
 - **Trucos.** Se corrigió la detención del reloj. Puedes modificar el agua, pienso, corazones, felicidad, envíos y colisiones, además del dinero, la energía y el tiempo atmosférico. Con un diario cargado también puedes equipar herramientas, llenar el cobertizo, mejorar la casa, obtener bayas de poder o cambiar la hora y la fecha al despertar.
+- **Herramientas y caballo.** Puedes conseguir las cuatro herramientas de oro y el aspersor, adelantar el encuentro del cruce y convertir a tu caballo en adulto con alforjas. Las tres opciones empiezan desactivadas.
 - **Valores iniciales.** En escritorio se usa pantalla completa en 16:9. Android empieza sin límite de anchura, con palanca analógica y botones contextuales. La imagen suave, los indicadores y el menú estilo Harvest Moon 64 están activos. El cobertizo remoto, la bolsa de cosecha y caminar por toque son opcionales.
 
 ### Un launcher con el aspecto del juego

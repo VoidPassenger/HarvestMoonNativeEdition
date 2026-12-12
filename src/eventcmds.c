@@ -2039,7 +2039,7 @@ void hm_Event_HorseFrame(uint8_t *ram, HmRegs *r)
   uint8_t place = lda8(r, hm_bus_rd8(ram, WRAM_LONG(HM_HORSE_AGE)));
   r->c = place >= 0x15;
   if (place != 0x15) {
-    if (idle_time(ram, r)) group17(ram, r, 0x0080, 0xAB6F);
+    if (!g_hm_horse_direction && idle_time(ram, r)) group17(ram, r, 0x0080, 0xAB6F);
     goto end;
   }
   if (asked(ram, r, 0x0040)) {                             /* face the way of +2 */
@@ -2124,7 +2124,7 @@ void hm_Event_HorseFrame(uint8_t *ram, HmRegs *r)
   }
   /* idle: every 120 frames an animation chosen by $DE */
   request(ram, r, 0xF7FF, 0);
-  if (idle_time(ram, r)) {
+  if (!g_hm_horse_direction && idle_time(ram, r)) {
     static const struct { uint8_t below; uint16_t script, ret; } I[] = {
       { 0x24, 0x4B, 0xAD3C }, { 0x48, 0x4B, 0xAD3C }, { 0x6C, 0x4D, 0xAD4E },
       { 0x90, 0x4E, 0xAD60 }, { 0xB4, 0x4F, 0xAD72 }, { 0xD8, 0x4F, 0xAD72 },
@@ -2139,11 +2139,12 @@ void hm_Event_HorseFrame(uint8_t *ram, HmRegs *r)
     else group17(ram, r, 0x50, 0xAD84);
   }
 end:
-  if (asked(ram, r, 0x0400)) {                             /* walk to the player */
+  if (asked(ram, r, 0x0400) && g_hm_horse_whistle != 2) {   /* start the walk once per whistle */
     uint8_t p = lda8(r, hm_bus_rd8(ram, WRAM_LONG(HM_HORSE_AGE)));
     r->c = p >= 0x15;
     if (p == 0x15) towards_player(ram, r, 0x4C, 0xAE32);
     else towards_player(ram, r, 0x4A, 0xAE66);
+    if (g_hm_horse_whistle == 1) g_hm_horse_whistle = 2;
   }
   count_frame(ram, r);
 }

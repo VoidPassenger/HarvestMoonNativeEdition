@@ -213,7 +213,7 @@ int ui_text_big(int x, int y, const char *t, uint32_t col, uint32_t edge)
   text_scaled(&kPix_body, x + 2, y + 4, t, edge, 2);
   return text_scaled(&kPix_body, x, y, t, col, 2);
 }
-int ui_text_wrap(int fi, int x, int y, int w, int lh, int max, const char *t, uint32_t col)
+static int text_wrap(int fi, int x, int y, int w, int lh, int max, const char *t, uint32_t col, bool draw)
 {
   const HmPixFont *f = font(fi);
   int lines = 0;
@@ -231,16 +231,28 @@ int ui_text_wrap(int fi, int x, int y, int w, int lh, int max, const char *t, ui
       p = q;
     }
     const char *end = (!*p || *p == '\n' || !cut) ? p : cut;
-    char line[256];
-    size_t n = (size_t)(end - t);
-    if (n >= sizeof line) n = sizeof line - 1;
-    memcpy(line, t, n); line[n] = 0;
-    text_scaled(f, x, y + lines * lh, line, col, 1);
+    if (draw) {
+      char line[256];
+      size_t n = (size_t)(end - t);
+      if (n >= sizeof line) n = sizeof line - 1;
+      memcpy(line, t, n); line[n] = 0;
+      text_scaled(f, x, y + lines * lh, line, col, 1);
+    }
     lines++;
     t = end;
     while (*t == ' ' || *t == '\n') t++;
   }
   return lines;
+}
+
+int ui_text_wrap(int fi, int x, int y, int w, int lh, int max, const char *t, uint32_t col)
+{
+  return text_wrap(fi, x, y, w, lh, max, t, col, true);
+}
+
+int ui_text_wrap_lines(int fi, int w, int max, const char *t)
+{
+  return text_wrap(fi, 0, 0, w, 0, max, t, 0, false);
 }
 
 /* ── The farm by day ─────────────────────────────────────────────────── */

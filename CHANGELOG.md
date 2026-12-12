@@ -4,6 +4,9 @@
 
 ## 2.3.2
 
+- **Maximum tool upgrades.** Upgrade the sickle, hoe, hammer and axe to gold, and replace the watering can with the sprinkler. This option starts off.
+- **Horse.** The foal and adult horse navigate around obstacles when whistled for. Optional cheats unlock the crossroads encounter without changing the date and give an owned horse its adult form and saddlebags.
+- **Interface.** The dog portrait uses the original front-facing sprite and colors. The supported-ROM notice is more compact. The READMEs now show Ann in the nearby hearts example.
 - **Nearby hearts.** This improvement starts off. Enable it under Improvements → Quality of life to show a portrait, name and heart count above nearby candidates. With Male suitors enabled, all five men use the same cards. The display shows up to three of the closest candidates on desktop and one on Android.
 - **Pause menu.** The Hearts tab now uses the corrected front-facing portraits for the five male suitors from upstream 1.5.2.
 - **Opening dialogue and shop prompts.** The first farm conversation keeps its horizontal alignment as the name screen opens. Contextual touch controls show a prompt at a closed shop door when there is a message to read. During the first day, shop counters offer buttons for available actions, and nearby characters can still be approached directly.
@@ -121,6 +124,9 @@ cheats. Built on your own computer with `build.bat`.
 
 ## 2.3.2
 
+- **Herramientas al máximo.** Mejora la hoz, la azada, el martillo y el hacha a oro y cambia la regadera por el aspersor. La opción viene desactivada.
+- **Caballo.** El potro y el caballo adulto rodean obstáculos al oír el silbido. Dos trucos opcionales adelantan el encuentro del cruce sin cambiar la fecha y dan al caballo que ya tienes su forma adulta con alforjas.
+- **Interfaz.** El retrato del perro usa el sprite frontal con sus colores originales. El aviso de ROM compatibles ocupa menos espacio. Los README muestran a Ann en el ejemplo de corazones cercanos.
 - **Corazones cercanos.** La mejora viene desactivada. Actívala en Mejoras → Calidad de vida para ver el retrato, el nombre y los corazones sobre los personajes cercanos. Con Pretendientes masculinos activado, los cinco hombres usan las mismas tarjetas. Se muestran hasta tres personajes en escritorio y uno en Android.
 - **Menú de pausa.** La pestaña Corazones usa los retratos de frente corregidos para los cinco pretendientes masculinos en la versión original 1.5.2.
 - **Diálogo inicial y tiendas.** La primera conversación de la granja mantiene su alineación horizontal al abrir la pantalla del nombre. Los controles táctiles muestran un botón en la puerta de una tienda cerrada si hay un aviso que leer. El primer día, el mostrador ofrece las acciones disponibles y también puedes acercarte a los personajes para hablar.

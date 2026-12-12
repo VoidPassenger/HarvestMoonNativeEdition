@@ -59,12 +59,12 @@ O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja
 
 **Corações por proximidade** vem desativada por padrão. Ative em **Melhorias → Qualidade de vida** para ver o retrato, o nome e a contagem de corações acima de cada candidata próxima. Com **Pretendentes masculinos** ativado, os cinco homens também aparecem. O jogo mostra até três pessoas mais próximas no computador e uma no Android.
 
-| Nina | Comprador da fazenda |
+| Nina | Ann |
 |---|---|
-| ![Retrato, nome e corações acima da Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nome e corações acima do comprador](docs/screenshots/nearby_hearts_suitor.png) |
+| ![Retrato, nome e corações acima da Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nome e corações acima da Ann](docs/screenshots/nearby_hearts_ann.png) |
 
 
-O cachorro e o cavalo adulto conseguem contornar obstáculos ao ouvir o assobio. Os ícones aparecem quando o animal pertence ao jogador e está no mesmo mapa. No Android, toque no retrato para chamá-lo. O ícone do cachorro usa o amarelo do sprite original.
+O cachorro, o potro e o cavalo adulto conseguem contornar obstáculos ao ouvir o assobio. Os ícones aparecem quando o animal pertence ao jogador e está no mesmo mapa. No Android, toque no retrato para chamá-lo. O ícone do cachorro usa o amarelo do sprite original.
 
 O **menu estilo Harvest Moon 64** reúne inventário, corações, fazenda e animais, inclusive o cachorro e o cavalo. Clique ou toque uma vez para inspecionar um item e novamente para selecionar. Segure e arraste para mover entre espaços compatíveis. Com o galpão remoto desativado, você pode consultar as ferramentas guardadas e retirá-las no galpão. Ativar a sacola de colheita acrescenta nove espaços ao inventário.
 
@@ -77,6 +77,8 @@ O **menu estilo Harvest Moon 64** reúne inventário, corações, fazenda e anim
 Os dez espaços de estado salvo exibem uma captura focada no personagem para ajudar a reconhecer o ponto da partida. Você também pode ajustar a duração dos dias, acelerar os diálogos, atravessar plantações, plantar uma semente por vez ou continuar jogando depois do terceiro ano. Há opções de ajuda da esposa na fazenda, filtros de imagem e mods em formato IPS ou BPS.
 
 A opção **parar o relógio** congela a passagem das horas e permite avançar ao dia seguinte ao dormir. Há cheats de dinheiro, energia, madeira, água, ração, corações, felicidade, envios, clima e colisões. Com um diário carregado, também dá para encher o galpão, equipar uma ferramenta, melhorar a casa, obter frutas de poder e ajustar a hora ou a data ao acordar.
+
+A melhoria **Ferramentas no nível máximo** troca a foice, a enxada, o martelo e o machado pelas versões de ouro e o regador pelo aspersor. Os cheats do cavalo liberam o encontro mais cedo e dão ao cavalo já adotado a forma adulta com alforjes. As três opções vêm desativadas.
 
 A **sacola de colheita** guarda até dez unidades iguais em cada um dos nove espaços, inclusive forragem. Pressione Q para guardar ou retirar um item, segure Q na caixa de envio para enviar a pilha selecionada ou pressione X no menu de pausa para enviar uma unidade. Com **Alimentação manual** ativada, dê forragem a uma vaca adulta diretamente da mão. A aba Animais mostra quais vacas e galinhas já comeram.
 

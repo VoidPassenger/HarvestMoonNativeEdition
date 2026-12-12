@@ -32,6 +32,24 @@
 
 extern Ppu *g_ppu;
 
+static void grow_horse(uint8_t *ram)
+{
+  if (!(hm_rd16(ram,HM_FLAGS_68)&0x0100) || (hm_rd16(ram,HM_GAME_STATE)&0x0010)) return;
+  bool foal = ram[HM_HORSE_AGE] != 0x15;
+  ram[HM_HORSE_AGE] = 0x15;
+  hm_wr16(ram,HM_FLAGS_64,hm_rd16(ram,HM_FLAGS_64)|0x0100);  /* saddlebags delivered */
+  uint8_t *slot = ram + HM_HORSE_EVENT_SLOT;
+  if (!foal || !hm_pet_on_map(ram,true) || !(slot[SLOT_IN_USE]&1) || !(slot[SLOT_FLAGS]&1)) return;
+  int x = hm_rd16(slot,SLOT_X), y = hm_rd16(slot,SLOT_Y);
+  HmRegs r = { .db = 0x7e, .a = 0x17 };
+  hm_FreeEventSlot(ram,&r);
+  r.a = 0x17; r.x = 0; r.y = 0x10;
+  hm_StartEventScriptLong(ram,&r);
+  hm_wr16(slot,SLOT_X,x);
+  hm_wr16(slot,SLOT_Y,y);
+  ram[HM_HORSE_TIMER] = 0;
+}
+
 /* ── Cheats (hm_cheats.c) ────────────────────────────────────────────── */
 static void cheats_frame(uint8_t *ram)
 {
@@ -39,7 +57,9 @@ static void cheats_frame(uint8_t *ram)
   bool loaded=hm_diary_loaded(ram);
   g_hm_freeze_clock=loaded && c->freeze_clock;
   g_hm_walk_walls=loaded && c->walls;
+  g_hm_early_horse=loaded && c->early_horse;
   if (!loaded) return;
+  if (c->grown_horse && ram[HM_INPUT_STATE]==1 && ram[HM_MAP_ID]<HM_MAP_FIRST_PICTURE) grow_horse(ram);
   if (c->money && hm_rd24(ram, HM_MONEY) != HM_MONEY_MAX) hm_wr24(ram, HM_MONEY, HM_MONEY_MAX);
   if (c->stamina && ram[HM_CURRENT_STAMINA] < ram[HM_MAX_STAMINA]) ram[HM_CURRENT_STAMINA] = ram[HM_MAX_STAMINA];
   if (c->stock) {
@@ -572,6 +592,37 @@ static void bag_counts_fix(void)
   for (int i = 0; i < 9; i++)
     g_hm_bag_n[i] = i >= n ? 0 : !g_hm_bag_n[i] ? 1 : g_hm_bag_n[i] > BAG_STACK ? BAG_STACK : g_hm_bag_n[i];
 }
+
+static void upgrade_gold_tools(uint8_t *ram)
+{
+  int action = hm_rd16(ram,HM_PLAYER_ACTION);
+  /* Reentering the shed loads its shelf objects from the updated inventory. */
+  if (ram[HM_INPUT_STATE]!=1 || ram[HM_MAP_ID]==0x26 || ram[HM_MAP_ID]>=HM_MAP_FIRST_PICTURE ||
+      (action>2 && action!=9) || !hm_diary_loaded(ram)) return;
+  static const uint8_t plain[] = {1,2,3,4,0x10};
+  bool compact = false;
+  for (int i=0;i<5;i++) {
+    uint8_t gold = 0x11+i;
+    uint8_t *equipped[] = {ram+HM_TOOL_SELECTED,ram+HM_TOOL_BACKPACK};
+    bool found = false;
+    for (int j=0;j<2;j++) {
+      if (*equipped[j]!=plain[i] && *equipped[j]!=gold) continue;
+      *equipped[j] = found ? 0 : gold;
+      found = true;
+    }
+    for (int j=0;j<9;j++) {
+      if (g_hm_bag[j]!=(0x80|plain[i]) && g_hm_bag[j]!=(0x80|gold)) continue;
+      g_hm_bag[j] = found ? 0 : (0x80|gold);
+      compact |= found;
+      found = true;
+    }
+    if (i==4) ram[HM_SHED_ITEMS+1] &= 0x7f;
+    else ram[HM_SHED_ITEMS] &= ~(1u<<i);
+    if (found) ram[HM_SHED_ITEMS+2] &= ~(1u<<i);
+    else ram[HM_SHED_ITEMS+2] |= 1u<<i;
+  }
+  if (compact) bag_counts_fix();
+}
 /* where one more `it` goes: the first place of its kind with room, else
  * the next empty one; -1 when there is none */
 static int bag_place_for(uint8_t it)
@@ -921,7 +972,7 @@ static uint32_t snes_rgb(uint16_t c)
 }
 /* any sprite of the game, drawn as its first frame into w x h (centred,
  * 0 = see-through); false if it has nothing to draw */
-bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h)
+static bool draw_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h, const uint8_t *day_palette)
 {
   enum { CW = 64 };                       /* a canvas big enough for any frame */
   static uint32_t c[CW * CW];
@@ -943,7 +994,8 @@ bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h)
     uint16_t part = (uint16_t)((piece & 0xFFC0) >> 6), low = piece & 0x3F;
     uint32_t src = (uint32_t)(0x88 + (part >> 2)) << 16 |
                    (uint16_t)((hm_bus_rd16(g_ram, hm_rom_at(0x868000) + 2u * low) & 0xFF) * 32u + ((part & 3u) << 13) + 0x8000);
-    const uint8_t *cg = &g_ram[HM_CGRAM_SHADOW + 256 + (attr & 7) * 32];
+    const uint8_t *palettes = day_palette ? day_palette : g_ram + HM_CGRAM_SHADOW + 256;
+    const uint8_t *cg = palettes + (attr & 7) * 32;
     for (int y = 0; y < 16; y++)
       for (int x = 0; x < 16; x++) {
         int sx = hf ? 15 - x : x, sy = vf ? 15 - y : y;
@@ -967,6 +1019,19 @@ bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h)
     }
   return true;
 }
+bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h)
+{
+  return draw_sprite(sprite, flip, out, w, h, NULL);
+}
+
+bool mods_dog_portrait(uint32_t out[16 * 16])
+{
+  if (!g_rom) return false;
+  /* First entry of the dog's standing animation table, with the farm's daytime OBJ colors. */
+  uint16_t facing_down = hm_bus_rd16(g_ram, HM_ROM(0xB38114));
+  return draw_sprite(facing_down, false, out, 16, 16, g_rom + hm_rom_file(0x14DE00));
+}
+
 bool mods_item_sprite(uint8_t it, int kase, uint32_t out[256])
 {
   memset(out, 0, 256 * sizeof *out);
@@ -1481,18 +1546,18 @@ void mods_endless_restored(void)
 typedef struct { int remaining,map,x,y,still; bool whistle,horizontal; } PetCall;
 static PetCall pet_calls[2];
 
-/* A four-pixel grid lets the dog line up with narrow gaps even when it
- * starts between tiles. Search only after direct pursuit gets blocked. */
-enum { DOG_STRIDE=4, DOG_GRID=256, DOG_CELLS=DOG_GRID*DOG_GRID };
-static const int dog_dx[4]={0,0,1,-1}, dog_dy[4]={1,-1,0,0};
+/* The horse takes a two-pixel grid so it can line up with narrow gaps.
+ * The dog keeps its four-pixel detours after direct pursuit gets blocked. */
+enum { DOG_STRIDE=4, HORSE_STRIDE=2, PET_GRID=1024/HORSE_STRIDE, PET_CELLS=PET_GRID*PET_GRID };
+static const int pet_dx[4]={0,0,1,-1}, pet_dy[4]={1,-1,0,0};
 typedef struct {
-  uint8_t steps[DOG_CELLS];
+  uint8_t steps[PET_CELLS];
   int count, target_x, target_y, owner_x, owner_y, last_dir, retry;
-  bool detour;
+  bool detour, reached;
 } PetPath;
 static PetPath pet_paths[2];
 
-static bool dog_point_blocked(const uint8_t *ram,const uint8_t *props,int columns,int x,int y)
+static bool pet_point_blocked(const uint8_t *ram,const uint8_t *props,int columns,int x,int y)
 {
   uint8_t tile=ram[HM_MAP_TILES+(y>>4)*columns+(x>>4)], p=props[tile];
   if (tile==0xff || tile==0xe1 || (tile>=0xc0 && tile<0xd0)) return true;
@@ -1503,49 +1568,86 @@ static bool dog_point_blocked(const uint8_t *ram,const uint8_t *props,int column
   return (p&16) && (y&8);
 }
 
-static void pet_find_path(PetPath *path,uint8_t *ram,int x,int y,int px,int py,int blocked)
+/* A nearby horse still has to reach the owner's side of a wall or fence. */
+static bool horse_near_owner(const uint8_t *ram,const uint8_t *props,int columns,int x,int y,int px,int py)
 {
-  static uint16_t queue[DOG_CELLS];
-  static uint8_t visited[DOG_CELLS];
+  int dx=px-x, dy=py-y;
+  if (dx*dx+dy*dy>15*15) return false;
+  int distance=abs(dx)>abs(dy) ? abs(dx) : abs(dy);
+  for (int i=1;i<distance;i++)
+    if (pet_point_blocked(ram,props,columns,x+dx*i/distance,y+dy*i/distance)) return false;
+  return true;
+}
+
+static void pet_find_path(PetPath *path,uint8_t *ram,int x,int y,int px,int py,int blocked,bool horse)
+{
+  static uint32_t queue[PET_CELLS];
+  static uint8_t visited[PET_CELLS];
   uint8_t props[256];
   uint32_t table=hm_rd24(ram,HM_TILE_PROPS);
-  for (int i=0;i<256;i++) props[i]=hm_bus_rd8(ram,table+4*i+2);
+  for (int i=0;i<256;i++) {
+    uint8_t prop=hm_bus_rd8(ram,table+4*i+2);
+    if (horse && (prop&0x80)) {
+      uint8_t sides=hm_bus_rd8(ram,table+4*i+3);
+      if (!(sides&(1u<<(ram[HM_PLAYER_DIRECTION]&3))) || !(sides&(0x10u<<(ram[HM_SEASON]&3)))) prop=0;
+    }
+    props[i]=prop;
+  }
   path->count=0;
+  path->reached=false;
   path->target_x=x; path->target_y=y;
   path->owner_x=px; path->owner_y=py;
   int width=ram[HM_MAP_WIDTH]==1 ? 256 : ram[HM_MAP_WIDTH]==2 ? 512 : 1024;
   int height=hm_rd16(ram,HM_CAM_MAX_Y)+224;
   if (height>1024) height=1024;
-  if (x<0 || y<0 || x>=width || y>=height) return;
-  memset(visited,0,sizeof visited);
-  int root=(y/DOG_STRIDE)*DOG_GRID+x/DOG_STRIDE;
+  if (x>=width || y>=height || px>=width || py>=height) return;
+  int stride=horse ? HORSE_STRIDE : DOG_STRIDE, grid=width/stride;
+  memset(visited,0,(size_t)grid*((height+stride-1)/stride));
+  int root=(y/stride)*grid+x/stride, closest=root;
+  int best=(x-px)*(x-px)+(y-py)*(y-py);
   visited[root]=5;
-  queue[0]=(uint16_t)root;
+  queue[0]=(uint32_t)root;
   for (int read=0,end=1;read<end;read++) {
     int cell=queue[read];
-    int cx=(cell%DOG_GRID)*DOG_STRIDE+(x%DOG_STRIDE);
-    int cy=(cell/DOG_GRID)*DOG_STRIDE+(y%DOG_STRIDE);
-    if (abs(cx-px)<=13 && abs(cy-py)<=13) {
-      while (cell!=root) {
-        int dir=visited[cell]-1;
-        path->steps[path->count++]=(uint8_t)dir;
-        cell-=dog_dx[dir]+DOG_GRID*dog_dy[dir];
-      }
-      return;
+    int cx=(cell%grid)*stride+(x%stride);
+    int cy=(cell/grid)*stride+(y%stride);
+    if (horse ? horse_near_owner(ram,props,width/16,cx,cy,px,py) : abs(cx-px)<=13 && abs(cy-py)<=13) {
+      closest=cell;
+      path->reached=true;
+      break;
+    }
+    if (horse) {
+      int distance=(cx-px)*(cx-px)+(cy-py)*(cy-py);
+      if (distance<best) { best=distance; closest=cell; }
     }
     for (int dir=0;dir<4;dir++) {
       if (cell==root && blocked==(1<<dir)) continue;
-      int dx=dog_dx[dir], dy=dog_dy[dir];
-      int nx=cx+DOG_STRIDE*dx, ny=cy+DOG_STRIDE*dy;
+      int dx=pet_dx[dir], dy=pet_dy[dir];
+      int nx=cx+stride*dx, ny=cy+stride*dy;
       if (nx<6 || nx>=width-6 || ny<6 || ny>=height-6) continue;
-      int next=cell+dx+DOG_GRID*dy;
+      int next=cell+dx+grid*dy;
       if (visited[next]) continue;
-      int fx=nx+6*dx, fy=ny+6*dy;
-      if (dog_point_blocked(ram,props,width/16,fx+6*dy,fy+6*dx) ||
-          dog_point_blocked(ram,props,width/16,fx-6*dy,fy-6*dx)) continue;
+      bool open=true;
+      for (int step=horse ? 1 : stride;step<=stride;step++) {
+        int sx=cx+step*dx, sy=cy+step*dy;
+        int fx=sx+6*dx, fy=sy+6*dy;
+        if (fx<0 || fx>=width || fy<0 || fy>=height ||
+            (horse && abs(sx-px)<=12 && abs(sy-py)<=12) ||
+            pet_point_blocked(ram,props,width/16,fx+6*dy,fy+6*dx) ||
+            pet_point_blocked(ram,props,width/16,fx-6*dy,fy-6*dx)) {
+          open=false;
+          break;
+        }
+      }
+      if (!open) continue;
       visited[next]=(uint8_t)(dir+1);
-      queue[end++]=(uint16_t)next;
+      queue[end++]=(uint32_t)next;
     }
+  }
+  for (int cell=closest;cell!=root;) {
+    int dir=visited[cell]-1;
+    path->steps[path->count++]=(uint8_t)dir;
+    cell-=pet_dx[dir]+grid*pet_dy[dir];
   }
 }
 
@@ -1558,11 +1660,12 @@ static void pet_call_frame(uint8_t *ram,bool horse)
   bool whistle=hm_rd16(ram,HM_PLAYER_ACTION)==(horse ? 0x0d : 0x1b);
   bool start=whistle && !call->whistle;
   call->whistle=whistle;
-  if (!horse && !whistle) g_hm_dog_whistle=0;
+  int *whistle_state=horse ? &g_hm_horse_whistle : &g_hm_dog_whistle;
+  if (!whistle) *whistle_state=0;
   int map=ram[HM_MAP_ID];
   const uint8_t *slot=ram+(horse ? HM_HORSE_EVENT_SLOT : HM_DOG_EVENT_SLOT);
   if (!hm_diary_loaded(ram) || ram[HM_INPUT_STATE]!=1 || !hm_pet_on_map(ram,horse) ||
-      !(hm_rd16(ram,HM_FLAGS_68)&(horse ? 0x100 : 0x80)) || (horse && ram[HM_HORSE_AGE]!=0x15) || (hm_rd16(ram,HM_GAME_STATE)&(horse ? 0x810 : 0x800)) ||
+      !(hm_rd16(ram,HM_FLAGS_68)&(horse ? 0x100 : 0x80)) || (hm_rd16(ram,HM_GAME_STATE)&(horse ? 0x810 : 0x800)) ||
       !(slot[SLOT_IN_USE]&1) || (slot[SLOT_FLAGS]&0x40)) {
     call->remaining=0;
     if (!horse) hm_reset_dog_display();
@@ -1571,7 +1674,7 @@ static void pet_call_frame(uint8_t *ram,bool horse)
   int x=hm_rd16(slot,SLOT_X), y=hm_rd16(slot,SLOT_Y);
   if (start) {
     path->detour=false; path->retry=0; path->last_dir=0;
-    if (!horse) g_hm_dog_whistle=1;
+    *whistle_state=1;
     call->map=map;
     call->remaining=900;
     call->still=0;
@@ -1579,7 +1682,7 @@ static void pet_call_frame(uint8_t *ram,bool horse)
   }
   if (!call->remaining || call->map!=map) { call->remaining=0; if (!horse) hm_reset_dog_display(); return; }
   int dx=(int)hm_rd16(ram,HM_PLAYER_X)-x, dy=(int)hm_rd16(ram,HM_PLAYER_Y)-y;
-  if (abs(dx)<=13 && abs(dy)<=13) { call->remaining=0; return; }
+  if (!horse && abs(dx)<=13 && abs(dy)<=13) { call->remaining=0; return; }
   int visible_x=horse ? x : hm_crossroads_display_x(x,-1)+hm_dog_display_offset(x);
   call->still=(call->x==visible_x && call->y==y) ? call->still+1 : 0;
   call->x=visible_x;
@@ -1587,22 +1690,31 @@ static void pet_call_frame(uint8_t *ram,bool horse)
   call->remaining--;
   int px=x+dx, py=y+dy;
   bool stalled=call->still>=5 && path->last_dir;
-  if (stalled || (path->detour && (abs(px-path->owner_x)>8 || abs(py-path->owner_y)>8))) {
+  if ((horse && start) || stalled || (path->detour && (abs(px-path->owner_x)>8 || abs(py-path->owner_y)>8))) {
     path->detour=true;
-    pet_find_path(path,ram,x,y,px,py,stalled ? path->last_dir : 0);
+    pet_find_path(path,ram,x,y,px,py,stalled ? path->last_dir : 0,horse);
     call->still=0;
     path->retry=24;
   }
   if (path->detour) {
     if (path->target_x==x && path->target_y==y) {
+      if (horse && !path->count && path->reached) {
+        if (px==path->owner_x && py==path->owner_y) {
+          call->remaining=0;
+          *motion=16;
+          return;
+        }
+        path->retry=0;
+      }
       if (!path->count && --path->retry<=0) {
-        pet_find_path(path,ram,x,y,px,py,0);
+        pet_find_path(path,ram,x,y,px,py,0,horse);
         path->retry=24;
       }
       if (path->count) {
         int dir=path->steps[--path->count];
-        path->target_x+=DOG_STRIDE*dog_dx[dir];
-        path->target_y+=DOG_STRIDE*dog_dy[dir];
+        int stride=horse ? HORSE_STRIDE : DOG_STRIDE;
+        path->target_x+=stride*pet_dx[dir];
+        path->target_y+=stride*pet_dy[dir];
       }
     }
     if (x!=path->target_x) *motion=x<path->target_x ? 4 : 8;
@@ -1625,6 +1737,7 @@ void mods_reset_dog_call(void)
   hm_reset_dog_display();
   memset(pet_calls,0,sizeof pet_calls);
   g_hm_horse_direction=0;
+  g_hm_horse_whistle=0;
   g_hm_dog_whistle=0;
   g_hm_dog_direction=0;
 }
@@ -1657,7 +1770,7 @@ void mods_reset(void)
   s_ws_l = s_ws_r = 0; s_pic_key = -1; s_show_fixed_road = s_show_summit = false;
   mods_reset_dog_call();
   wife_reset();
-  g_hm_freeze_clock=g_hm_walk_walls=g_hm_wake_day=0;
+  g_hm_freeze_clock=g_hm_walk_walls=g_hm_early_horse=g_hm_wake_day=0;
   goddess_reset();
   suitors_reset();
   mods_bag_select(-1);                  /* no place marked in the bag */
@@ -1684,6 +1797,7 @@ void mods_frame(uint8_t *ram)
   pet_call_frame(ram,false);
   pet_call_frame(ram,true);
   cheats_frame(ram);
+  if (g_cfg.gold_tools) upgrade_gold_tools(ram);
   qol_frame(ram);
   endless_frame(ram);
   seeds_frame(ram);

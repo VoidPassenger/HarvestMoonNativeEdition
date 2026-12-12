@@ -71,5 +71,6 @@ int ui_text_big(int x, int y, const char *t, uint32_t col, uint32_t edge);   /* 
 int ui_text_big_w(const char *t);
 /* wrapped to `w`; lines `lh` apart; at most `max` lines; returns lines used */
 int ui_text_wrap(int f, int x, int y, int w, int lh, int max, const char *t, uint32_t col);
+int ui_text_wrap_lines(int f, int w, int max, const char *t);
 uint32_t ui_utf8_next(const char **p);
 const uint16_t *ui_glyph_rows(uint32_t cp, int *width, int *height);

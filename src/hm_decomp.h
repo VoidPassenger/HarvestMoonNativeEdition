@@ -347,11 +347,12 @@ int hm_crossroads_display_x(int x, int player_x);
 extern int g_hm_no_ending;
 extern int g_hm_crops_passable;
 extern int g_hm_freeze_clock, g_hm_walk_walls;
+extern int g_hm_early_horse;
 extern int g_hm_wake_day, g_hm_wake_year, g_hm_wake_season, g_hm_wake_weekday;
-/* Desired forced direction for the called dog (0 = normal behaviour). */
+/* Desired forced direction for a called animal (0 = normal behaviour). */
 extern int g_hm_dog_direction, g_hm_horse_direction;
 /* Enhanced whistle: 0 = original handling, 1 = pending, 2 = already heard. */
-extern int g_hm_dog_whistle;
+extern int g_hm_dog_whistle, g_hm_horse_whistle;
 int hm_dog_display_offset(int x);
 void hm_road_script_move(uint8_t *ram,HmRegs *r);
 int hm_road_script_offset(int object,int x);

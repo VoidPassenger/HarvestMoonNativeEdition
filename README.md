@@ -53,11 +53,11 @@ In contextual mode, buttons appear for the actions available to the player, such
 
 **Nearby hearts** is off by default. Enable it under **Improvements → Quality of life** to see each nearby candidate’s portrait, name and heart count above them. Turning on **Male suitors** adds the five men to the same display. The game shows up to three of the closest candidates on desktop and one on Android.
 
-| Nina | Shipper |
+| Nina | Ann |
 |---|---|
-| ![Nina’s portrait, name and hearts above her](docs/screenshots/nearby_hearts.png) | ![Shipper’s portrait, name and hearts above him](docs/screenshots/nearby_hearts_suitor.png) |
+| ![Nina’s portrait, name and hearts above her](docs/screenshots/nearby_hearts.png) | ![Ann’s portrait, name and hearts above her](docs/screenshots/nearby_hearts_ann.png) |
 
-- Dog and horse portraits appear when the animal is owned and on the current map. Tap its portrait on Android to whistle. The dog portrait uses its original yellow sprite colors. Both the dog and the adult horse can find a route around obstacles to reach the player when called.
+- Dog and horse portraits appear when the animal is owned and on the current map. Tap its portrait on Android to whistle. The dog portrait uses its original yellow sprite colors. The dog, foal and adult horse can find a route around obstacles to reach the player when called.
 - The **Harvest Moon 64-style menu** (**M**) supports mouse and touch. Click or tap once to inspect an item and again to select it, or hold and drag it between supported slots. You can rearrange tools and move eligible items between the hand, backpack and optional nine-slot crop bag. Disabling the bag removes its grid. With **Remote tool shed** off, stored tools remain visible and the menu directs you to the shed to collect them. The Animals tab includes the dog and horse.
 - Save states include a screenshot preview focused on the player, making it easier to recognize a location before loading.
 
@@ -65,6 +65,7 @@ In contextual mode, buttons appear for the actions available to the player, such
 
 - **Stop the clock** freezes daytime progression while sleeping still advances the day. The cheat menu also offers unlimited water, full feed troughs, maximum hearts and happiness, 999 shipments of each crop, walking through walls, and controls for money, stamina, supplies and weather.
 - With a diary loaded, you can upgrade the house overnight, fill the tool shed, grant ten power berries, equip a chosen tool in the hand or backpack, set the time or change the next wake-up date.
+- **Maximum tool upgrades** replaces the four basic tools with their gold versions and the watering can with the sprinkler. The horse cheats unlock the crossroads encounter early and give an owned horse its adult form and saddlebags. All three options start disabled.
 - Fresh desktop installations start in **fullscreen 16:9**. Android starts in **Without limit** with contextual buttons and an analog stick. Smooth picture mode, gameplay icons and the Harvest Moon 64-style menu start enabled. Remote tool shed, crop bag and Android tap-to-walk start disabled. Existing installations keep their saved preferences.
 
 ### A launcher in the look of the game

@@ -60,6 +60,7 @@ void mods_bag_icon(int x, int y, uint8_t it);
 bool mods_item_sprite(uint8_t it, int kase, uint32_t out[256]);
 /* any sprite of the game (its first frame), centred in w x h */
 bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h);
+bool mods_dog_portrait(uint32_t out[16 * 16]);
 void mods_ws_margins(int *left, int *right);
 /* Screen-space displacement that centres the visible columns. */
 static inline int mods_ws_offset(int left, int right) { return (left - right) / 2; }

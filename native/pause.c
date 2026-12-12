@@ -881,6 +881,15 @@ uint16_t gameplay_pet_tap(int x, int y, int width)
 
 static void pet_art(int pet, int x, int y, int size)
 {
+  uint32_t portrait[16 * 16];
+  if (!pet && mods_dog_portrait(portrait)) {
+    int art = size == 18 ? 16 : size, inset = (size - art) / 2;
+    for (int j = 0; j < art; j++) for (int k = 0; k < art; k++) {
+      uint32_t pixel = portrait[(j * 16 / art) * 16 + k * 16 / art];
+      if (pixel) ui_px(x + inset + k, y + inset + j, pixel);
+    }
+    return;
+  }
   const char *palette = pet ? "#bowkd" : "#bowk";
   const uint32_t *colors = pet ? horse_colors : dog_colors;
   for (int j=0; j<size; j++) for (int k=0; k<size; k++) {

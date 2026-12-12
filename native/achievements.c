@@ -44,7 +44,8 @@ static uint32_t read_wram(uint32_t address, uint8_t *buf, uint32_t n, void *ud)
 static bool cheats_on(void)
 {
   const Config *c = &g_cfg;
-  return c->money || c->stamina || c->freeze_clock || c->stock || c->bags || c->weather != WEATHER_STOCK;
+  return c->money || c->stamina || c->freeze_clock || c->stock || c->bags || c->early_horse ||
+         c->grown_horse || c->gold_tools || c->weather != WEATHER_STOCK;
 }
 
 static bool heart_event(const uint8_t *ram)

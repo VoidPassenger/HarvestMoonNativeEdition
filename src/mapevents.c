@@ -474,6 +474,8 @@ void hm_MapEvent_Barn(uint8_t *ram, HmRegs *r)
  * clear, group $0B after that); from the first winter (or year 2) on, a
  * visit of group $0D (first script 0, $7F1F68 bit 6 and $099F = 4; then
  * script 1, until $7F1F68 bit 8, which also clears $7F1F31). */
+int g_hm_early_horse;
+
 void hm_MapEvent_Crossroads(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x83E407);
@@ -486,7 +488,7 @@ void hm_MapEvent_Crossroads(uint8_t *ram, HmRegs *r)
     seen(ram, r, 0x0010);
     return;
   }
-  if (!byte_of(ram, r, WRAM_LONG(HM_YEAR)) && !byte_is(ram, r, WRAM_LONG(HM_SEASON), 3)) return;
+  if (!g_hm_early_horse && !byte_of(ram, r, WRAM_LONG(HM_YEAR)) && !byte_is(ram, r, WRAM_LONG(HM_SEASON), 3)) return;
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0040)) {
     spawn(ram, r, 0, 0x0D, 0, 0xE48E);
     seen(ram, r, 0x0040);

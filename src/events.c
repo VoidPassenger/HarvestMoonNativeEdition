@@ -637,7 +637,7 @@ static void object_call(uint8_t *ram, HmRegs *r, uint16_t ret, void (*fn)(uint8_
 }
 
 int g_hm_dog_direction, g_hm_horse_direction;
-int g_hm_dog_whistle;
+int g_hm_dog_whistle, g_hm_horse_whistle;
 
 /* In the widened crossroads a world pixel at an exit can span several
  * screen pixels. Keep the collision slot on the map grid and draw the
@@ -711,6 +711,10 @@ void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
     int motion=horse ? g_hm_horse_direction : current==HM_DOG_EVENT_SLOT ? g_hm_dog_direction : 0;
     if (motion) {
       if (motion!=16) run_called_pet(ram,r,horse,motion);
+      else if (horse) {
+        if (slot8(ram,r,SLOT_STEP_X) || slot8(ram,r,SLOT_STEP_Y)) stand_still(ram,r);
+        put8(ram,r,SLOT_FLAGS,slot8(ram,r,SLOT_FLAGS)&~0xa8);
+      }
     }
     else {
       uint16_t before = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SPRITE));

@@ -235,6 +235,7 @@ void config_load(void)
         else if (!strcmp(k, "cropbag")) c->crop_bag = yes(v);
         else if (!strcmp(k, "nearbyhearts")) c->nearby_hearts = yes(v);
         else if (!strcmp(k, "handfeeding")) c->hand_feed = yes(v);
+        else if (!strcmp(k, "goldtools")) c->gold_tools = yes(v);
         else if (!strcmp(k, "wifehelps")) c->wife_help = yes(v);
         else if (!strcmp(k, "wifeoldclothes")) c->wife_clothes = yes(v);
         else if (!strcmp(k, "harvestgoddess")) c->goddess = yes(v);
@@ -248,6 +249,8 @@ void config_load(void)
         else if (!strcmp(k, "joy")) c->joy = yes(v);
         else if (!strcmp(k, "shipments")) c->shipments = yes(v);
         else if (!strcmp(k, "walls")) c->walls = yes(v);
+        else if (!strcmp(k, "earlyhorse")) c->early_horse = yes(v);
+        else if (!strcmp(k, "grownhorse")) c->grown_horse = yes(v);
         else if (!strcmp(k, "freezeclock")) c->freeze_clock = yes(v);
         else if (!strcmp(k, "stock")) c->stock = yes(v);
         else if (!strcmp(k, "bags")) c->bags = yes(v);
@@ -305,11 +308,12 @@ void config_save(void)
     fprintf(f, "[Sound]\nVolume = %d\n\n", c->volume);
     fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nHandFeeding = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
             c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->hand_feed, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
-    fprintf(f,"RemoteToolShed = %d\nNearbyHearts = %d\nToolOrder = %s\n\n",c->remote_tool_shed,c->nearby_hearts,c->tool_order);
+    fprintf(f,"RemoteToolShed = %d\nNearbyHearts = %d\nGoldTools = %d\nToolOrder = %s\n\n",
+            c->remote_tool_shed,c->nearby_hearts,c->gold_tools,c->tool_order);
     fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
             c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);
-    fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\n\n",
-            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls);
+    fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\nEarlyHorse = %d\nGrownHorse = %d\n\n",
+            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls, c->early_horse, c->grown_horse);
     fprintf(f, "[Touch]\n# Controls: 0 shown when the screen is touched, 1 always, 2 never\nControls = %d\nAnalogStick = %d\nSecondScreen = %d\n\n",
             c->touch, c->analog_stick, c->second_screen);
     fprintf(f,"ContextButtons = %d\nTouchWalk = %d\n",c->context_buttons,c->touch_walk);

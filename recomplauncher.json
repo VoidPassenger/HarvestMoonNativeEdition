@@ -214,6 +214,17 @@
       "defaults": { "Improvements/CropBag": "0" }
     },
     {
+      "id": "gold_tools",
+      "label": "Maximum tool upgrades",
+      "help": "Upgrade the sickle, hoe, hammer and axe to gold, and replace the watering can with the sprinkler. Upgrades stay in the diary.",
+      "group": "Improvements",
+      "choices": [
+        { "label": "Off", "set": { "Improvements/GoldTools": "0" } },
+        { "label": "On", "set": { "Improvements/GoldTools": "1" } }
+      ],
+      "defaults": { "Improvements/GoldTools": "0" }
+    },
+    {
       "id": "hand_feeding",
       "label": "Hand feeding",
       "help": "In the barn, with fodder from the silo in your hands, press A facing a grown cow: she eats it from your hand and is fed for the day; her trough stays empty.",
@@ -355,6 +366,28 @@
         { "label": "On", "set": { "Cheats/Bags": "1" } }
       ],
       "defaults": { "Cheats/Bags": "0" }
+    },
+    {
+      "id": "early_horse",
+      "label": "Early horse encounter",
+      "help": "Find the foal when you enter the crossroads after the introduction, in any season. Your date stays the same.",
+      "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "Cheats/EarlyHorse": "0" } },
+        { "label": "On", "set": { "Cheats/EarlyHorse": "1" } }
+      ],
+      "defaults": { "Cheats/EarlyHorse": "0" }
+    },
+    {
+      "id": "grown_horse",
+      "label": "Adult horse with saddlebags",
+      "help": "Grow your horse and equip its saddlebags as soon as you own it. The change stays in the diary.",
+      "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "Cheats/GrownHorse": "0" } },
+        { "label": "On", "set": { "Cheats/GrownHorse": "1" } }
+      ],
+      "defaults": { "Cheats/GrownHorse": "0" }
     },
     {
       "id": "weather",

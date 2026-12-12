@@ -61,7 +61,7 @@ enum {
   V_TOUCH_HUD, V_KEY_HUD, V_PAD_HUD, V_CONTROL, V_SIZE, V_TRANSPARENCY, V_HIDE, V_DOG, V_HORSE,
   V_WATER,V_LIVESTOCK_FEED,V_AFFECTION,V_JOY,V_SHIPMENTS,V_WALLS, V_TOOL_ID,V_HOUR,V_YEAR,V_SEASON,V_WEEKDAY,V_DATE,
   V_BORDER_BACKGROUND,
-  V_GODDESS, V_SUITORS, V_NEARBY_HEARTS,
+  V_GODDESS, V_SUITORS, V_NEARBY_HEARTS, V_GOLD_TOOLS, V_EARLY_HORSE, V_GROWN_HORSE,
   V_PACK = 1000,          /* + the mod's place (modpack.c) */
 };
 
@@ -87,6 +87,7 @@ static struct {
   bool from_rom_picker;
   int current_region;
   Uint64 rom_notice_until;
+  SDL_Rect rom_notice_ok;
   enum { EDIT_MOVE, EDIT_SIZE, EDIT_OPACITY } edit_mode;
   struct { bool down; SDL_FingerID id; float x,y; } contact[2];
   float origin_x,origin_y,spacing;
@@ -275,6 +276,9 @@ static int get_value(int id)
   case V_GODDESS: return c->goddess;
   case V_SUITORS: return c->male_suitors;
   case V_NEARBY_HEARTS: return c->nearby_hearts;
+  case V_GOLD_TOOLS: return c->gold_tools;
+  case V_EARLY_HORSE: return c->early_horse;
+  case V_GROWN_HORSE: return c->grown_horse;
   case V_SECOND: return c->second_screen;
   }
   if (id >= V_PACK) { const ModPack *m = modpack_get(id - V_PACK); return m && m->on; }
@@ -348,6 +352,9 @@ static void set_value(int id, int v)
   case V_GODDESS: c->goddess = v; break;
   case V_SUITORS: c->male_suitors = v; break;
   case V_NEARBY_HEARTS: c->nearby_hearts = v; break;
+  case V_GOLD_TOOLS: c->gold_tools = v; break;
+  case V_EARLY_HORSE: c->early_horse = v; break;
+  case V_GROWN_HORSE: c->grown_horse = v; break;
   case V_SECOND: c->second_screen = v; second_apply(); break;
   }
   if (id >= V_PACK) {
@@ -601,6 +608,7 @@ static void build(void)
       choice(V_DAYLEN, "Longer days", "The game clock runs slower. Normally a day (6:00 to 18:00) lasts 3 real minutes.",
              5, T("Off"), T("1.5x (4.5 minutes)"), T("2x (6 minutes)"), T("3x (9 minutes)"), T("4x (12 minutes)"));
       toggle(V_REMOTE_SHED, "Remote tool shed", "Take out or store tools from the inventory menu anywhere.");
+      toggle(V_GOLD_TOOLS, "Maximum tool upgrades", "Upgrade the sickle, hoe, hammer and axe to gold, and replace the watering can with the sprinkler. Upgrades stay in the diary.");
       toggle(V_PAUSE, "Pause menu (Harvest Moon 64 style)", "Open the inventory by tapping the player portrait.");
       toggle(V_NEARBY_HEARTS, "Nearby hearts", "Show affection above nearby marriage candidates during play.");
       toggle(V_BAG, "Crop bag", "Store up to ten matching items in each of nine slots.");
@@ -624,6 +632,8 @@ static void build(void)
       add(K_TOGGLE,V_JOY,T("Maximum happiness"),NULL);
       add(K_TOGGLE,V_SHIPMENTS,T("999 of each crop shipped"),NULL);
       add(K_TOGGLE,V_WALLS,T("Walk through walls"),NULL);
+      toggle(V_EARLY_HORSE, "Early horse encounter", "Find the foal when you enter the crossroads after the introduction, in any season. Your date stays the same.");
+      toggle(V_GROWN_HORSE, "Adult horse with saddlebags", "Grow your horse and equip its saddlebags as soon as you own it. The change stays in the diary.");
       choice(V_WEATHER, "Weather", "Choose the weather of ordinary days. Festivals are left alone.",
              4, T("As the game"), T("Always sunny"), T("Always rain (waters your crops; snow in winter)"), T("No hurricanes or storms"));
       if (L.in_game && hm_diary_loaded(g_ram)) {
@@ -807,7 +817,10 @@ static void activate(Item *it, int dir)
   case A_QUIT: if (L.in_game) confirm(A_QUIT, 0); else act_result = LA_QUIT; return;
   case A_BACKUP: if (L.in_game) host_diary_dialog(false); return;
   case A_RESTORE: if (L.in_game) confirm(A_RESTORE, 0); return;
-  case A_BROWSE: L.rom_notice_until=SDL_GetTicks()+5000; return;
+  case A_BROWSE:
+    L.rom_notice_until=SDL_GetTicks()+5000;
+    L.rom_notice_ok=(SDL_Rect){0};
+    return;
   case A_DEFAULT_OPTIONS: {
     Config d; config_defaults(&d);
     Config *c = &g_cfg;
@@ -978,16 +991,17 @@ bool launcher_editor_pointer(SDL_FingerID id,int phase,float x,float y)
   return true;
 }
 
-static SDL_Rect notice_ok(int w) { return (SDL_Rect){w/2-30,141,60,20}; }
-
 int launcher_update(const UiInput *in)
 {
   L.frame++;
   act_result = LA_NONE;
   if (L.rom_notice_until) {
-    SDL_Rect ok=notice_ok(L.screen_width);
     SDL_Point point={in->mouse_x,in->mouse_y};
-    if (SDL_GetTicks()>=L.rom_notice_until || in->accept || (in->click && SDL_PointInRect(&point,&ok))) { L.rom_notice_until=0; host_rom_dialog(); }
+    if (SDL_GetTicks()>=L.rom_notice_until || in->accept ||
+        (in->click && SDL_PointInRect(&point,&L.rom_notice_ok))) {
+      L.rom_notice_until=0;
+      host_rom_dialog();
+    }
     return LA_NONE;
   }
   char picked[1024];
@@ -1739,16 +1753,21 @@ void launcher_draw(uint32_t *dst, int w, int h, const uint32_t *game, uint32_t f
     textbox(it ? it->desc : "", hint);
   }
   if (L.rom_notice_until) {
-    int pw=settings_width();
-    menu_panel((w-pw)/2,57,pw,111,255);
-    ui_text_c(UI_BODY,w/2,75,T("Select your ROM"),C_INK);
-    ui_text_wrap(UI_SMALL,(w-pw)/2+10,90,pw-20,11,3,T("Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan)."),C_INK);
+    const char *message=T("Supported ROMs: Harvest Moon (USA or Europe) and Bokujou Monogatari (Japan).");
+    const int line_height=10, max_lines=5;
+    int pw=SDL_min(w-16,252), x=(w-pw)/2;
+    int lines=ui_text_wrap_lines(UI_SMALL,pw-24,max_lines,message);
+    int ph=62+lines*line_height, y=(h-ph)/2;
+    menu_panel(x,y,pw,ph,255);
+    ui_text_c(UI_BODY,w/2,y+16,T("Select your ROM"),C_INK);
+    ui_text_wrap(UI_SMALL,x+12,y+30,pw-24,line_height,max_lines,message,C_INK);
     Uint64 now=SDL_GetTicks();
     unsigned seconds=now<L.rom_notice_until ? (unsigned)((L.rom_notice_until-now+999)/1000) : 0;
     char countdown[96];
     snprintf(countdown,sizeof countdown,T("Opening in %u s"),seconds);
-    ui_text_c(UI_SMALL,w/2,133,countdown,C_INK);
-    SDL_Rect ok=notice_ok(w);
+    ui_text_c(UI_SMALL,w/2,y+33+lines*line_height,countdown,C_INK);
+    SDL_Rect ok={w/2-30,y+37+lines*line_height,60,20};
+    L.rom_notice_ok=ok;
     ui_frame(ok.x,ok.y,ok.w,ok.h,C_SELECT);
     ui_text_c(UI_BODY,w/2,ok.y+15,"OK",C_INK);
     return;
