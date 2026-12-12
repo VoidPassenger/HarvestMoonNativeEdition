@@ -55,7 +55,7 @@ No modo por ação, os botões aparecem conforme o que o personagem pode fazer n
 
 ### Informações na tela, inventário e animais
 
-O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja ou vermelho. No toque, o retrato abre o inventário e o relógio aciona Select. Os dois espaços de equipamento mostram a mão e a mochila, com destaque no item equipado. Somem quando ambos estão vazios. No Android, toque para trocar de ferramenta.
+O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja ou vermelho. Toque no relógio para acionar Select. Os dois espaços de equipamento mostram a mão e a mochila, com destaque no item equipado. Somem quando ambos estão vazios. No Android, toque para trocar de ferramenta.
 
 **Corações por proximidade** vem desativada por padrão. Ative em **Melhorias → Qualidade de vida** para ver o retrato, o nome e a contagem de corações acima de cada candidata próxima. Com **Pretendentes masculinos** ativado, os cinco homens também aparecem. O jogo mostra até três pessoas mais próximas no computador e uma no Android.
 
@@ -66,7 +66,9 @@ O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja
 
 O cachorro, o potro e o cavalo adulto conseguem contornar obstáculos ao ouvir o assobio. Os ícones aparecem quando o animal pertence ao jogador e está no mesmo mapa. No Android, toque no retrato para chamá-lo. O ícone do cachorro usa o amarelo do sprite original.
 
-O **menu estilo Harvest Moon 64** reúne inventário, corações, fazenda e animais, inclusive o cachorro e o cavalo. Clique ou toque uma vez para inspecionar um item e novamente para selecionar. Segure e arraste para mover entre espaços compatíveis. Com o galpão remoto desativado, você pode consultar as ferramentas guardadas e retirá-las no galpão. Ativar a sacola de colheita acrescenta nove espaços ao inventário.
+O **menu de pausa estilo Harvest Moon 64** reúne inventário, corações, fazenda e animais, inclusive o cachorro e o cavalo. Abra com **M** no teclado, **R3** no controle ou, no Android, tocando no retrato do jogador com o anel de energia quando a melhoria estiver ativa.
+
+Clique ou toque uma vez para inspecionar um item e novamente para selecionar. Segure e arraste para mover entre espaços compatíveis. Com o galpão remoto desativado, você pode consultar as ferramentas guardadas e retirá-las no galpão. Ativar a sacola de colheita acrescenta nove espaços ao inventário.
 
 | Inventário | Corações | Fazenda | Animais |
 |---|---|---|---|

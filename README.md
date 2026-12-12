@@ -48,7 +48,7 @@ In contextual mode, buttons appear for the actions available to the player, such
 
 ### Gameplay HUD, animals and inventory
 
-- The analog clock shows the time underneath. The player portrait has a stamina ring that changes from green to orange and then red as energy falls. On touch screens, tap the portrait to open the enabled inventory menu or the clock to use Select.
+- The analog clock shows the time underneath. The player portrait has a stamina ring that changes from green to orange and then red as energy falls. Tap the clock on touch screens to use Select.
 - Hand and backpack items appear side by side, with the equipped slot highlighted. The pair disappears when both slots are empty. On Android, tapping a slot swaps equipment.
 
 **Nearby hearts** is off by default. Enable it under **Improvements → Quality of life** to see each nearby candidate’s portrait, name and heart count above them. Turning on **Male suitors** adds the five men to the same display. The game shows up to three of the closest candidates on desktop and one on Android.
@@ -92,6 +92,8 @@ game paused.
 | ![Keyboard](docs/screenshots/controls.png) | ![Gamepad](docs/screenshots/gamepad.png) |
 
 ### Harvest Moon 64-style pause menu *(M or R3)*
+
+On Android, tap the player portrait with the stamina ring to open this menu when the improvement is enabled.
 
 Date, money and stamina; your tools and the tool shed; each girl's hearts;
 the farm's status; and every cow and chicken with its own sprite, hearts

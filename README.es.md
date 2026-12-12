@@ -18,7 +18,7 @@ En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués
 - El diálogo inicial conserva su alineación al abrir la pantalla del nombre. El control táctil aparece ante una tienda cerrada cuando hay un aviso que leer. El primer día, los mostradores indican las acciones disponibles.
 - **Diseño de los controles.** Arrastra para mover, pellizca para cambiar el tamaño y ajusta la opacidad de cada botón o del conjunto. Puedes ocultar controles y restaurar su disposición. Una acción sigue pulsada hasta levantar el dedo, aunque este salga del botón.
 - **Menús y partidas.** El menú inicial conserva las nubes animadas y permite elegir un diario por toque, volver y saltar la demostración. Antes de sobrescribir un diario se pide confirmación. Los estados guardados muestran una captura centrada en el personaje.
-- **Indicadores durante el juego.** El retrato muestra la energía en un anillo y abre el inventario. Tocar el reloj activa Select. Los dos espacios de equipo resaltan el objeto activo y desaparecen cuando ambos están vacíos. En Android se cambia de herramienta por toque.
+- **Indicadores durante el juego.** El retrato muestra la energía en un anillo. Tocar el reloj activa Select. Los dos espacios de equipo resaltan el objeto activo y desaparecen cuando ambos están vacíos. En Android se cambia de herramienta por toque.
 
 **Corazones cercanos** viene desactivada. Actívala en **Mejoras → Calidad de vida** para ver el retrato, el nombre y los corazones sobre cada personaje cercano con quien puedas casarte. Al activar **Pretendientes masculinos**, los cinco hombres también aparecen. Se muestran hasta tres personajes en escritorio y uno en Android.
 
@@ -26,7 +26,7 @@ En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués
 |---|---|
 | ![Retrato, nombre y corazones sobre Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nombre y corazones sobre Ann](docs/screenshots/nearby_hearts_ann.png) |
 
-- **Animales e inventario.** El perro, el potro y el caballo adulto rodean obstáculos cuando los llamas. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
+- **Animales e inventario.** El perro, el potro y el caballo adulto rodean obstáculos para llegar hasta ti cuando los llamas con un silbido. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
 - **Trucos.** Se corrigió la detención del reloj. Puedes modificar el agua, pienso, corazones, felicidad, envíos y colisiones, además del dinero, la energía y el tiempo atmosférico. Con un diario cargado también puedes equipar herramientas, llenar el cobertizo, mejorar la casa, obtener bayas de poder o cambiar la hora y la fecha al despertar.
 - **Herramientas y caballo.** Puedes conseguir las cuatro herramientas de oro y el aspersor, adelantar el encuentro del cruce y convertir a tu caballo en adulto con alforjas. Las tres opciones empiezan desactivadas.
 - **Valores iniciales.** En escritorio se usa pantalla completa en 16:9. Android empieza sin límite de anchura, con palanca analógica y botones contextuales. La imagen suave, los indicadores y el menú estilo Harvest Moon 64 están activos. El cobertizo remoto, la bolsa de cosecha y caminar por toque son opcionales.
@@ -83,6 +83,8 @@ Más mapa a los lados en vez de franjas negras, tan ancho como tu pantalla
 | ![4:3](docs/screenshots/widescreen_off.png) | ![16:9](docs/screenshots/widescreen.png) |
 
 ### Menú de pausa estilo Harvest Moon 64 *(M o R3)*
+
+En Android, toca el retrato del jugador con el anillo de energía para abrir este menú cuando la mejora esté activa.
 
 Fecha, dinero y energía; tus herramientas y la bodega; los corazones de
 cada chica; el estado de la granja; y cada vaca y gallina con su propio
