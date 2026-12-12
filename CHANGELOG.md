@@ -2,6 +2,13 @@
 
 *Español abajo.*
 
+## 2.3.2
+
+- **Nearby hearts.** This improvement starts off. Enable it under Improvements → Quality of life to show a portrait, name and heart count above nearby candidates. With Male suitors enabled, all five men use the same cards. The display shows up to three of the closest candidates on desktop and one on Android.
+- **Pause menu.** The Hearts tab now uses the corrected front-facing portraits for the five male suitors from upstream 1.5.2.
+- **Opening dialogue and shop prompts.** The first farm conversation keeps its horizontal alignment as the name screen opens. Contextual touch controls show a prompt at a closed shop door when there is a message to read. During the first day, shop counters offer buttons for available actions, and nearby characters can still be approached directly.
+- **RecompLauncher.** Desktop archives place the setup manifest beside the executable at the root. The manifest offers the seven interface languages, system language, and all three widescreen modes. Smooth pixels are the default.
+
 ## 2.3.1
 
 - Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
@@ -111,6 +118,13 @@ cheats. Built on your own computer with `build.bat`.
 ---
 
 # Cambios
+
+## 2.3.2
+
+- **Corazones cercanos.** La mejora viene desactivada. Actívala en Mejoras → Calidad de vida para ver el retrato, el nombre y los corazones sobre los personajes cercanos. Con Pretendientes masculinos activado, los cinco hombres usan las mismas tarjetas. Se muestran hasta tres personajes en escritorio y uno en Android.
+- **Menú de pausa.** La pestaña Corazones usa los retratos de frente corregidos para los cinco pretendientes masculinos en la versión original 1.5.2.
+- **Diálogo inicial y tiendas.** La primera conversación de la granja mantiene su alineación horizontal al abrir la pantalla del nombre. Los controles táctiles muestran un botón en la puerta de una tienda cerrada si hay un aviso que leer. El primer día, el mostrador ofrece las acciones disponibles y también puedes acercarte a los personajes para hablar.
+- **RecompLauncher.** Los paquetes de escritorio incluyen el manifiesto junto al ejecutable en la raíz. El manifiesto ofrece los siete idiomas, el idioma del sistema y los tres modos de pantalla. Los píxeles suaves son el ajuste inicial.
 
 ## 2.3.1
 

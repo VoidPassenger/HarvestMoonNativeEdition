@@ -61,7 +61,7 @@ enum {
   V_TOUCH_HUD, V_KEY_HUD, V_PAD_HUD, V_CONTROL, V_SIZE, V_TRANSPARENCY, V_HIDE, V_DOG, V_HORSE,
   V_WATER,V_LIVESTOCK_FEED,V_AFFECTION,V_JOY,V_SHIPMENTS,V_WALLS, V_TOOL_ID,V_HOUR,V_YEAR,V_SEASON,V_WEEKDAY,V_DATE,
   V_BORDER_BACKGROUND,
-  V_GODDESS, V_SUITORS,
+  V_GODDESS, V_SUITORS, V_NEARBY_HEARTS,
   V_PACK = 1000,          /* + the mod's place (modpack.c) */
 };
 
@@ -274,6 +274,7 @@ static int get_value(int id)
   case V_FILTER: return c->filter;
   case V_GODDESS: return c->goddess;
   case V_SUITORS: return c->male_suitors;
+  case V_NEARBY_HEARTS: return c->nearby_hearts;
   case V_SECOND: return c->second_screen;
   }
   if (id >= V_PACK) { const ModPack *m = modpack_get(id - V_PACK); return m && m->on; }
@@ -346,6 +347,7 @@ static void set_value(int id, int v)
   case V_FILTER: c->filter = v; break;
   case V_GODDESS: c->goddess = v; break;
   case V_SUITORS: c->male_suitors = v; break;
+  case V_NEARBY_HEARTS: c->nearby_hearts = v; break;
   case V_SECOND: c->second_screen = v; second_apply(); break;
   }
   if (id >= V_PACK) {
@@ -600,6 +602,7 @@ static void build(void)
              5, T("Off"), T("1.5x (4.5 minutes)"), T("2x (6 minutes)"), T("3x (9 minutes)"), T("4x (12 minutes)"));
       toggle(V_REMOTE_SHED, "Remote tool shed", "Take out or store tools from the inventory menu anywhere.");
       toggle(V_PAUSE, "Pause menu (Harvest Moon 64 style)", "Open the inventory by tapping the player portrait.");
+      toggle(V_NEARBY_HEARTS, "Nearby hearts", "Show affection above nearby marriage candidates during play.");
       toggle(V_BAG, "Crop bag", "Store up to ten matching items in each of nine slots.");
       toggle(V_HANDFEED, "Hand feeding", "In the barn, with fodder from the silo in your hands, press A facing a grown cow: she eats it from your hand and is fed for the day; her trough stays empty.");
       toggle(V_ENDLESS, "Endless game", "The game no longer stops after Year 3: you watch the ending, then wake up on Summer 30 and keep farming through Year 4, 5 and beyond.");

@@ -504,3 +504,5 @@
   { "Current copy: %s", "Текущая версия: %s" },
   { "Current language: %s", "Текущий язык: %s" },
   { "Opening in %u s", "Откроется через %u с" },
+  { "Nearby hearts", "Сердца поблизости" },
+  { "Show affection above nearby marriage candidates during play.", "Показывает уровень симпатии над ближайшими персонажами, с которыми можно вступить в брак." },

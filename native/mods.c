@@ -1346,8 +1346,13 @@ static void ws_frame(void)
                     (stride == 64 || stride == 128 || stride == 256)
                     ? g_ram + 0x2000 : NULL;
   g_ppu->worldMapRowBytes = stride;
-  g_ppu->dialogueOffset = ((hm_rd16(g_ram, HM_FLAGS_5A) & 0x4000) || (g_cfg.zoom && mods_shows_game_map()))
-                           ? -mods_ws_offset(l, r) : 0;
+  /* The old BG3 can still be visible after the input state and map change.
+   * Carry its centering through the fade into the name screen. */
+  static bool dialogue_centered;
+  if (dark || g_ram[HM_MAP_ID] != 0x5F || g_ram[HM_INPUT_STATE] == 5)
+    dialogue_centered = !dark && g_ram[HM_MAP_ID] != 0x5F &&
+        ((hm_rd16(g_ram, HM_FLAGS_5A) & 0x4000) || (g_cfg.zoom && mods_shows_game_map()));
+  g_ppu->dialogueOffset = dialogue_centered ? -mods_ws_offset(l, r) : 0;
   g_ppu->summitSlopes = s_show_summit;
   g_ppu->roadEdgeTiles = s_show_fixed_road;
   if (dark || ws_fixed_road())

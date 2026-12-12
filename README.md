@@ -9,6 +9,13 @@
 
 [![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
+## 2.3.2
+
+- **Nearby hearts.** This improvement starts off. Enable it under Improvements → Quality of life to show a portrait, name and heart count above nearby candidates. With Male suitors enabled, all five men use the same cards. The display shows up to three of the closest candidates on desktop and one on Android.
+- **Pause menu.** The Hearts tab now uses the corrected front-facing portraits for the five male suitors from upstream 1.5.2.
+- **Opening dialogue and shop prompts.** The first farm conversation keeps its horizontal alignment as the name screen opens. Contextual touch controls show a prompt at a closed shop door when there is a message to read. During the first day, shop counters offer buttons for available actions, and nearby characters can still be approached directly.
+- **RecompLauncher.** Desktop archives place the setup manifest beside the executable at the root. The manifest offers the seven interface languages, system language, and all three widescreen modes. Smooth pixels are the default.
+
 ## 2.3.1
 
 Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
@@ -34,7 +41,14 @@ The crop bag holds nine stacks of ten, including fodder. Select a slot to take o
 ### Gameplay HUD, animals and inventory
 
 - The analog clock shows the time underneath. The player portrait has a stamina ring that changes from green to orange and then red as energy falls. On touch screens, tap the portrait to open the enabled inventory menu or the clock to use Select.
-- Hand and backpack items appear side by side, with the equipped slot highlighted. The pair disappears when both slots are empty. On Android, tapping a slot swaps equipment. Nearby marriage candidates have affection indicators above them, prioritized by proximity, with up to three on desktop and one on mobile.
+- Hand and backpack items appear side by side, with the equipped slot highlighted. The pair disappears when both slots are empty. On Android, tapping a slot swaps equipment.
+
+**Nearby hearts** is off by default. Enable it under **Improvements → Quality of life** to see each nearby candidate’s portrait, name and heart count above them. Turning on **Male suitors** adds the five men to the same display. The game shows up to three of the closest candidates on desktop and one on Android.
+
+| Nina | Shipper |
+|---|---|
+| ![Nina’s portrait, name and hearts above her](docs/screenshots/nearby_hearts.png) | ![Shipper’s portrait, name and hearts above him](docs/screenshots/nearby_hearts_suitor.png) |
+
 - Dog and horse portraits appear when the animal is owned and on the current map. Tap its portrait on Android to whistle. The dog portrait uses its original yellow sprite colors. Both the dog and the adult horse can find a route around obstacles to reach the player when called.
 - The **Harvest Moon 64-style menu** (**M**) supports mouse and touch. Click or tap once to inspect an item and again to select it, or hold and drag it between supported slots. You can rearrange tools and move eligible items between the hand, backpack and optional nine-slot crop bag. Disabling the bag removes its grid. With **Remote tool shed** off, stored tools remain visible and the menu directs you to the shed to collect them. The Animals tab includes the dog and horse.
 - Save states include a screenshot preview focused on the player, making it easier to recognize a location before loading.
@@ -76,14 +90,14 @@ DasK) and is a sister project of
 
 Download a Native Edition build from this fork's releases, or [build from source](#building-and-checking).
 
-**[⬇ Download v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
+**[⬇ Download v2.3.2](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.2)** · [All releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases) · [Changelog](CHANGELOG.md)
 
 | | Download | Or build it yourself |
 |---|---|---|
-| **Windows** 10/11 | [**HarvestMoon-2.3.1-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
-| **Mac** (macOS 11+) | [**HarvestMoon-2.3.1-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
-| **Android** 8+ | [**HarvestMoon-2.3.1-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
-| **Linux** (x86_64) | [**HarvestMoon-2.3.1-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
+| **Windows** 10/11 | [**HarvestMoon-2.3.2-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): unzip, open `HarvestMoonNative.exe` | `build.bat` |
+| **Mac** (macOS 11+) | [**HarvestMoon-2.3.2-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): unzip, double-click `Harvest Moon.command` | `build_mac.command` |
+| **Android** 8+ | [**HarvestMoon-2.3.2-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): open it on the device to install it | `build_android.bat` (on Windows) |
+| **Linux** (x86_64) | [**HarvestMoon-2.3.2-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): unpack, run `./HarvestMoonNative` | [see below](#building-and-checking) |
 
 The in-game ROM picker also accepts a ZIP containing a .sfc or .smc file and starts the game after extraction. During play, open **Options → Back up diaries** to export both cartridge diaries as one .srm file. **Restore diaries** imports that file and restarts the game. Numbered save states are stored separately.
 
@@ -93,7 +107,7 @@ Android installs the new package, `io.github.voidpassenger.hmnative`, as a separ
 Linux): it installs the game, asks for your ROM once, checks it and starts
 the game straight away, with fullscreen, widescreen and window size on the
 game's page. The file that tells it how is
-[`recomplauncher.json`](recomplauncher.json), in every download (it points to this fork's releases; RecompLauncher's own listing may still show the original project). By hand,
+[`recomplauncher.json`](recomplauncher.json), in every download (it points to this fork's releases). By hand,
 the same start is `HarvestMoonNative --no-launcher --game "path/to/rom.sfc"`.
 With only a controller: **L3** (or Guide) opens the game's own menu, the
 line at its bottom names your pad's buttons for choosing and going back.

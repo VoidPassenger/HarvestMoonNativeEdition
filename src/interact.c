@@ -97,6 +97,15 @@ static bool rule_applies(uint8_t *ram, HmRegs *r, uint8_t rule)
   return r->a != 0;
 }
 
+/* Read the same schedule as PressAOnTile, without changing game state. */
+bool hm_door_has_notice(uint8_t *ram, uint32_t tile_props)
+{
+  if (!hm_bus_rd8(ram, tile_props + 1)) return false;
+  uint8_t entry = hm_bus_rd8(ram, tile_props);
+  HmRegs regs = { .db = 0x7e };
+  return rule_applies(ram, &regs, hm_bus_rd8(ram, DOOR_TABLE + 8u * entry + 3));
+}
+
 void hm_PressAOnTile(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82AD0E);

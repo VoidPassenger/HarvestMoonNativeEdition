@@ -463,3 +463,5 @@
   { "Current copy: %s", "Cópia atual: %s" },
   { "Current language: %s", "Idioma atual: %s" },
   { "Opening in %u s", "Abrindo em %u s" },
+  { "Nearby hearts", "Corações por proximidade" },
+  { "Show affection above nearby marriage candidates during play.", "Mostra a afeição acima das personagens próximas com quem você pode se casar." },

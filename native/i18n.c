@@ -9,6 +9,8 @@
 typedef struct { const char *en, *tr; } Pair;
 
 static const Pair kEs[] = {
+  { "Nearby hearts", "Corazones cercanos" },
+  { "Show affection above nearby marriage candidates during play.", "Muestra el afecto sobre las parejas disponibles que estén cerca durante el juego." },
   { "Change language", "Cambiar idioma" },
   { "Current copy: %s", "Copia actual: %s" },
   { "Current language: %s", "Idioma actual: %s" },
@@ -528,6 +530,8 @@ static const Pair kEs[] = {
   { "OK", "Aceptar" },
 };
 static const Pair kIt[] = {
+  { "Nearby hearts", "Cuori vicini" },
+  { "Show affection above nearby marriage candidates during play.", "Mostra l’affetto sopra i personaggi sposabili vicini durante il gioco." },
   { "Change language", "Cambia lingua" },
   { "Current copy: %s", "Copia attuale: %s" },
   { "Current language: %s", "Lingua attuale: %s" },

@@ -159,55 +159,71 @@ static void follow_stick(void)
 
 enum ActionIcon { HIDDEN, CLASSIC, TALK, HAND, GIFT, BOOT, TOOL, CAST, REEL, ACCEPT, BACK, DIARY, SPRING_IN, SPRING_OUT, BUY };
 
+static enum ActionIcon facing_object(int px, int py, int dx, int dy, bool carrying,
+                                     bool counter_in_front)
+{
+  int reach = counter_in_front ? 12 : 16;
+  for (int i=0; i<0x31; i++) {
+    const uint8_t *slot=g_ram+0xb586+i*64;
+    if (!(slot[SLOT_IN_USE]&1) || !(slot[SLOT_FLAGS]&1) || (slot[SLOT_FLAGS]&0x40)) continue;
+    int sx=hm_rd16(slot,SLOT_X)-px, sy=hm_rd16(slot,SLOT_Y)-py;
+    int ahead=sx*dx+sy*dy;
+    if (ahead<0 || abs(sx*dy-sy*dx)>12) continue;
+    /* The first day's introductions at a counter require approaching the
+     * person. Later, the original event reach can extend across the counter. */
+    if (counter_in_front ? ahead>reach : abs(ahead-reach)>12) continue;
+    if (i>=0x16 && i<0x30) return HAND;
+    return carrying && g_ram[HM_ITEM_ON_HAND] ? GIFT : TALK;
+  }
+  return carrying ? HAND : HIDDEN;
+}
+
 static enum ActionIcon facing_action(uint16_t state)
 {
   static const int dx[]={0,0,1,-1}, dy[]={1,-1,0,0};
   unsigned dir=hm_rd16(g_ram,HM_PLAYER_DIRECTION)&3;
   int px=hm_rd16(g_ram,HM_PLAYER_X), py=hm_rd16(g_ram,HM_PLAYER_Y);
-  int x=px+dx[dir]*12, y=py+dy[dir]*12;
   bool carrying=(state&0x0812)!=0;
-  for (int i=0;i<0x31;i++) {
-    const uint8_t *s=g_ram+0xb586+i*64;
-    if (!(s[SLOT_IN_USE]&1) || !(s[SLOT_FLAGS]&1) || (s[SLOT_FLAGS]&0x40)) continue;
-    int sx=hm_rd16(s,SLOT_X)-px, sy=hm_rd16(s,SLOT_Y)-py;
-    if (sx*dx[dir]+sy*dy[dir]<0 ||
-        abs(x-(px+sx))>12 || abs(y-(py+sy))>12) continue;
-    if (i>=0x16 && i<0x30) return HAND;
-    return carrying && g_ram[HM_ITEM_ON_HAND] ? GIFT : TALK;
-  }
-  if (carrying) return HAND;
   int tx=px+dx[dir]*7, ty=py+dy[dir]*7;
   int width=g_ram[HM_MAP_WIDTH]==1 ? 16 : g_ram[HM_MAP_WIDTH]==2 ? 32 : 64;
   int index=(ty/16)*width+tx/16;
-  if (tx<0 || ty<0 || tx/16>=width || index>=4096 || (hm_rd16(g_ram,HM_FLAGS_5C)&8)) return HIDDEN;
+  if (tx<0 || ty<0 || tx/16>=width || index>=4096 || (hm_rd16(g_ram,HM_FLAGS_5C)&8))
+    return carrying ? HAND : HIDDEN;
   unsigned type=g_ram[HM_MAP_TILES+index];
-  uint32_t props=hm_rd16(g_ram,HM_TILE_PROPS)+(g_ram[HM_TILE_PROPS_BANK]<<16)+4*type;
+  uint32_t table=hm_rd16(g_ram,HM_TILE_PROPS)+(g_ram[HM_TILE_PROPS_BANK]<<16);
+  uint32_t props=table+4*type;
   unsigned sides=hm_bus_rd8(g_ram,props+3), flags=hm_bus_rd8(g_ram,props+1);
-  unsigned season=g_ram[HM_SEASON]&3;
-  if ((hm_rd16(g_ram,HM_FLAGS_60)&6) && !carrying) return type==0xf5 ? SPRING_OUT : HIDDEN;
-  if (!carrying && (sides&(1u<<dir)) && (sides&(16u<<season))) {
-    unsigned interaction=hm_bus_rd8(g_ram,props);
-    if (type>=0xf0 && (flags&1)) {
-      switch (interaction) {
-      case 0x14: case 0x26: case 0x2d: case 0x33: case 0x36: case 0x3f: return DIARY;
-      case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b: case 0x2c:
-      case 0x2f: case 0x30: case 0x31: case 0x32: case 0x34:
-      case 0x37: case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c:
-      case 0x3d: case 0x3e: case 0x51: case 0x52: return BUY;
-      case 0x41: return SPRING_IN;
-      }
-    }
-    if (type<0xc0 && (flags&0x80)) {
-      unsigned item=hm_bus_rd8(g_ram,0x82cfb4+4*type+season);
-      if ((item>=0x44 && item<=0x56) || (item>=0x1b && item<=0x1d)) return BUY;
+  unsigned collision=hm_bus_rd8(g_ram,props+2), season=g_ram[HM_SEASON]&3;
+  bool day_one=!(hm_rd16(g_ram,HM_FLAGS_68)&1);
+  bool solid=(collision&1) || (collision&((tx&8) ? 4 : 2)) || (collision&((ty&8) ? 16 : 8));
+  if (!(sides&(1u<<dir)) || !(sides&(16u<<season))) type=0;
+  if (carrying) return facing_object(px,py,dx[dir],dy[dir],true,day_one && solid);
+  if (hm_rd16(g_ram,HM_FLAGS_60)&6) return type==0xf5 ? SPRING_OUT : HIDDEN;
+  if (type>=0xf0) {
+    if (!(flags&1)) return HIDDEN;
+    switch (hm_bus_rd8(g_ram,props)) {
+    case 0x14: case 0x26: case 0x2d: case 0x33: case 0x36: case 0x3f: return DIARY;
+    case 0x2e: return day_one ? HIDDEN : BUY;  /* the livestock counter opens after the introduction */
+    case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b: case 0x2c:
+    case 0x2f: case 0x30: case 0x31: case 0x32: case 0x34:
+    case 0x37: case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c:
+    case 0x3d: case 0x3e: case 0x51: case 0x52: return BUY;
+    case 0x41: return SPRING_IN;
+    default: return HAND;
     }
   }
-  if (!(sides&(1u<<dir)) || !(sides&(16u<<season))) return HIDDEN;
-  if (type>=0xf0) return flags&1 ? HAND : HIDDEN;
   if (type>=0xe0) return HIDDEN;
-  if (type>=0xd0 || (type>=0xc0 && flags)) return TALK;
-  if (season>=2 && ((type&~1u)==0x38 || (type&~1u)==0x52 || (type&~1u)==0x60 || (type&~1u)==0x6e)) return HIDDEN;
-  return type<0xc0 && (flags&0x80) ? HAND : HIDDEN;
+  if (type>=0xd0) return TALK;
+  if (type>=0xc0) return hm_door_has_notice(g_ram,props) ? TALK : HIDDEN;
+  if (season>=2 && ((type&~1u)==0x38 || (type&~1u)==0x52 || (type&~1u)==0x60 || (type&~1u)==0x6e))
+    return HIDDEN;
+  if (type && (flags&0x80)) {
+    unsigned item=hm_bus_rd8(g_ram,PICK_UP_ITEMS+4*type+season);
+    return (item>=0x44 && item<=0x56) || (item>=0x1b && item<=0x1d) ? BUY : HAND;
+  }
+  unsigned ground_collision=type ? collision : hm_bus_rd8(g_ram,table+2);
+  if (ground_collision&1) return HIDDEN;  /* PressAOnTile stops before checking event objects */
+  return facing_object(px,py,dx[dir],dy[dir],false,day_one && solid);
 }
 
 static enum ActionIcon face_icon(int i,bool preview)
@@ -223,7 +239,7 @@ static enum ActionIcon face_icon(int i,bool preview)
   uint16_t state=hm_rd16(g_ram,HM_GAME_STATE), action=hm_rd16(g_ram,HM_PLAYER_ACTION);
   if (!g_rom || !(state&0x4000) || (state&0x1000) || (hm_rd16(g_ram,HM_FLAGS_5C)&0x20)) return HIDDEN;
   if (action==0x11 || action==0x12) return i==E_Y ? REEL : HIDDEN;
-  if (action==3 || hm_bus_rd8(g_ram,0x84c7b6+action)) return HIDDEN;
+  if (action==3 || hm_bus_rd8(g_ram,HM_ROM(0x84c7b6)+action)) return HIDDEN;
   if (i==E_B) return BOOT;
   if (i==E_A) return facing_action(state);
   if (i!=E_Y || (state&0x812)) return HIDDEN;

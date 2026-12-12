@@ -1,33 +1,25 @@
 ## Harvest Moon: Native Edition {VERSION}
 
-As novidades da interface estão disponíveis em inglês, português do Brasil, espanhol, italiano, francês, alemão e russo.
-
 ### Novidades em português
 
-Use o botão de globo no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM ou o idioma da interface. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos com uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
-
-- **Sacola de colheita:** os nove espaços comportam até dez itens iguais cada. A forragem do silo também cabe na sacola. O menu de pausa mostra as quantidades.
-- **Retirada e venda:** selecione um espaço no inventário. Q retira uma unidade. Segure Q junto à caixa de envio para vender a pilha selecionada. X no menu envia uma unidade daquele espaço.
-- **Alimentação manual:** ative a melhoria para oferecer forragem com A a uma vaca adulta no estábulo. Ela fica alimentada e o cocho continua vazio. A aba Animais indica quais vacas e galinhas já comeram.
-- **ROMs e mods:** escolha Harvest Moon dos EUA ou da Europa, ou Bokujou Monogatari do Japão. O launcher permite trocar a ROM e aplicar patches de código compatíveis, como Intuitive Ranch Master para a ROM americana.
-- **Saves:** os estados preservam a sacola e o progresso dos pretendentes. Os diários usam um arquivo auxiliar `.bag` para as quantidades. Ao transferir manualmente uma fazenda, leve o `.srm` e o `.bag` juntos. A opção de backup dos diários exporta o `.srm`.
-- **Launcher:** o RecompLauncher reconhece as três regiões, oferece opções na página do jogo e pode guardar diários e estados na pasta `saves`. O jogo lê as notas completas em espanhol após uma atualização. A versão Windows inclui o ícone do aplicativo.
+- **Corações por proximidade.** A melhoria vem desativada por padrão. Ative em Melhorias → Qualidade de vida para ver retrato, nome e contagem de corações acima dos candidatos próximos. Com Pretendentes masculinos ativo, os cinco homens usam os mesmos cartões. Aparecem até três candidatos no computador e um no Android.
+- **Menu de pausa.** A aba Corações usa os retratos de frente corrigidos dos cinco pretendentes masculinos da versão 1.5.2 do projeto original.
+- **Diálogo inicial e lojas.** A primeira conversa na fazenda mantém o alinhamento horizontal ao abrir a tela de nome. O botão de toque aparece na porta de uma loja fechada quando há um aviso para ler. No primeiro dia, o balcão mostra as ações disponíveis, e é possível se aproximar dos personagens para conversar.
+- **RecompLauncher.** Os pacotes de computador trazem o manifesto ao lado do executável na raiz do arquivo compactado. O manifesto oferece os sete idiomas, a opção de seguir o sistema e os três modos de tela. A imagem suave é o padrão.
 
 ### What's new in English
 
-Use the globe button in the upper-right corner of the Native Edition menu or the game’s title screen to switch ROMs or change the interface language. On the Native Edition ROM selection screen, choose **Select your ROM**. The supported editions appear for five seconds, then the system file picker opens. Select **OK** to open it immediately.
-
-Select a crop-bag slot to take one item with Q, ship one with X from the pause menu, or hold Q at the shipping box to ship that stack. Each of the nine slots holds ten matching items, including silo fodder. Optional hand feeding lets an adult cow eat directly from your hand. The Animals tab tracks cows and hens fed today.
-
-The launcher supports USA, European and Japanese cartridges and compatible community code patches. RecompLauncher can configure the game and keep diaries and save states in its saves folder. Save states retain the crop bag and suitor progress. When moving diaries manually, copy the companion `.bag` file alongside the `.srm` to keep stack quantities.
+- **Nearby hearts.** This improvement starts off. Enable it under Improvements → Quality of life to show a portrait, name and heart count above nearby candidates. With Male suitors enabled, all five men use the same cards. The display shows up to three of the closest candidates on desktop and one on Android.
+- **Pause menu.** The Hearts tab now uses the corrected front-facing portraits for the five male suitors from upstream 1.5.2.
+- **Opening dialogue and shop prompts.** The first farm conversation keeps its horizontal alignment as the name screen opens. Contextual touch controls show a prompt at a closed shop door when there is a message to read. During the first day, shop counters offer buttons for available actions, and nearby characters can still be approached directly.
+- **RecompLauncher.** Desktop archives place the setup manifest beside the executable at the root. The manifest offers the seven interface languages, system language, and all three widescreen modes. Smooth pixels are the default.
 
 ### Novedades en español
 
-Usa el botón del globo en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM o de idioma de la interfaz. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos. Pulsa **OK** para abrirlo de inmediato.
-
-Cada una de las nueve casillas de la bolsa admite diez unidades iguales, incluido el forraje. Selecciona una casilla para sacar una unidad con Q, enviar una con X desde el menú de pausa o vender toda esa pila manteniendo Q junto a la caja de envíos. La alimentación manual es opcional. La pestaña Animales indica qué vacas y gallinas han comido hoy.
-
-El launcher admite las ROM de EE. UU., Europa y Japón, además de parches de código compatibles. RecompLauncher permite configurar el juego y guardar diarios y estados en su carpeta de partidas. Los estados conservan la bolsa y el progreso de los pretendientes. Para trasladar los diarios con sus cantidades, copia los archivos `.srm` y `.bag` juntos.
+- **Corazones cercanos.** La mejora viene desactivada. Actívala en Mejoras → Calidad de vida para ver el retrato, el nombre y los corazones sobre los personajes cercanos. Con Pretendientes masculinos activado, los cinco hombres usan las mismas tarjetas. Se muestran hasta tres personajes en escritorio y uno en Android.
+- **Menú de pausa.** La pestaña Corazones usa los retratos de frente corregidos para los cinco pretendientes masculinos en la versión original 1.5.2.
+- **Diálogo inicial y tiendas.** La primera conversación de la granja mantiene su alineación horizontal al abrir la pantalla del nombre. Los controles táctiles muestran un botón en la puerta de una tienda cerrada si hay un aviso que leer. El primer día, el mostrador ofrece las acciones disponibles y también puedes acercarte a los personajes para hablar.
+- **RecompLauncher.** Los paquetes de escritorio incluyen el manifiesto junto al ejecutable en la raíz. El manifiesto ofrece los siete idiomas, el idioma del sistema y los tres modos de pantalla. Los píxeles suaves son el ajuste inicial.
 
 ### Downloads / Descargas / Downloads
 
@@ -35,11 +27,9 @@ Use sua própria ROM. O seletor do jogo também aceita um ZIP contendo a ROM. / 
 
 | Plataforma | Pacote | Como iniciar |
 |---|---|---|
-| Windows x64 | [Windows.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Windows.zip) | Extraia a pasta e abra `HarvestMoonNative.exe`. |
-| macOS 11+, Intel e Apple Silicon | [Mac.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Mac.zip) | Extraia e abra `Harvest Moon.command`. |
-| Linux x86_64 | [Linux.tar.gz](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Linux.tar.gz) | Extraia e execute `./HarvestMoonNative`. |
+| Windows x64 | [Windows.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Windows.zip) | Extraia em uma pasta e abra `HarvestMoonNative.exe`. |
+| macOS 11+, Intel e Apple Silicon | [Mac.zip](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Mac.zip) | Extraia em uma pasta e abra `Harvest Moon.command`. |
+| Linux x86_64 | [Linux.tar.gz](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Linux.tar.gz) | Extraia em uma pasta e execute `./HarvestMoonNative`. |
 | Android 8+ | [Android.apk](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v{VERSION}/HarvestMoon-{VERSION}-Android.apk) | Instale o APK e selecione sua ROM. |
 
-**Android:** o identificador agora é `io.github.voidpassenger.hmnative`. Se você vem da versão anterior, copie seus saves antes de desinstalá-la. / The new package installs separately. Copy your saves before uninstalling the old app. / El paquete nuevo se instala por separado. Copia tus partidas antes de desinstalar la aplicación anterior.
-
-A assinatura do APK foi gerada para esta release. Guarde seus saves antes de trocar para um APK assinado com outra chave. / This APK uses a release-specific signing key. Back up saves before switching to an APK signed with another key. / Este APK usa una clave generada para esta versión. Guarda tus partidas antes de cambiar a un APK firmado con otra clave.
+**Android.** O pacote usa `io.github.voidpassenger.hmnative`. Se a assinatura da instalação atual for diferente, exporte os diários antes de desinstalar a versão antiga. / If the installed APK uses a different signing key, export your diaries before uninstalling it. / Si el APK instalado usa otra clave de firma, exporta tus diarios antes de desinstalarlo.

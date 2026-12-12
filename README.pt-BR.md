@@ -9,6 +9,13 @@
 
 [![Baixe no RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
+## 2.3.2
+
+- **Corações por proximidade.** A melhoria vem desativada por padrão. Ative em Melhorias → Qualidade de vida para ver retrato, nome e contagem de corações acima dos candidatos próximos. Com Pretendentes masculinos ativo, os cinco homens usam os mesmos cartões. Aparecem até três candidatos no computador e um no Android.
+- **Menu de pausa.** A aba Corações usa os retratos de frente corrigidos dos cinco pretendentes masculinos da versão 1.5.2 do projeto original.
+- **Diálogo inicial e lojas.** A primeira conversa na fazenda mantém o alinhamento horizontal ao abrir a tela de nome. O botão de toque aparece na porta de uma loja fechada quando há um aviso para ler. No primeiro dia, o balcão mostra as ações disponíveis, e é possível se aproximar dos personagens para conversar.
+- **RecompLauncher.** Os pacotes de computador trazem o manifesto ao lado do executável na raiz do arquivo compactado. O manifesto oferece os sete idiomas, a opção de seguir o sistema e os três modos de tela. A imagem suave é o padrão.
+
 ## 2.3.1
 
 Use o botão de globo no canto superior direito do menu Native Edition ou da tela de título do jogo para trocar a ROM ou o idioma da interface. Na tela de seleção com a logo Native Edition, pressione **Selecionar ROM**. As edições compatíveis aparecem por cinco segundos com uma contagem regressiva. Pressione **OK** para abrir o seletor de arquivos imediatamente.
@@ -28,14 +35,14 @@ No Windows, abra `HarvestMoonNative.exe` com a biblioteca `SDL3.dll` na mesma pa
 ### Downloads
 
 
-**[⬇ Baixar a v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
+**[⬇ Baixar a v2.3.2](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.2)** · [Todas as versões](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)
 
 | Plataforma | Download |
 |---|---|
-| **Windows** 10/11 | [**HarvestMoon-2.3.1-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
-| **Mac** (macOS 11+) | [**HarvestMoon-2.3.1-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Mac.zip): extraia e abra `Harvest Moon.command` |
-| **Android** 8+ | [**HarvestMoon-2.3.1-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Android.apk): abra no aparelho para instalar |
-| **Linux** (x86_64) | [**HarvestMoon-2.3.1-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
+| **Windows** 10/11 | [**HarvestMoon-2.3.2-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): extraia a pasta inteira e abra `HarvestMoonNative.exe` |
+| **Mac** (macOS 11+) | [**HarvestMoon-2.3.2-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): extraia e abra `Harvest Moon.command` |
+| **Android** 8+ | [**HarvestMoon-2.3.2-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): abra no aparelho para instalar |
+| **Linux** (x86_64) | [**HarvestMoon-2.3.2-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): extraia e execute `./HarvestMoonNative` |
 
 | Menu inicial | Configurações na tela de título | Opções |
 |---|---|---|
@@ -78,7 +85,14 @@ No modo por ação, os botões aparecem conforme o que o personagem pode fazer n
 
 ### Informações na tela, inventário e animais
 
-O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja ou vermelho. No toque, o retrato abre o inventário e o relógio aciona Select. Os dois espaços de equipamento mostram a mão e a mochila, com destaque no item equipado. Somem quando ambos estão vazios. No Android, toque para trocar de ferramenta. Os corações aparecem sobre as candidatas próximas, até três no computador e uma no celular.
+O relógio mostra a hora e o retrato indica a energia com um anel verde, laranja ou vermelho. No toque, o retrato abre o inventário e o relógio aciona Select. Os dois espaços de equipamento mostram a mão e a mochila, com destaque no item equipado. Somem quando ambos estão vazios. No Android, toque para trocar de ferramenta.
+
+**Corações por proximidade** vem desativada por padrão. Ative em **Melhorias → Qualidade de vida** para ver o retrato, o nome e a contagem de corações acima de cada candidata próxima. Com **Pretendentes masculinos** ativado, os cinco homens também aparecem. O jogo mostra até três pessoas mais próximas no computador e uma no Android.
+
+| Nina | Comprador da fazenda |
+|---|---|
+| ![Retrato, nome e corações acima da Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nome e corações acima do comprador](docs/screenshots/nearby_hearts_suitor.png) |
+
 
 O cachorro e o cavalo adulto conseguem contornar obstáculos ao ouvir o assobio. Os ícones aparecem quando o animal pertence ao jogador e está no mesmo mapa. No Android, toque no retrato para chamá-lo. O ícone do cachorro usa o amarelo do sprite original.
 

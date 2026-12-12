@@ -60,6 +60,7 @@ typedef struct {
   struct TouchPlacement hud_placement[6];
   bool water, livestock_feed, affection, joy, shipments, walls;
   bool touch_walk;
+  bool nearby_hearts;
   bool follow_system_language;
   int border_background;
 } Config;

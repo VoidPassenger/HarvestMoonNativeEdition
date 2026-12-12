@@ -19,6 +19,7 @@ void suitors_dialog_draw(uint32_t *dst, int w);
 
 /* for the pause menu's second page of hearts (pause.c) */
 int suitors_count(void);
+int suitors_who_in_slot(uint32_t at);         /* candidate index for an event slot, or -1 */
 const char *suitors_name(int who);
 int suitors_love(int who);                   /* 0-1000 */
 uint32_t suitors_face(int who);              /* his head's tiles in the ROM */

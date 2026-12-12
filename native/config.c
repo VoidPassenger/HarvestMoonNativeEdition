@@ -233,6 +233,7 @@ void config_load(void)
         else if (!strcmp(k, "contextbuttons")) c->context_buttons = yes(v);
         else if (!strcmp(k, "remotetoolshed")) c->remote_tool_shed = yes(v);
         else if (!strcmp(k, "cropbag")) c->crop_bag = yes(v);
+        else if (!strcmp(k, "nearbyhearts")) c->nearby_hearts = yes(v);
         else if (!strcmp(k, "handfeeding")) c->hand_feed = yes(v);
         else if (!strcmp(k, "wifehelps")) c->wife_help = yes(v);
         else if (!strcmp(k, "wifeoldclothes")) c->wife_clothes = yes(v);
@@ -304,7 +305,7 @@ void config_save(void)
     fprintf(f, "[Sound]\nVolume = %d\n\n", c->volume);
     fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nHandFeeding = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
             c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->hand_feed, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
-    fprintf(f,"RemoteToolShed = %d\nToolOrder = %s\n\n",c->remote_tool_shed,c->tool_order);
+    fprintf(f,"RemoteToolShed = %d\nNearbyHearts = %d\nToolOrder = %s\n\n",c->remote_tool_shed,c->nearby_hearts,c->tool_order);
     fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
             c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);
     fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\n\n",

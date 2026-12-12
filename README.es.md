@@ -9,6 +9,13 @@
 
 [![Consíguelo en RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/harvestmoonnativeedition)
 
+## 2.3.2
+
+- **Corazones cercanos.** La mejora viene desactivada. Actívala en Mejoras → Calidad de vida para ver el retrato, el nombre y los corazones sobre los personajes cercanos. Con Pretendientes masculinos activado, los cinco hombres usan las mismas tarjetas. Se muestran hasta tres personajes en escritorio y uno en Android.
+- **Menú de pausa.** La pestaña Corazones usa los retratos de frente corregidos para los cinco pretendientes masculinos en la versión original 1.5.2.
+- **Diálogo inicial y tiendas.** La primera conversación de la granja mantiene su alineación horizontal al abrir la pantalla del nombre. Los controles táctiles muestran un botón en la puerta de una tienda cerrada si hay un aviso que leer. El primer día, el mostrador ofrece las acciones disponibles y también puedes acercarte a los personajes para hablar.
+- **RecompLauncher.** Los paquetes de escritorio incluyen el manifiesto junto al ejecutable en la raíz. El manifiesto ofrece los siete idiomas, el idioma del sistema y los tres modos de pantalla. Los píxeles suaves son el ajuste inicial.
+
 ## 2.3.1
 
 Usa el botón del globo en la esquina superior derecha del menú Native Edition o de la pantalla de título para cambiar de ROM o de idioma de la interfaz. En la pantalla de selección con el logo Native Edition, pulsa **Seleccionar ROM**. Verás las ediciones compatibles durante cinco segundos y después se abrirá el selector de archivos. Pulsa **OK** para abrirlo de inmediato.
@@ -23,7 +30,14 @@ En **Opciones → Idioma** puedes elegir inglés, español, italiano, portugués
 - **Controles táctiles.** Los botones contextuales muestran acciones como hablar, entregar algo, pescar, leer un diario o entrar y salir de las aguas termales. Al comprar, el signo **$** da paso a **✓** para confirmar. Toca el diálogo mientras aparece para mostrar la página completa. Puedes usar la palanca analógica, la cruceta circular o los botones clásicos. En Android puedes activar **Toca para caminar**. La cruceta reaparece cuando hay que elegir una respuesta.
 - **Diseño de los controles.** Arrastra para mover, pellizca para cambiar el tamaño y ajusta la opacidad de cada botón o del conjunto. Puedes ocultar controles y restaurar su disposición. Una acción sigue pulsada hasta levantar el dedo, aunque este salga del botón.
 - **Menús y partidas.** El menú inicial conserva las nubes animadas y permite elegir un diario por toque, volver y saltar la demostración. Antes de sobrescribir un diario se pide confirmación. Los estados guardados muestran una captura centrada en el personaje.
-- **Indicadores durante el juego.** El retrato muestra la energía en un anillo y abre el inventario. Tocar el reloj activa Select. Los dos espacios de equipo resaltan el objeto activo y desaparecen cuando ambos están vacíos. En Android se cambia de herramienta por toque. Los corazones aparecen sobre las candidatas cercanas, hasta tres en escritorio y una en móvil.
+- **Indicadores durante el juego.** El retrato muestra la energía en un anillo y abre el inventario. Tocar el reloj activa Select. Los dos espacios de equipo resaltan el objeto activo y desaparecen cuando ambos están vacíos. En Android se cambia de herramienta por toque.
+
+**Corazones cercanos** viene desactivada. Actívala en **Mejoras → Calidad de vida** para ver el retrato, el nombre y los corazones sobre cada personaje cercano con quien puedas casarte. Al activar **Pretendientes masculinos**, los cinco hombres también aparecen. Se muestran hasta tres personajes en escritorio y uno en Android.
+
+| Nina | Transportista |
+|---|---|
+| ![Retrato, nombre y corazones sobre Nina](docs/screenshots/nearby_hearts.png) | ![Retrato, nombre y corazones sobre el transportista](docs/screenshots/nearby_hearts_suitor.png) |
+
 - **Animales e inventario.** El perro y el caballo adulto rodean obstáculos cuando los llamas. Sus iconos aparecen si los tienes y están en el mismo mapa. En Android puedes silbar tocándolos. El menú **M** incluye ambos animales y permite inspeccionar, seleccionar y arrastrar objetos con ratón o por toque. El cobertizo remoto permite retirar herramientas desde cualquier lugar. La bolsa de cosecha opcional añade nueve casillas.
 - **Trucos.** Se corrigió la detención del reloj. Puedes modificar el agua, pienso, corazones, felicidad, envíos y colisiones, además del dinero, la energía y el tiempo atmosférico. Con un diario cargado también puedes equipar herramientas, llenar el cobertizo, mejorar la casa, obtener bayas de poder o cambiar la hora y la fecha al despertar.
 - **Valores iniciales.** En escritorio se usa pantalla completa en 16:9. Android empieza sin límite de anchura, con palanca analógica y botones contextuales. La imagen suave, los indicadores y el menú estilo Harvest Moon 64 están activos. El cobertizo remoto, la bolsa de cosecha y caminar por toque son opcionales.
@@ -59,14 +73,14 @@ Descarga una compilación de Native Edition desde las releases de este fork o [c
 > la ROM ni nada sacado de ella: la primera vez el programa te pide tu
 > copia, la revisa y la recuerda. Por favor no pidas ROMs.
 
-**[⬇ Descargar la v2.3.1](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.1)** (todas las versiones: [Releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)) · Novedades: [CHANGELOG.md](CHANGELOG.md)
+**[⬇ Descargar la v2.3.2](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/tag/v2.3.2)** (todas las versiones: [Releases](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases)) · Novedades: [CHANGELOG.md](CHANGELOG.md)
 
 | | Descarga | O compílalo tú |
 |---|---|---|
-| **Windows** 10/11 | [**HarvestMoon-2.3.1-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Windows.zip): descomprime y abre `HarvestMoonNative.exe` | `build.bat` |
-| **Mac** (macOS 11+) | [**HarvestMoon-2.3.1-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Mac.zip): descomprime y doble clic en `Harvest Moon.command` | `build_mac.command` |
-| **Android** 8+ | [**HarvestMoon-2.3.1-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Android.apk): ábrelo en el equipo para instalarlo | `build_android.bat` (en Windows) |
-| **Linux** (x86_64) | [**HarvestMoon-2.3.1-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.1/HarvestMoon-2.3.1-Linux.tar.gz): descomprime y ejecuta `./HarvestMoonNative` | [ver abajo](#compilar-y-comprobar) |
+| **Windows** 10/11 | [**HarvestMoon-2.3.2-Windows.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Windows.zip): descomprime y abre `HarvestMoonNative.exe` | `build.bat` |
+| **Mac** (macOS 11+) | [**HarvestMoon-2.3.2-Mac.zip**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Mac.zip): descomprime y doble clic en `Harvest Moon.command` | `build_mac.command` |
+| **Android** 8+ | [**HarvestMoon-2.3.2-Android.apk**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Android.apk): ábrelo en el equipo para instalarlo | `build_android.bat` (en Windows) |
+| **Linux** (x86_64) | [**HarvestMoon-2.3.2-Linux.tar.gz**](https://github.com/VoidPassenger/HarvestMoonNativeEdition/releases/download/v2.3.2/HarvestMoon-2.3.2-Linux.tar.gz): descomprime y ejecuta `./HarvestMoonNative` | [ver abajo](#compilar-y-comprobar) |
 
 El selector del juego también admite un ZIP con una ROM .sfc o .smc e inicia el juego tras extraerla. Durante la partida, **Opciones → Exportar diarios** guarda ambos diarios del cartucho en un archivo .srm. **Restaurar diarios** importa ese archivo y reinicia el juego. Los estados numerados se guardan por separado.
 
@@ -76,7 +90,7 @@ Android instala el nuevo paquete `io.github.voidpassenger.hmnative` como otra ap
 Linux): instala el juego, te pide tu ROM una vez, la revisa y arranca el
 juego directo, con pantalla completa, panorámica y tamaño de ventana en la
 página del juego. El archivo que le dice cómo es
-[`recomplauncher.json`](recomplauncher.json), en cada descarga (apunta a las releases de este fork; la ficha propia de RecompLauncher puede seguir mostrando el proyecto original). A mano, el
+[`recomplauncher.json`](recomplauncher.json), en cada descarga (apunta a las versiones de este fork). A mano, el
 mismo arranque es `HarvestMoonNative --no-launcher --game "ruta/a/rom.sfc"`.
 Solo con control: **L3** (o Guía) abre el menú del juego, y la línea de
 abajo dice qué botones de tu control eligen y regresan.

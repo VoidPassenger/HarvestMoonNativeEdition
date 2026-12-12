@@ -1064,6 +1064,7 @@ void hm_ToolAnimationBlueFeather(uint8_t *ram, HmRegs *r);
 void hm_ToolAnimationChickenFeed(uint8_t *ram, HmRegs *r);
 void hm_ToolAnimationCowFeed(uint8_t *ram, HmRegs *r);
 void hm_ToolAnimationUnusedTool(uint8_t *ram, HmRegs *r);
+bool hm_door_has_notice(uint8_t *ram, uint32_t tile_props);
 void hm_PressAOnTile(uint8_t *ram, HmRegs *r);       /* interact.c */
 void hm_PlayerMovementInputs(uint8_t *ram, HmRegs *r); /* playerinput.c */
 void hm_ReadEventPad(uint8_t *ram, HmRegs *r);

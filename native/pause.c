@@ -368,7 +368,7 @@ static void action_y(void)   /* put the hand (or the selected bag) item away */
  * dress. Hearts order: Maria, Ann, Nina, Ellen, Eve, then the Goddess. */
 /* The suitors are found the same way (native/suitors.c, suitors_face):
  * their front frames, all with the table's fifth palette. */
-enum { GIRL_FACES = 6, FACE_GODDESS = 5, FACES = GIRL_FACES + 5 };
+enum { GIRL_FACES = 6, FACE_GODDESS = 5, FACES = GIRL_FACES + HM_SUITORS };
 static struct { uint32_t frame, palette; } kFaces[FACES] = {
   { 0x078200, 0x14DE20 },   /* Maria: blue hair */
   { 0x078B00, 0x14DE20 },   /* Ann: orange ponytail */
@@ -719,28 +719,40 @@ static void draw_hearts(int x, int y)
 
 /* Distances are measured from the edges of the two 16px footprints.
  * Centre-to-centre distance orders characters whose footprints touch. */
-static int nearby_girls(int order[3], int slots[5])
+static int nearby_candidates(int order[3], unsigned slots[FACES])
 {
-  int best[5] = {9999,9999,9999,9999,9999};
+  const int no_candidate = 9999;
+  int best[FACES];
+  for (int i = 0; i < FACES; i++) best[i] = no_candidate;
+  int px = hm_rd16(g_ram, HM_PLAYER_X), py = hm_rd16(g_ram, HM_PLAYER_Y);
   for (int i = 0; i < 0x31; i++) {
     unsigned at = 0xb586 + 64*i;
-    if (!(g_ram[at+SLOT_IN_USE]&1) || (g_ram[at+SLOT_FLAGS]&3) != 1) continue;
-    int girl = wife_girl_for_sprite(hm_rd16(g_ram,at+SLOT_SPRITE));
-    if (girl < 0) continue;
-    int dx = abs((int)hm_rd16(g_ram,at+SLOT_X) - hm_rd16(g_ram,HM_PLAYER_X));
-    int dy = abs((int)hm_rd16(g_ram,at+SLOT_Y) - hm_rd16(g_ram,HM_PLAYER_Y));
+    if (!(g_ram[at+SLOT_IN_USE]&1) || (g_ram[at+SLOT_FLAGS]&0x43) != 1) continue;
+    int dx = abs((int)hm_rd16(g_ram,at+SLOT_X) - px);
+    int dy = abs((int)hm_rd16(g_ram,at+SLOT_Y) - py);
     if (dx > 21 || dy > 21) continue;
-    int gx = dx > 16 ? dx-16 : 0, gy = dy > 16 ? dy-16 : 0;
+    int gx = SDL_max(dx-16, 0), gy = SDL_max(dy-16, 0);
+    if (gx*gx + gy*gy > 25) continue;
+
+    int candidate = wife_girl_for_sprite(hm_rd16(g_ram,at+SLOT_SPRITE));
+    if (candidate < 0 && g_cfg.male_suitors) {
+      int who = suitors_who_in_slot(at);
+      if (who >= 0) candidate = GIRL_FACES + who;
+    }
+    if (candidate < 0) continue;
     int distance = dx*dx + dy*dy;
-    if (gx*gx+gy*gy <= 25 && distance < best[girl]) { best[girl] = distance; slots[girl] = at; }
+    if (distance < best[candidate]) {
+      best[candidate] = distance;
+      slots[candidate] = at;
+    }
   }
   int count = 0;
   while (count < 3) {
     int nearest = 0;
-    for (int i = 1; i < 5; i++) if (best[i] < best[nearest]) nearest = i;
-    if (best[nearest] == 9999) break;
+    for (int i = 1; i < FACES; i++) if (best[i] < best[nearest]) nearest = i;
+    if (best[nearest] == no_candidate) break;
     order[count++] = nearest;
-    best[nearest] = 9999;
+    best[nearest] = no_candidate;
   }
   return count;
 }
@@ -1102,9 +1114,11 @@ bool gameplay_hud(uint32_t *dst, int width)
   if (mods_controls_waiting()) return false;
   if (!hud_active()) return false;
   if (!dst) return host_gameplay_icons();
+  if (!g_cfg.nearby_hearts) return true;
   char text[32];
-  int order[3],slots[5];
-  int count=nearby_girls(order,slots);
+  int order[3];
+  unsigned slots[FACES];
+  int count=nearby_candidates(order,slots);
 #ifdef SDL_PLATFORM_ANDROID
   if (count>1) count=1;
 #endif
@@ -1112,22 +1126,25 @@ bool gameplay_hud(uint32_t *dst, int width)
   if (count) load_faces();
   SDL_Rect view = gameplay_view(width), cards[3];
   for (int i=0; i<count; i++) {
-    int girl = order[i], slot = slots[girl];
+    int candidate = order[i], suitor = candidate - GIRL_FACES;
+    unsigned slot = slots[candidate];
+    const char *name = T(suitor >= 0 ? suitors_name(suitor) : names[candidate]);
+    int card_width = SDL_max(46, 20 + ui_text_w(UI_SMALL, name));
     int cx = (field_x(hm_rd16(g_ram,slot+SLOT_X),width)-view.x)*width/view.w;
     int feet = (int)hm_rd16(g_ram,slot+SLOT_Y)-hm_rd16(g_ram,HM_CAM_Y);
     int row = bound((feet-28-view.y)*224/view.h-19,224-19);
-    int card_x = bound(cx-23,width-46);
+    int card_x = bound(cx-card_width/2,width-card_width);
     /* Stack nearby labels upward when characters stand shoulder to shoulder. */
     for (int j=0; j<i; j++) {
-      if (abs(cards[j].x-card_x)<47 && abs(cards[j].y-row)<20)
+      if (card_x <= cards[j].x + cards[j].w && cards[j].x <= card_x + card_width && abs(cards[j].y-row)<20)
         row = cards[j].y >= 20 ? cards[j].y-20 : cards[j].y+20;
     }
-    cards[i] = (SDL_Rect){card_x,row,46,19};
-    unsigned love = hm_rd16(g_ram,HM_HEARTS_BASE+2*girl);
+    cards[i] = (SDL_Rect){card_x,row,card_width,19};
+    unsigned love = suitor >= 0 ? (unsigned)suitors_love(suitor) : hm_rd16(g_ram,HM_HEARTS_BASE+2*candidate);
     if (love > 999) love = 999;
-    hud_frame(card_x,row,46,19,C_WOOD_EDGE,C_PAPER);
-    ui_image(card_x+2,row+2,s_face[girl],16,16);
-    ui_text(UI_SMALL,card_x+18,row+8,T(names[girl]),C_INK);
+    hud_frame(card_x,row,card_width,19,C_WOOD_EDGE,C_PAPER);
+    ui_image(card_x+2,row+2,s_face[candidate],16,16);
+    ui_text(UI_SMALL,card_x+18,row+8,name,C_INK);
     unsigned red = (love*255 + 499)/999;
     ui_heart_pixels(card_x+18,row+11,UI_RGB(red << 16),UI_RGB((red/2) << 16),0);
     snprintf(text,sizeof text,"x %u",(love+50)/100);

@@ -504,3 +504,5 @@
   { "Current copy: %s", "Aktuelle Version: %s" },
   { "Current language: %s", "Aktuelle Sprache: %s" },
   { "Opening in %u s", "Öffnet in %u s" },
+  { "Nearby hearts", "Herzen in der Nähe" },
+  { "Show affection above nearby marriage candidates during play.", "Zeigt beim Spielen die Zuneigung über nahen Heiratskandidaten an." },
