@@ -5,6 +5,7 @@
  * returns the long pointer $7E:xxxx to that animal's record in $72-$74.
  * Cows are 16-byte records at $7E:C1C6, chickens 8-byte records at $7E:C286.
  */
+#include <string.h>
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
@@ -21,7 +22,118 @@
 #define DIVISOR            0x80      /* StartEnding: DivisionUnsigned's divisor */
 
 /* ROM tables */
-#define HEN_EGG_FLAGS      HM_ROM(0x83CA78)  /* ROM: dw 1 << n */
+HmLivestockOffer (*g_hm_livestock_offer)(void);
+void (*g_hm_livestock_work_text)(bool finished);
+bool (*g_hm_house_finished_text)(void);
+
+bool g_hm_big_shed, g_hm_cottage_on;
+void hm_reset_livestock(uint8_t *ram)
+{
+  memset(ram + HM_LIVESTOCK_DATA, 0, HM_EXTRA_EVENTS - HM_LIVESTOCK_DATA);
+  for (unsigned i = HM_BASE_EVENT_SLOTS; i < HM_EXPANDED_EVENT_SLOTS; ++i)
+    memset(ram + hm_event_address(i), 0, 64);
+}
+
+uint32_t hm_feed_bits(const uint8_t *ram, bool cow)
+{
+  uint32_t bits = hm_rd16(ram, cow ? HM_COW_TROUGHS : HM_CHICKEN_TROUGHS);
+  if (hm_livestock_expanded(ram)) bits |= (uint32_t)hm_rd16(ram, HM_EXTRA_FEED + (cow ? 0 : 2)) << 16;
+  return bits;
+}
+
+bool hm_fill_trough(uint8_t *ram, bool cow, unsigned index)
+{
+  unsigned offset = index < 16 ? (cow ? HM_COW_TROUGHS : HM_CHICKEN_TROUGHS) : HM_EXTRA_FEED + (cow ? 0 : 2);
+  uint16_t bit = (uint16_t)(1u << (index & 15));
+  uint16_t old = hm_rd16(ram, offset);
+  if (old & bit) return false;
+  hm_wr16(ram, offset, old | bit);
+  ++ram[cow ? HM_COWS_FED : HM_CHICKENS_FED];
+  return true;
+}
+
+unsigned hm_cow_trough(const uint8_t *ram, unsigned index, uint8_t status)
+{
+  if (hm_livestock_expanded(ram) && (status & 0xC0))
+    return HM_LIVESTOCK_LIMIT + ((ram[hm_cow_record(index) + COW_DAILY] & HM_COW_LEFT_MATERNITY) != 0);
+  return status & 0x40 ? hm_livestock_limit(ram) : index;
+}
+
+int hm_cow_maternity_available(const uint8_t *ram)
+{
+  unsigned flags = hm_rd16(ram, HM_FLAGS_64);
+  if (!hm_livestock_expanded(ram)) return flags & 0x0004 ? -1 : 0;
+  if (flags & 0x0008) return -1;  /* let the pending naming scene finish */
+  unsigned occupied = 0;
+  for (unsigned n = 0; n < HM_LIVESTOCK_LIMIT; n++) {
+    const uint8_t *cow = ram + hm_cow_record(n);
+    if ((cow[0] & 1) && ((cow[0] & 0xC0) || (cow[COW_DAILY] & 0x80)))
+      occupied |= cow[COW_DAILY] & HM_COW_LEFT_MATERNITY ? 2 : 1;
+  }
+  return !(occupied & 1) ? 0 : !(occupied & 2) ? 1 : -1;
+}
+
+void hm_trough_position(bool cow, bool expanded, unsigned index, int *x, int *y)
+{
+  static const int rows[] = {15, 13, 9, 7, 5};
+  static const int columns[] = {8 + HM_BARN_LEFT_PEN_SHIFT, 5 + HM_BARN_LEFT_PEN_SHIFT, 22, 19};
+  if (!expanded) {
+    uint32_t table = cow ? HM_ROM(0x81B0ED) : HM_ROM(0x81B19F);
+    *x = hm_bus_rd16(NULL, table + index * 4);
+    *y = hm_bus_rd16(NULL, table + index * 4 + 2);
+  } else if (!cow) {
+    *x = (int)(HM_COOP_FEED_FIRST + index) * 16;
+    *y = HM_COOP_FEED_ROW * 16;
+  } else if (index >= HM_LIVESTOCK_LIMIT) {
+    *x = index == HM_LIVESTOCK_LIMIT ? 200 + HM_LIVESTOCK_WING : HM_BARN_LEFT_MATERNITY_COLUMN * 16 + 8;
+    *y = 360;
+  } else {
+    *x = columns[index / 5] * 16 + 8;
+    *y = rows[index % 5] * 16 + 8;
+  }
+}
+
+int hm_trough_index(unsigned map, unsigned x, unsigned y)
+{
+  if (map != HM_BARN_MAP && map != HM_COOP_MAP) return -1;
+  bool cow = map == HM_BARN_MAP;
+  for (unsigned i = 0; i < HM_LIVESTOCK_LIMIT + (cow ? HM_BARN_MATERNITY_STALLS : 0); i++) {
+    int tx, ty;
+    hm_trough_position(cow, true, i, &tx, &ty);
+    if (x / 16 == (unsigned)tx / 16 && y / 16 == (unsigned)ty / 16) return (int)i;
+  }
+  return -1;
+}
+
+void hm_animal_home(const uint8_t *ram, bool cow, unsigned index, uint16_t *x, uint16_t *y)
+{
+  uint32_t table = cow ? COW_PLACES : CHICKEN_PLACES;
+  if (!hm_livestock_expanded(ram) || (!cow && index < HM_BASE_HENS)) {
+    *x = hm_bus_rd16((uint8_t *)ram, table + index * 4);
+    *y = hm_bus_rd16((uint8_t *)ram, table + index * 4 + 2);
+  } else if (cow) {
+    int tx, ty;
+    hm_trough_position(true, true, index, &tx, &ty);
+    *x = (uint16_t)(tx + (index >= HM_LIVESTOCK_LIMIT ? 16 : (index / 5 & 1) ? -32 : 32));
+    *y = (uint16_t)(ty - (index >= HM_LIVESTOCK_LIMIT ? 16 : 2));
+  } else {
+    unsigned extra = index - HM_BASE_HENS;
+    *x = (uint16_t)(232 + extra % 4 * 24);
+    *y = (uint16_t)(120 + extra / 4 * 32);
+  }
+}
+
+bool hm_hen_egg(const uint8_t *ram, unsigned index)
+{
+  return (hm_rd16(ram, index < 16 ? HM_HEN_EGGS : HM_EXTRA_EGGS) & (1u << (index & 15))) != 0;
+}
+
+void hm_set_hen_egg(uint8_t *ram, unsigned index, bool laid)
+{
+  unsigned offset = index < 16 ? HM_HEN_EGGS : HM_EXTRA_EGGS;
+  uint16_t bit = (uint16_t)(1u << (index & 15)), bits = hm_rd16(ram, offset);
+  hm_wr16(ram, offset, laid ? bits | bit : bits & (uint16_t)~bit);
+}
 
 static void slot_pointer(uint8_t *ram, HmRegs *r, uint16_t base, unsigned shift)
 {
@@ -33,10 +145,22 @@ static void slot_pointer(uint8_t *ram, HmRegs *r, uint16_t base, unsigned shift)
 
 void hm_GetCowPointer(uint8_t *ram, HmRegs *r)    {
   HM_ROM_ENTRY(ram, r, 0x83C9A7);
-  slot_pointer(ram, r, HM_COW_DATA & 0xFFFF, 4); }
+  if (hm_livestock_expanded(ram) && r->a < hm_livestock_limit(ram)) {
+    unsigned address = hm_cow_record(r->a);
+    hm_dp_w16(ram, r, HM_ANIMAL_PTR, (uint16_t)address);
+    uint8_t bank = (uint8_t)(0x7E + (address >> 16));
+    *hm_dp(ram, r, HM_ANIMAL_PTR_BANK) = bank;
+    r->a = (uint16_t)((address & 0xFF00) | bank);
+  } else slot_pointer(ram, r, HM_COW_DATA & 0xFFFF, 4); }
 void hm_GetChickenPointer(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x83C995);
-  slot_pointer(ram, r, HM_CHICKEN_DATA & 0xFFFF, 3); }
+  if (hm_livestock_expanded(ram) && r->a < hm_chicken_slots(ram)) {
+    unsigned address = hm_chicken_record(r->a);
+    hm_dp_w16(ram, r, HM_ANIMAL_PTR, (uint16_t)address);
+    uint8_t bank = (uint8_t)(0x7E + (address >> 16));
+    *hm_dp(ram, r, HM_ANIMAL_PTR_BANK) = bank;
+    r->a = (uint16_t)((address & 0xFF00) | bank);
+  } else slot_pointer(ram, r, HM_CHICKEN_DATA & 0xFFFF, 3); }
 
 /* ─────────────────────────────────────────────────────────────────────────
  * AddCowHappiness ($84:A5D4, JSL, RTL; a local label inside the event
@@ -141,6 +265,134 @@ void hm_AddCowHappiness(uint8_t *ram, HmRegs *r)
 #define HEN_CHICK       0x04
 #define HEN_ADULT       0x08
 #define HEN_HUNGRY      0x10
+
+unsigned hm_fill_test_hens(uint8_t *ram, const uint8_t *names, bool balance_breeds)
+{
+  unsigned slots = hm_chicken_slots(ram);
+  unsigned white = 0, brown = 0;
+  if (balance_breeds) {
+    for (unsigned i = 0; i < slots; i++) {
+      const uint8_t *hen = ram + hm_chicken_record(i);
+      /* Eggs reserve a record but do not count towards the flock until they hatch. */
+      if ((hen[ANIMAL_STATUS] & (HEN_EXISTS | HEN_EGG)) != HEN_EXISTS) continue;
+      if (hen[CHICKEN_BREED] == HM_ISA_BROWN) brown++;
+      else white++;
+    }
+  }
+
+  unsigned added = 0;
+  for (unsigned i = 0; i < slots && ram[HM_CHICKEN_N] < hm_livestock_limit(ram); i++) {
+    uint8_t *hen = ram + hm_chicken_record(i);
+    if (hen[ANIMAL_STATUS] & HEN_EXISTS) continue;
+    uint16_t x, y;
+    hm_animal_home(ram, false, i, &x, &y);
+    memset(hen, 0, 8);
+    hen[ANIMAL_STATUS] = HEN_EXISTS | HEN_ADULT;
+    hen[CHICKEN_MAP] = HM_COOP_MAP;
+    if (balance_breeds && brown < white) {
+      hen[CHICKEN_BREED] = HM_ISA_BROWN;
+      brown++;
+    } else {
+      white++;
+    }
+    hm_wr16(hen, CHICKEN_X, x);
+    hm_wr16(hen, CHICKEN_Y, y);
+    hm_set_hen_egg(ram, i, false);
+    hm_wr16(ram, hm_livestock_timer(false, i), 0);
+    ram[HM_TEST_HEN_NAMES + i] = names[added++];
+    ram[HM_CHICKEN_N]++;
+  }
+  return added;
+}
+
+static bool sick_cow(const uint8_t *cow)
+{
+  return (cow[ANIMAL_STATUS] & (COW_EXISTS | COW_SICK)) == (COW_EXISTS | COW_SICK);
+}
+
+unsigned hm_sick_cows_in_barn(const uint8_t *ram)
+{
+  unsigned count = 0;
+  for (unsigned i=0; i<hm_livestock_limit(ram); ++i) {
+    const uint8_t *cow = ram + hm_cow_record(i);
+    if (cow[COW_MAP] == HM_BARN_MAP && sick_cow(cow)) ++count;
+  }
+  return count;
+}
+
+bool hm_has_sick_cows(const uint8_t *ram)
+{
+  for (unsigned i=0; i<hm_livestock_limit(ram); ++i)
+    if (sick_cow(ram + hm_cow_record(i))) return true;
+  return false;
+}
+
+bool hm_cure_sick_cows(uint8_t *ram)
+{
+  bool cured = false;
+  for (unsigned i=0; i<hm_livestock_limit(ram); ++i) {
+    uint8_t *cow = ram + hm_cow_record(i);
+    if (!sick_cow(cow)) continue;
+    cow[ANIMAL_STATUS] &= ~COW_SICK;
+    /* The same counter also tracks growth, pregnancy and crankiness. */
+    if (!(cow[ANIMAL_STATUS] & (COW_NEWBORN | COW_CALF | COW_PREGNANT | COW_CRANKY)))
+      cow[COW_DAYS] = 0;
+    cured = true;
+  }
+  return cured;
+}
+
+unsigned hm_fill_cows(uint8_t *ram, const uint8_t *names)
+{
+  unsigned limit = hm_livestock_limit(ram);
+  unsigned added = 0;
+  for (unsigned i = 0; i < limit && ram[HM_COW_N] < limit; i++) {
+    uint8_t *cow = ram + hm_cow_record(i);
+    if (cow[ANIMAL_STATUS] & COW_EXISTS) continue;
+    uint16_t x, y;
+    hm_animal_home(ram, true, i, &x, &y);
+    memset(cow, 0, 16);
+    cow[ANIMAL_STATUS] = COW_EXISTS | COW_ADULT;
+    cow[COW_MAP] = HM_BARN_MAP;
+    hm_wr16(cow, COW_X, x);
+    hm_wr16(cow, COW_Y, y);
+    memcpy(cow + COW_NAME, names + 4 * added, 4);
+    hm_wr16(ram, hm_livestock_timer(true, i), 0);
+    added++;
+    ram[HM_COW_N]++;
+  }
+  if (added) hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) | 0x1000);
+  return added;
+}
+
+void hm_restore_livestock_animals(uint8_t *ram)
+{
+  unsigned cows = 0, hens = 0;
+  bool incubating = false;
+  for (unsigned i = 0; i < HM_BASE_COWS; i++) {
+    uint8_t *cow = ram + hm_cow_record(i);
+    if (!(cow[0] & COW_EXISTS)) continue;
+    cows++;
+    cow[COW_DAILY] &= ~HM_COW_LEFT_MATERNITY;
+    if (cow[COW_MAP] == HM_BARN_MAP) {
+      uint16_t x, y;
+      hm_animal_home(ram, true, i, &x, &y);
+      hm_wr16(cow, COW_X, x);
+      hm_wr16(cow, COW_Y, y);
+    }
+  }
+  for (unsigned i = 0; i < HM_BASE_HENS; i++) {
+    uint8_t *hen = ram + hm_chicken_record(i);
+    if (!(hen[0] & HEN_EXISTS)) continue;
+    if (hen[0] & HEN_EGG) incubating = true;
+    else if (hens < HM_BASE_COWS) hens++;
+    else hen[0] = 0;
+  }
+  ram[HM_COW_N] = (uint8_t)cows;
+  ram[HM_CHICKEN_N] = (uint8_t)hens;
+  if (!incubating) hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & ~0x2000u);
+  hm_wr16(ram, HM_HEN_EGGS, hm_rd16(ram, HM_HEN_EGGS) & ((1u << HM_BASE_HENS) - 1));
+}
 
 static uint8_t s_nowhere;
 /* [$72],Y: a field of the animal record; LDY #off first, as the game does. */
@@ -253,8 +505,8 @@ static void feed_cow(uint8_t *ram, HmRegs *r, uint16_t i)
     return;
   }
   if (*field(ram, r, COW_MAP) == MAP_BARN) {
-    uint16_t stall = (*field(ram, r, ANIMAL_STATUS) & COW_PREGNANT) ? 12 : i;
-    if (hm_bus_rd16(ram, FEED_BOX_BITS + 2u * stall) & hm_rd16(ram, HM_COW_TROUGHS))
+    uint16_t stall = (uint16_t)hm_cow_trough(ram, i, *field(ram, r, ANIMAL_STATUS));
+    if (hm_feed_bits(ram, true) & (1u << stall))
       cow_after_meal(ram, r);
     else
       cow_hungry(ram, r, -8, 0xBD18, 4);
@@ -274,6 +526,8 @@ static void feed_cow(uint8_t *ram, HmRegs *r, uint16_t i)
 static void cow_birth(uint8_t *ram, HmRegs *r)
 {
   if (*field(ram, r, COW_MAP) != MAP_BARN) return;
+  /* The game has one birth scene. Cows due together wait for the next night. */
+  if (hm_livestock_expanded(ram) && (hm_rd16(ram, HM_FLAGS_64) & 0x0008)) return;
   hm_wr16(ram, HM_FLAGS_64, hm_rd16(ram, HM_FLAGS_64) | 0x0008);
   uint8_t *status = field(ram, r, ANIMAL_STATUS);
   *status = (uint8_t)((*status | COW_GAVE_BIRTH) & ~COW_PREGNANT);
@@ -336,7 +590,7 @@ static void cow_grows(uint8_t *ram, HmRegs *r, uint16_t i)
   uint8_t *days = field(ram, r, COW_DAYS);
   if (*days != 0) {
     (*days)--;
-    if (--ram[HM_PREGNANCY_DAYS] != 0) return;
+    if (hm_livestock_expanded(ram) ? *days != 0 : --ram[HM_PREGNANCY_DAYS] != 0) return;
   }
   cow_birth(ram, r);
 }
@@ -379,15 +633,19 @@ static void hen_grows(uint8_t *ram, HmRegs *r)
   if (*field(ram, r, ANIMAL_STATUS) & HEN_EGG) {
     uint8_t *nights = field(ram, r, CHICKEN_DAYS);
     if (*nights != 3 && ++*nights != 3) return;
-    if (ram[HM_CHICKEN_N] == 12) return;          /* no room: keeps waiting */
+    if (ram[HM_CHICKEN_N] >= hm_livestock_limit(ram)) return;          /* no room: keeps waiting */
     *field(ram, r, CHICKEN_DAYS) = 0;
     uint8_t *s = field(ram, r, ANIMAL_STATUS);
     *s = (uint8_t)((*s | HEN_CHICK) & 0xBD);
-    hm_bus_wr16(ram, hm_dp_long(ram, r, HM_ANIMAL_PTR, CHICKEN_X), 0x00D8);
-    hm_bus_wr16(ram, hm_dp_long(ram, r, HM_ANIMAL_PTR, CHICKEN_Y), 0x00B8);
+    bool expanded = hm_livestock_expanded(ram);
+    uint32_t pos = hm_dp_long(ram, r, HM_ANIMAL_PTR, CHICKEN_X);
+    unsigned row = expanded ? hm_coop_incubator_row(hm_bus_rd16(ram, pos + 2)) : HM_COOP_INCUBATOR_LOWER;
+    hm_bus_wr16(ram, pos, expanded ? (HM_COOP_INCUBATOR_COLUMN - 1) * 16 + 8 : 0x00D8);
+    hm_bus_wr16(ram, pos + 2, row * 16 + 8);
     r->y = CHICKEN_Y;
     ram[HM_CHICKEN_N]++;
-    hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & 0xDFFF);
+    if (!expanded || !hm_coop_incubators(ram))
+      hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & 0xDFFF);
     return;
   }
   if (!(*field(ram, r, ANIMAL_STATUS) & HEN_CHICK)) return;
@@ -409,7 +667,7 @@ static void hen_lays(uint8_t *ram, HmRegs *r, uint16_t i)
     return;
   }
   if (*field(ram, r, CHICKEN_MAP) != MAP_COOP) return;
-  hm_wr16(ram, HM_HEN_EGGS, hm_bus_rd16(ram, HEN_EGG_FLAGS + 2u * i) | hm_rd16(ram, HM_HEN_EGGS));
+  hm_set_hen_egg(ram, i, true);
   hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) | 0x0400);
 }
 
@@ -418,40 +676,41 @@ void hm_CowFeedingAndStatus(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x83BC5A);
   bool feeding = !(hm_rd16(ram, HM_FLAGS_60) & 0x0001);
   if (feeding) {
-    for (uint16_t i = 0; i < 12; i++) {
+    for (uint16_t i = 0; i < hm_livestock_limit(ram); i++) {
       animal_begin(ram, r, i, 0xBC73, hm_GetCowPointer);
       feed_cow(ram, r, i);
       animal_end(ram, r);
     }
   }
   hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & 0xEFBF);
-  for (uint16_t i = 0; i < 12; i++) {
+  for (uint16_t i = 0; i < hm_livestock_limit(ram); i++) {
     animal_begin(ram, r, i, 0xBE63, hm_GetCowPointer);
     cow_grows(ram, r, i);
     animal_end(ram, r);
   }
   if (!(hm_rd16(ram, HM_FLAGS_60) & 0x0001)) {
     hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & 0xFFDF);
-    for (uint16_t i = 0; i < 13; i++) {
+    for (uint16_t i = 0; i < hm_chicken_slots(ram); i++) {
       animal_begin(ram, r, i, 0xC04C, hm_GetChickenPointer);
       feed_hen(ram, r);
       animal_end(ram, r);
     }
   }
-  for (uint16_t i = 0; i < 13; i++) {
+  for (uint16_t i = 0; i < hm_chicken_slots(ram); i++) {
     animal_begin(ram, r, i, 0xC132, hm_GetChickenPointer);
     hen_grows(ram, r);
     animal_end(ram, r);
   }
   hm_wr16(ram, HM_HEN_EGGS, 0);
+  if (hm_livestock_expanded(ram)) hm_wr16(ram, HM_EXTRA_EGGS, 0);
   hm_wr16(ram, HM_FLAGS_6E, hm_rd16(ram, HM_FLAGS_6E) & 0xFBFF);
-  for (uint16_t i = 0; i < 13; i++) {
+  for (uint16_t i = 0; i < hm_chicken_slots(ram); i++) {
     animal_begin(ram, r, i, 0xC207, hm_GetChickenPointer);
     hen_lays(ram, r, i);
     animal_end(ram, r);
   }
 
-  r->x = 13;
+  r->x = (uint16_t)hm_chicken_slots(ram);
   r->c = 1;                                        /* CPX #13 matched */
   r->a = hm_rd16(ram, HM_FLAGS_68) & 0x0100;
   if (r->a) {
@@ -507,9 +766,11 @@ static void spawn_from_table(uint8_t *ram, HmRegs *r, uint32_t table,
   uint16_t slot = r->x;
   uint16_t x = (uint16_t)(slot << 2);
   r->c = (slot >> 14) & 1;                               /* the second ASL */
-  put16(ram, r, at_x, hm_bus_rd16(ram, (table + x) & 0xFFFFFF));
+  uint16_t px, py;
+  hm_animal_home(ram, table == COW_PLACES, slot, &px, &py);
+  put16(ram, r, at_x, px);
   x = (uint16_t)(x + 2);
-  r->a = hm_bus_rd16(ram, (table + x) & 0xFFFFFF);
+  r->a = py;
   put16(ram, r, at_y, r->a);
   r->x = x;
 }
@@ -526,9 +787,10 @@ void hm_AddNewChicken(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x83C807);
   uint16_t source = r->a;
   hm_dp_w16(ram, r, NEW_ANIMAL_SOURCE, source);
-  uint16_t slot = free_slot(ram, r, 13, 0xC815, hm_GetChickenPointer);
-  if (slot == 13) { r->a = 1; return; }
+  uint16_t slot = free_slot(ram, r, (uint16_t)hm_chicken_slots(ram), 0xC815, hm_GetChickenPointer);
+  if (slot == hm_chicken_slots(ram)) { r->a = 1; return; }
 
+  ram[HM_TEST_HEN_NAMES + slot] = 0;
   for (uint16_t y = 0; y < 8; y++) put8(ram, r, y, 0);
   r->y = 8; r->c = 1;                                    /* CPY #8 */
   put8(ram, r, CHICKEN_MAP, 0x28);
@@ -547,10 +809,21 @@ void hm_AddNewChicken(uint8_t *ram, HmRegs *r)
     put16(ram, r, CHICKEN_Y, 0x0318);
   } else {
     put8(ram, r, ANIMAL_STATUS, 0x43);
-    put16(ram, r, CHICKEN_X, 0x00E8);
-    put16(ram, r, CHICKEN_Y, 0x00B8);
+    if (hm_livestock_expanded(ram)) {
+      put16(ram, r, CHICKEN_X, HM_COOP_INCUBATOR_COLUMN * 16 + 8);
+      put16(ram, r, CHICKEN_Y, hm_coop_incubator_row(hm_rd16(ram, HM_TILE_IN_FRONT_Y)) * 16 + 8);
+      r->x = slot;
+    } else {
+      put16(ram, r, CHICKEN_X, 0x00E8);
+      put16(ram, r, CHICKEN_Y, 0x00B8);
+    }
   }
   r->a = 0;
+}
+
+void hm_set_new_chicken_breed(uint8_t *ram, HmRegs *r)
+{
+  if (!r->a) hm_bus_wr8(ram, hm_dp_long(ram, r, HM_ANIMAL_PTR, CHICKEN_BREED), HM_ISA_BROWN);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -565,8 +838,8 @@ void hm_AddNewCow(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x83C8DC);
   uint16_t source = r->a;
   hm_dp_w16(ram, r, NEW_ANIMAL_SOURCE, source);
-  uint16_t slot = free_slot(ram, r, 12, 0xC8EA, hm_GetCowPointer);
-  if (slot == 12) { r->a = 1; return; }
+  uint16_t slot = free_slot(ram, r, (uint16_t)hm_livestock_limit(ram), 0xC8EA, hm_GetCowPointer);
+  if (slot == hm_livestock_limit(ram)) { r->a = 1; return; }
 
   for (uint16_t y = 0; y < 16; y++) put8(ram, r, y, 0);
   r->c = 1;                                              /* CPY #$10 */
@@ -699,29 +972,29 @@ static void place_from_record(uint8_t *ram, HmRegs *r, uint16_t at)
   r->y = at + 2; r->a = record16(ram, r, at + 2); hm_wr16(ram, HM_TILE_IN_FRONT_Y, r->a);
 }
 /* TXA; CLC; ADC #base; LDX #0; (LDY script); JSL StartScriptAtTileInFront */
-static void start_script(uint8_t *ram, HmRegs *r, uint16_t n, uint16_t base, uint16_t script,
+static void start_script(uint8_t *ram, HmRegs *r, uint16_t n, bool cow, uint16_t script,
                          uint16_t ret)
 {
-  r->c = (uint32_t)n + base > 0xFFFF;
-  r->a = (uint16_t)(n + base);
+  r->c = 0;
+  r->a = (uint16_t)hm_livestock_event(cow, n);
   r->x = 0; r->y = script;
   hm_jsl(ram, r, ret, 0x84);
   hm_StartScriptAtTileInFront(ram, r);
   hm_rtl(ram, r);
 }
 /* PLA; PHA; ASL; TAX; STZ base,X (16-bit) */
-static void clear_word_of_slot(uint8_t *ram, HmRegs *r, uint16_t base)
+static void clear_word_of_slot(uint8_t *ram, HmRegs *r, bool cow)
 {
   uint16_t n = pull16(ram, r);
   push16(ram, r, n);
   r->c = n >> 15;
   r->a = r->x = (uint16_t)(n << 1);
-  hm_wr16(ram, (uint16_t)(base + r->x), 0);
+  hm_wr16(ram, hm_livestock_timer(cow, n), 0);
 }
 
 static void place_chickens(uint8_t *ram, HmRegs *r, uint8_t map)
 {
-  for (uint16_t n = 0; n < 13; n++) {
+  for (uint16_t n = 0; n < hm_chicken_slots(ram); n++) {
     push16(ram, r, n); push16(ram, r, n);                /* PHX; PHX */
     r->a = r->x = n;
     hm_jsl(ram, r, 0xC2A3, 0x83);
@@ -731,22 +1004,35 @@ static void place_chickens(uint8_t *ram, HmRegs *r, uint8_t map)
     if (!status_bit(ram, r, 0x01) || status_bit(ram, r, 0x20)) goto next;
     if (!same_place(r, record8(ram, r, CHICKEN_MAP), map, CHICKEN_MAP, 5)) goto next;
     place_from_record(ram, r, CHICKEN_X);
+    if (map == HM_COOP_MAP && hm_livestock_expanded(ram)) {
+      uint16_t px = hm_rd16(ram, HM_TILE_IN_FRONT_X), py = hm_rd16(ram, HM_TILE_IN_FRONT_Y);
+      /* Older layouts could leave hens below the restored south wall. */
+      if (status_bit(ram, r, HEN_EGG)) {
+        hm_wr16(ram, HM_TILE_IN_FRONT_X, HM_COOP_INCUBATOR_COLUMN * 16 + 8);
+        hm_wr16(ram, HM_TILE_IN_FRONT_Y, hm_coop_incubator_row(py) * 16 + 8);
+      } else if (px >= (HM_COOP_ROOM_TILES - 1) * 16 ||
+          py < (HM_COOP_FEED_ROW + 1) * 16 || py >= HM_COOP_EXIT_ROW * 16) {
+        hm_animal_home(ram, false, n, &px, &py);
+        hm_wr16(ram, HM_TILE_IN_FRONT_X, px);
+        hm_wr16(ram, HM_TILE_IN_FRONT_Y, py);
+      }
+    }
     if (status_bit(ram, r, 0x02)) {
-      start_script(ram, r, r->x, 0x24, 0, 0xC39D);
+      start_script(ram, r, r->x, false, 0, 0xC39D);
       r->y = 0;
       lda8(r, 3);
       hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, 0), 3); /* STA [$CC],Y */
     } else if (status_bit(ram, r, 0x04)) {
-      start_script(ram, r, r->x, 0x24, 1, 0xC3C6);
+      start_script(ram, r, r->x, false, 1, 0xC3C6);
     } else if (status_bit(ram, r, 0x08)) {
-      start_script(ram, r, r->x, 0x24, 2, 0xC3E4);
-      clear_word_of_slot(ram, r, HM_CHICKEN_TIMERS);
+      start_script(ram, r, r->x, false, 2, 0xC3E4);
+      clear_word_of_slot(ram, r, false);
     } else {
-      start_script(ram, r, r->x, 0x24, 0x5F, 0xC400);
+      start_script(ram, r, r->x, false, 0x5F, 0xC400);
     }
   next:
     r->x = (uint16_t)(pull16(ram, r) + 1);               /* PLX; INX */
-    r->c = r->x >= 13;
+    r->c = r->x >= hm_chicken_slots(ram);
   }
 }
 
@@ -765,7 +1051,7 @@ static uint16_t cow_script(uint8_t *ram, HmRegs *r, uint16_t wet, uint16_t dry)
 
 static void place_cows(uint8_t *ram, HmRegs *r, uint8_t map)
 {
-  for (uint16_t n = 0; n < 12; n++) {
+  for (uint16_t n = 0; n < hm_livestock_limit(ram); n++) {
     push16(ram, r, n); push16(ram, r, n);
     r->a = r->x = n;
     hm_jsl(ram, r, 0xC418, 0x83);
@@ -781,15 +1067,20 @@ static void place_cows(uint8_t *ram, HmRegs *r, uint8_t map)
       r->c = m >= 0x27;
       if (m != 0x27) goto next;
       push16(ram, r, r->x);                              /* PHX */
-      uint16_t stall = status_bit(ram, r, 0xC0) ? 12 : r->x;
+      r->y = ANIMAL_STATUS;
+      uint8_t status = record8(ram, r, ANIMAL_STATUS);
+      uint16_t stall = hm_livestock_expanded(ram) ? (uint16_t)hm_cow_trough(ram, r->x, status)
+                       : (status & 0xC0) ? HM_BASE_COWS : r->x;
+      uint16_t px, py;
+      hm_animal_home(ram, true, stall, &px, &py);
       r->x = (uint16_t)(stall << 2);
       r->c = (stall >> 14) & 1;                          /* ASL; ASL */
       r->y = COW_X;
-      r->a = hm_bus_rd16(ram, COW_PLACES + r->x);
+      r->a = px;
       hm_wr16(ram, HM_TILE_IN_FRONT_X, r->a);
       r->x = (uint16_t)(r->x + 2);
       r->y = COW_Y;
-      r->a = hm_bus_rd16(ram, COW_PLACES + r->x);
+      r->a = py;
       hm_wr16(ram, HM_TILE_IN_FRONT_Y, r->a);
       r->x = pull16(ram, r);                             /* PLX */
     } else {
@@ -816,11 +1107,11 @@ static void place_cows(uint8_t *ram, HmRegs *r, uint8_t map)
     } else {
       goto next;
     }
-    start_script(ram, r, r->x, 0x18, script, ret);
-    clear_word_of_slot(ram, r, HM_COW_TIMERS);
+    start_script(ram, r, r->x, true, script, ret);
+    clear_word_of_slot(ram, r, true);
   next:
     r->x = (uint16_t)(pull16(ram, r) + 1);
-    r->c = r->x >= 12;
+    r->c = r->x >= hm_livestock_limit(ram);
   }
 }
 
@@ -925,7 +1216,7 @@ void hm_StartEnding(uint8_t *ram, HmRegs *r)
   r->a = 0x00B1;
   for (uint16_t i = 0; i < 4; i++)
     hm_bus_wr16(ram, ((uint32_t)r->db << 16 | HM_TEXT_NAME) + 2u * i, 0x00B1);
-  for (uint16_t cow = 0; cow != 12; cow++) {
+  for (uint16_t cow = 0; cow != hm_livestock_limit(ram); cow++) {
     hm_push8(ram, r, (uint8_t)(cow >> 8)); hm_push8(ram, r, (uint8_t)cow);   /* PHX */
     r->a = cow;
     call(ram, r, 0xF521, 0x83, hm_GetCowPointer);
@@ -965,4 +1256,19 @@ void hm_StartEnding(uint8_t *ram, HmRegs *r)
   hm_bus_wr16(ram, WRAM_LONG(HM_RANCH_DEVELOPMENT), r->a);
   r->c = r->a >= 0x0064;
   if (r->c) { r->a = 0x0064; hm_bus_wr16(ram, WRAM_LONG(HM_RANCH_DEVELOPMENT), 0x0064); }
+}
+unsigned hm_coop_incubator_row(unsigned y)
+{
+  return y / 16 <= HM_COOP_INCUBATOR_UPPER + 1 ? HM_COOP_INCUBATOR_UPPER : HM_COOP_INCUBATOR_LOWER;
+}
+
+unsigned hm_coop_incubators(const uint8_t *ram)
+{
+  unsigned occupied = 0;
+  for (unsigned n = 0; n < hm_chicken_slots(ram); n++) {
+    unsigned record = hm_chicken_record(n);
+    if ((ram[record] & (HEN_EXISTS | HEN_EGG)) == (HEN_EXISTS | HEN_EGG))
+      occupied |= 1u << hm_coop_incubator_row(hm_rd16(ram, record + CHICKEN_Y));
+  }
+  return occupied;
 }

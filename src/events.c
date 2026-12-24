@@ -56,11 +56,12 @@ void hm_SetEventSlotPointer(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x84887C);
   uint16_t offset = (uint16_t)(r->a << 6);
   hm_dp_w16(ram, r, SLOT_OFFSET, offset);
-  uint32_t address = (uint32_t)CC_SLOTS_BASE + offset;
+  uint32_t address = r->a >= HM_BASE_EVENT_SLOTS && r->a < hm_event_count(ram)
+                     ? hm_event_address(r->a) : (uint32_t)CC_SLOTS_BASE + offset;
   r->c = address > 0xFFFF;
   hm_dp_w16(ram, r, HM_EVENT_SLOT, (uint16_t)address);
-  *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = 0x7E;
-  r->a = (uint16_t)((address & 0xFF00) | 0x7E);  /* SEP #$20; LDA #$7E */
+  *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = (uint8_t)(0x7E + (address >> 16));
+  r->a = (uint16_t)((address & 0xFF00) | (0x7E + (address >> 16)));  /* SEP #$20; LDA #$7E */
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -211,7 +212,7 @@ void hm_StartScriptAtTileInFront(uint8_t *ram, HmRegs *r)
 void hm_ClearAllEventSlots(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x848000);
-  for (uint16_t x = 0; x != 0x31; x++) {
+  for (uint16_t x = 0; x != hm_event_count(ram); x++) {
     hm_push8(ram, r, (uint8_t)(x >> 8)); hm_push8(ram, r, (uint8_t)x);   /* PHX */
     r->a = x;                                                            /* TXA */
     hm_jsl(ram, r, RET_CLEAR_ALL, 0x84);
@@ -488,10 +489,47 @@ static int tile_ahead(HmRegs *r, uint16_t tile)
 static bool may_pass_e1(uint8_t *ram, HmRegs *r)
 {
   uint8_t self = slot8(ram, r, SLOT_NUMBER);
+  if (hm_livestock_expanded(ram) && self >= HM_BASE_EVENT_SLOTS) {
+    r->c = self < HM_EXTRA_HEN_SLOT;
+    return r->c;
+  }
   r->c = self >= CHICKEN_SLOT0;
   if (r->c) return false;
   r->c = self >= COW_SLOT0;
   return r->c;
+}
+
+static bool lumber_worker_direction(uint8_t *ram, HmRegs *r)
+{
+  static const struct { uint16_t x, y; uint8_t pause; } route[] = {
+    { HM_LUMBER_STACK_APPROACH_X, HM_LUMBER_STACK_APPROACH_Y, 36 },
+    { HM_LUMBER_STACK_APPROACH_X, HM_BARN_WORKER_PATH_Y, 0 },
+    { HM_BARN_WORKER_DOOR_X, HM_BARN_WORKER_PATH_Y, 0 },
+    { HM_BARN_WORKER_DOOR_X, HM_BARN_WORKER_DOOR_Y, 24 },
+    { HM_BARN_WORKER_DOOR_X, HM_BARN_WORKER_PATH_Y, 0 },
+    { HM_LUMBER_STACK_APPROACH_X, HM_BARN_WORKER_PATH_Y, 0 },
+  };
+  enum { STOPS = sizeof route / sizeof *route };
+  /* This worker wanders without map collision, leaving SLOT_STATE free for the next stop. */
+  unsigned stop = slot8(ram, r, SLOT_STATE) % STOPS;
+  int x = slot16(ram, r, SLOT_X), y = slot16(ram, r, SLOT_Y);
+  if (x == route[stop].x && y == route[stop].y) {
+    uint8_t pause = route[stop].pause;
+    stop = (stop + 1) % STOPS;
+    put8(ram, r, SLOT_STATE, (uint8_t)stop);
+    if (pause) {
+      put8(ram, r, SLOT_ANIM_ENTRY, 1);
+      stand_still(ram, r);
+      put8(ram, r, SLOT_STEP_DELAY, pause);
+      put8(ram, r, SLOT_STEP_TIMER, pause);
+      return false;
+    }
+  }
+  unsigned next = x < route[stop].x ? 2 : x > route[stop].x ? 3 : y < route[stop].y ? 0 : 1;
+  if (next != slot8(ram, r, SLOT_ANIM_ENTRY) || !(slot8(ram, r, SLOT_STEP_X) | slot8(ram, r, SLOT_STEP_Y)))
+    put8(ram, r, SLOT_STEPS_LEFT, 0);
+  put8(ram, r, SLOT_FORCED_DIR, (uint8_t)(1u << next));
+  return true;
 }
 
 void hm_WanderSlot(uint8_t *ram, HmRegs *r)
@@ -505,6 +543,11 @@ void hm_WanderSlot(uint8_t *ram, HmRegs *r)
   uint8_t delay = slot8(ram, r, SLOT_STEP_DELAY);
   r->c = delay >= timer;
   if (delay != timer) return;
+
+  if (ram[HM_MAP_ID] < 4 && hm_livestock_working(ram) &&
+      slot8(ram, r, SLOT_NUMBER) == 10 && slot16(ram, r, SLOT_HOME_X) == HM_LUMBER_STACK_APPROACH_X &&
+      slot16(ram, r, SLOT_HOME_Y) == HM_LUMBER_STACK_APPROACH_Y &&
+      !lumber_worker_direction(ram, r)) return;
 
   /* the direction to start, or -1 to go on, -2 to stand still */
   int dir;
@@ -566,6 +609,11 @@ void hm_WanderSlot(uint8_t *ram, HmRegs *r)
   /* looking ahead */
   int8_t dx = (int8_t)slot8(ram, r, SLOT_STEP_X);
   if (!dx && !slot8(ram, r, SLOT_STEP_Y)) return;
+  if (g_hm_helper_blocks && g_hm_helper_blocks(slot16(ram,r,SLOT_X),slot16(ram,r,SLOT_Y),
+                                               dx,(int8_t)slot8(ram,r,SLOT_STEP_Y))) {
+    stop_here(ram,r);
+    return;
+  }
   hm_dp_w16(ram, r, HM_COLLIDE_X, slot16(ram, r, SLOT_X));
   hm_dp_w16(ram, r, HM_COLLIDE_Y, slot16(ram, r, SLOT_Y));
   int8_t sx = (int8_t)slot8_ext(ram, r, SLOT_STEP_X);
@@ -637,6 +685,7 @@ static void object_call(uint8_t *ram, HmRegs *r, uint16_t ret, void (*fn)(uint8_
 }
 
 int g_hm_dog_direction, g_hm_horse_direction;
+bool (*g_hm_helper_blocks)(int x,int y,int dx,int dy);
 int g_hm_dog_whistle, g_hm_horse_whistle;
 
 /* In the widened crossroads a world pixel at an exit can span several
@@ -701,8 +750,9 @@ static void run_called_pet(uint8_t *ram,HmRegs *r,bool horse,int motion)
 void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x848286);
+  unsigned address = hm_dp_long(ram, r, HM_EVENT_SLOT, 0) & 0x1FFFF;
   if (g_hm_slot_picture)                         /* the native build's (hm_decomp.h) */
-    g_hm_slot_picture(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, 0) & 0x1FFFF);
+    g_hm_slot_picture(ram, address);
   uint8_t flags = slot8(ram, r, SLOT_FLAGS);
   r->a = (uint16_t)((r->a & 0xFF00) | (flags & 0x10));
   if (!(flags & 0x10)) {
@@ -710,7 +760,10 @@ void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
     bool horse=current==HM_HORSE_EVENT_SLOT;
     int motion=horse ? g_hm_horse_direction : current==HM_DOG_EVENT_SLOT ? g_hm_dog_direction : 0;
     if (motion) {
-      if (motion!=16) run_called_pet(ram,r,horse,motion);
+      if (motion==HM_PET_HOLD_LANE) {
+        /* Keep the normal roaming flags intact for after the visit. */
+        if (slot8(ram,r,SLOT_STEP_X) || slot8(ram,r,SLOT_STEP_Y)) stand_still(ram,r);
+      } else if (motion!=16) run_called_pet(ram,r,horse,motion);
       else if (horse) {
         if (slot8(ram,r,SLOT_STEP_X) || slot8(ram,r,SLOT_STEP_Y)) stand_still(ram,r);
         put8(ram,r,SLOT_FLAGS,slot8(ram,r,SLOT_FLAGS)&~0xa8);
@@ -729,6 +782,28 @@ void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
       }
     }
   }
+  if (ram[HM_MAP_ID] < 4 && address == hm_event_address(9)) {
+    uint8_t *slot = ram + address;
+    uint32_t script = hm_rom_usa(hm_rd24(slot, SLOT_SCRIPT));
+    if (script >= 0xB3931B && script <= 0xB39328) {
+      /* The saw loops here. Apply the pose on updates so saved work days get it too. */
+      if (ram[HM_FENCE_UPGRADE] == HM_FENCE_WORKING) {
+        hm_wr16(slot, SLOT_X, HM_FENCE_WORKER_X);
+        hm_wr16(slot, SLOT_Y, HM_FENCE_WORKER_Y);
+        hm_wr16(slot, SLOT_ANIMATION, hm_rd16(slot, SLOT_ANIMATION) & ~0x40);
+      } else if (g_hm_cottage_on && hm_rd16(slot,SLOT_X)==88 && hm_rd16(slot,SLOT_Y)==328) {
+        /* A post or a crop can close the detour beside the farmhouse.
+           In a narrow yard let the sawyer stand closer to his work so
+           the reserved guest walk stays open. Never move the obstacle. */
+        for (int row=19;row<=22;row++) {
+          unsigned tile=ram[HM_MAP_TILES+64*row+HM_COTTAGE_LANE-1];
+          if (tile==1 || tile==2 || tile==0xa8 || tile==0xff) continue;
+          hm_wr16(slot,SLOT_X,93);
+          break;
+        }
+      }
+    }
+  }
   static const struct { uint8_t field, dp; } to_object[5] = {
     { SLOT_OBJECT, HM_OBJ_NUMBER }, { SLOT_ANIMATION, HM_OBJ_FLIP }, { SLOT_X, HM_OBJ_X }, { SLOT_Y, HM_OBJ_Y },
     { SLOT_SPRITE, HM_OBJ_SPRITE } };
@@ -742,6 +817,7 @@ void hm_UpdateSlotSprite(uint8_t *ram, HmRegs *r)
   } else if (flags & 0x02) {
     r->a = (uint16_t)((r->a & 0xFF00) | 0x02);
     object_call(ram, r, RET_NEW_OBJECT, hm_CreateGameObject);
+    if (hm_livestock_expanded(ram) && hm_dp_r16(ram, r, HM_OBJ_RESULT) == 0xFFFF) return;
     r->a = hm_dp_r16(ram, r, HM_OBJ_NUMBER);
     r->y = SLOT_OBJECT;
     hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_OBJECT), r->a);
@@ -795,6 +871,20 @@ static void (*const EVENT_COMMANDS[90])(uint8_t *, HmRegs *) = {
   hm_Event_Cmd58_SetFarmTile, hm_Event_Cmd59_SwapTools,
 };
 
+/* Only the head carpenter's ordinary conversation offers the work. */
+static uint32_t livestock_carpenter_idle(uint8_t map, uint32_t script)
+{
+  if (map != 0x2B) return 0;
+  switch (hm_rom_usa(script)) {
+    case 0xB3EF03: return 0xB3EEFD;  /* first visit */
+    case 0xB3AD65: return 0xB3AD37;  /* clear */
+    case 0xB3CC25: return 0xB3CBF4;  /* rain */
+    case 0xB3E0A4: return 0xB3E08B;  /* hurricane */
+    case 0xB3E5FC: return 0xB3E5DE;  /* snow */
+    default: return 0;
+  }
+}
+
 void hm_EventInstructionInterpreter(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x848249);
@@ -805,6 +895,21 @@ void hm_EventInstructionInterpreter(uint8_t *ram, HmRegs *r)
   uint8_t bank = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SCRIPT_BANK));
   r->a = (uint16_t)((r->a & 0xFF00) | bank);
   *hm_dp(ram, r, HM_SCRIPT_BANK) = bank;
+  /* While the upgrade is available, only the cabin's deluxe dialogue runs. */
+  uint32_t idle = g_hm_livestock_offer ? livestock_carpenter_idle(*hm_dp(ram, r, HM_MAP_ID),
+                                                                 hm_dp_long(ram, r, HM_SCRIPT_POS, 0)) : 0;
+  if (idle) {
+    HmLivestockOffer offer = g_hm_livestock_offer();
+    if (offer != HM_LIVESTOCK_ORIGINAL) {
+      if (offer == HM_LIVESTOCK_HANDLED) {
+        idle = hm_rom_at(idle);
+        hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SCRIPT), (uint16_t)idle);
+        hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_SCRIPT_BANK), (uint8_t)(idle >> 16));
+      }
+      hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_FRAMES), 1);
+      return;
+    }
+  }
   uint8_t cmd = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_SCRIPT_POS, 0));   /* LDA #0; XBA; LDA [$C9] */
   r->a = (uint16_t)(cmd << 1);                                    /* REP #$20; ASL; TAX */
   r->c = 0;
@@ -854,6 +959,10 @@ void hm_RunEventSlots(uint8_t *ram, HmRegs *r)
     *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = 0x7E;
     r->x = 0;
     do {
+      if (r->x >= HM_BASE_EVENT_SLOTS) {
+        hm_dp_w16(ram, r, HM_EVENT_SLOT, (uint16_t)hm_event_address(r->x));
+        *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = 0x7F;
+      }
       hm_push8(ram, r, (uint8_t)(r->x >> 8));                   /* PHX */
       hm_push8(ram, r, (uint8_t)r->x);
       r->y = SLOT_IN_USE;
@@ -894,8 +1003,8 @@ void hm_RunEventSlots(uint8_t *ram, HmRegs *r)
       hm_dp_w16(ram, r, HM_EVENT_SLOT, r->a);
       uint8_t lo = hm_pull8(ram, r);                            /* PLX; INX */
       r->x = (uint16_t)((lo | hm_pull8(ram, r) << 8) + 1);
-      r->c = r->x >= 0x31;
-    } while (r->x != 0x31);
+      r->c = r->x >= hm_event_count(ram);
+    } while (r->x != hm_event_count(ram));
   }
   static const struct { uint32_t at; uint16_t keep; } clear[4] = {
     { WRAM_LONG(HM_FLAGS_5A), 0xFE2F }, { WRAM_LONG(HM_FLAGS_5C), 0xFBFF }, { WRAM_LONG(HM_FLAGS_5E), 0xFFBF }, { WRAM_LONG(HM_FLAGS_60), 0xFFEF } };

@@ -12,9 +12,11 @@
  * tile: broken fences, grass and crops turned back into plain soil. The new
  * year (end of winter) does the same with its own chances.
  */
+#include <string.h>
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
 /* WRAM (ram[] offsets) */
@@ -47,6 +49,183 @@ enum {
   TILE_GRASS_GROWN   = 0x79,
   TILE_NOT_FIELD     = 0xA0,
 };
+
+unsigned g_hm_expand_farm;
+
+/* A border cell borrows the original contour, including its corner tiles.
+ * The inserted north/south stretches repeat a straight run of the fence. */
+static int extension_border_source(unsigned level, unsigned x, unsigned y)
+{
+  unsigned extra_x = level * HM_FARM_EXTRA_X, extra_y = level * HM_FARM_EXTRA_Y;
+  if (x >= hm_farm_cols(level) - 2) {
+    x -= extra_x;
+    if (y >= HM_FARM_SOUTH) y -= extra_y;
+  } else if (y >= hm_farm_rows(level) - 4 || y < 3) {
+    if (y >= hm_farm_rows(level) - 4) y -= extra_y;
+    if (x >= HM_FARM_EAST) x = 53 + (x - HM_FARM_EAST) % 8;
+  } else if (x < 2) {
+    y -= extra_y;
+  } else {
+    return -1;
+  }
+  return y * 64 + x;
+}
+
+static unsigned terrain_variation(unsigned x, unsigned y)
+{
+  uint32_t v = x * 0x9E3779B9u ^ y * 0x85EBCA6Bu;
+  v = (v ^ (v >> 16)) * 0x7FEB352Du;
+  return (v ^ (v >> 15)) & 255;
+}
+
+static void place_extension_debris(uint8_t *terrain, unsigned level, unsigned x, unsigned y, uint8_t type)
+{
+  for (unsigned dy = 0; dy < 2; dy++)
+    for (unsigned dx = 0; dx < 2; dx++)
+      terrain[hm_farm_extension_index(level, x + dx, y + dy)] = type + 2 * dy + dx;
+}
+
+static void init_farm_extension(uint8_t *ram, unsigned level)
+{
+  unsigned ready = level == 2 ? HM_FARM_EXTENSION_WIDE_READY : HM_FARM_EXTENSION_READY;
+  if (ram[ready]) return;
+  uint32_t original = hm_bus_rd16(ram, MAP_POINTER_TABLE) |
+                      (uint32_t)hm_bus_rd8(ram, MAP_POINTER_TABLE + 2) << 16;
+  uint8_t *terrain = ram + hm_farm_saved_offset(level);
+  for (unsigned y = 0; y < hm_farm_rows(level); y++) {
+    for (unsigned x = y < HM_FARM_SOUTH ? HM_FARM_EAST : 0; x < hm_farm_cols(level); x++) {
+      int cell = hm_farm_extension_index(level, x, y);
+      int border = extension_border_source(level, x, y);
+      unsigned variation = terrain_variation(x, y);
+      terrain[cell] = border >= 0 ? hm_bus_rd8(ram, original + border) :
+                      variation < 40 ? 3 : variation < 56 ? 4 : 1;
+    }
+  }
+  /* Place whole 2x2 stumps and boulders with enough gaps to walk around them. */
+  for (unsigned y = 4; y < HM_FARM_SOUTH; y += 5) {
+    unsigned x = HM_FARM_EAST + terrain_variation(1, y) % 4;
+    uint8_t type = (y % 3 == 0) ? 13 : 9;
+    place_extension_debris(terrain, level, x, y, type);
+  }
+  for (unsigned x = 4; x < hm_farm_cols(1) - 3; x += 6) {
+    unsigned y = HM_FARM_SOUTH + terrain_variation(x, 1) % 3;
+    uint8_t type = (x % 4 == 0) ? 9 : 13;
+    place_extension_debris(terrain, level, x, y, type);
+  }
+  if (level == 2) {
+    for (unsigned y = 6; y < hm_farm_rows(1) - 5; y += 6) {
+      unsigned x = hm_farm_cols(1) - 2 + terrain_variation(2, y) % 4;
+      place_extension_debris(terrain, level, x, y, y % 4 ? 9 : 13);
+    }
+    for (unsigned x = 6; x < hm_farm_cols(level) - 3; x += 6) {
+      unsigned y = hm_farm_rows(1) - 4 + terrain_variation(x, 2) % 3;
+      place_extension_debris(terrain, level, x, y, x % 4 ? 13 : 9);
+    }
+  }
+  ram[ready] = 1;
+}
+
+unsigned hm_prepare_farm_extension(uint8_t *ram)
+{
+  unsigned level = g_hm_expand_farm;
+  if (!level) return 0;
+  unsigned last = ram[HM_FARM_EXTENSION_LAST];
+  if (!last && ram[HM_FARM_EXTENSION_READY]) last = 1;   /* older diaries and states */
+  init_farm_extension(ram, level);
+  if (last && last <= 2 && last != level) {
+    uint8_t *to = ram + hm_farm_saved_offset(level);
+    const uint8_t *from = ram + hm_farm_saved_offset(last);
+    /* The old boundary becomes ground in the larger layout. Only copy
+     * tiles that were playable in both layouts. */
+    for (unsigned y = 3; y < hm_farm_rows(1) - 4; y++) {
+      for (unsigned x = y < HM_FARM_SOUTH ? HM_FARM_EAST : 2; x < hm_farm_cols(1) - 2; x++) {
+        to[hm_farm_extension_index(level, x, y)] = from[hm_farm_extension_index(last, x, y)];
+      }
+    }
+  }
+  ram[HM_FARM_EXTENSION_LAST] = (uint8_t)level;
+  return level;
+}
+
+void hm_farm_extension_build_picture(uint8_t *ram)
+{
+  unsigned level = hm_farm_extension_active(ram);
+  if (!level) return;
+  const uint8_t *picture = ram + 0x2000;
+  for (unsigned y = 0; y < hm_farm_rows(level); y++) {
+    for (unsigned x = y < HM_FARM_SOUTH ? HM_FARM_EAST : 0; x < hm_farm_cols(level); x++) {
+      int cell = hm_farm_extension_index(level, x, y);
+      int source = extension_border_source(level, x, y);
+      if (source < 0) {
+        /* Sample complete ground tiles and the two original debris sprites,
+         * from the freshly unpacked seasonal picture. */
+        static const uint16_t ground[] = { 35 * 64 + 55, 40 * 64 + 56, 59 * 64 + 60 };
+        unsigned type = ram[hm_farm_live_offset(level) + cell];
+        if (type >= 9 && type <= 16) {
+          unsigned part = (type - 9) % 4;
+          source = 4 * 64 + (type < 13 ? 10 : 30) + part / 2 * 64 + part % 2;
+        } else {
+          source = ground[terrain_variation(x, y) % 3];
+        }
+      }
+      unsigned from = (source / 64) * 512 + (source % 64) * 4;
+      uint8_t *to = ram + HM_FARM_EXTENSION_PICTURE + cell * 8;
+      memcpy(to, picture + from, 4);
+      memcpy(to + 4, picture + from + 256, 4);
+    }
+  }
+}
+
+static unsigned saved_extension_level(const uint8_t *ram)
+{
+  unsigned level = g_hm_expand_farm;
+  return level && ram[level == 2 ? HM_FARM_EXTENSION_WIDE_READY : HM_FARM_EXTENSION_READY] ? level : 0;
+}
+
+static uint8_t *field_tile(uint8_t *ram, unsigned x, unsigned y, uint16_t original_index)
+{
+  unsigned level = saved_extension_level(ram);
+  int cell = hm_farm_extension_index(level, x / 16, y / 16);
+  return ram + (cell >= 0 ? hm_farm_saved_offset(level) + cell : HM_FARM_MAP + original_index);
+}
+
+static void save_live_extension(uint8_t *ram)
+{
+  unsigned level = hm_farm_extension_active(ram);
+  if (level)
+    memcpy(ram + hm_farm_saved_offset(level), ram + hm_farm_live_offset(level), hm_farm_extension_size(level));
+}
+
+void hm_reload_farm(uint8_t *ram, uint16_t x, uint16_t y)
+{
+  memcpy(ram + HM_FARM_TILES, ram + HM_MAP_TILES, 0x1000);
+  save_live_extension(ram);
+  ram[HM_TRANSITION_MAP] = ram[HM_MAP_ID];
+  hm_wr16(ram, HM_TRANSITION_X, x);
+  hm_wr16(ram, HM_TRANSITION_Y, y);
+  hm_wr16(ram, HM_WEATHER_FLAGS, hm_rd16(ram, HM_WEATHER_FLAGS) | 0x4000);
+}
+
+void hm_farm_extension_check_reload(uint8_t *ram)
+{
+  unsigned map = ram[HM_MAP_ID];
+  unsigned active = hm_farm_extension_active(ram);
+  if (map >= 4 || g_hm_expand_farm == active ||
+      !hm_diary_loaded(ram) || hm_farm_morning_busy(ram) ||
+      (hm_rd16(ram, HM_GAME_STATE) & 2) || hm_rd16(ram, HM_PLAYER_ACTION) > 2 ||
+      (hm_rd16(ram, HM_WEATHER_FLAGS) & 0x4000))
+    return;
+  unsigned story = hm_rd16(ram, HM_FLAGS_60);
+  if ((story & 0x0140) == 0x0040 || (story & 0x0008)) return;
+
+  uint16_t x = hm_rd16(ram, HM_PLAYER_X), y = hm_rd16(ram, HM_PLAYER_Y);
+  if (g_hm_expand_farm < active && (x >= (hm_farm_cols(g_hm_expand_farm) - 2) * 16 ||
+                                   y >= (hm_farm_rows(g_hm_expand_farm) - 4) * 16)) {
+    x = 136;
+    y = 416;
+  }
+  hm_reload_farm(ram, x, y);
+}
 
 static void push16(uint8_t *ram, HmRegs *r, uint16_t v)
 {
@@ -110,8 +289,8 @@ static void tile_end(uint8_t *ram, HmRegs *r)
   r->y = pull16(ram, r);
 }
 #define FOR_EACH_FARM_TILE(x, y) \
-  for (uint16_t y = 0; y != 0x400; y = (uint16_t)(y + 16)) \
-    for (uint16_t x = 0; x != 0x400; x = (uint16_t)(x + 16))
+  for (uint16_t y = 0, height = hm_farm_rows(saved_extension_level(ram)) * 16; y < height; y += 16) \
+    for (uint16_t x = 0, width = hm_farm_cols(saved_extension_level(ram)) * 16; x < width; x += 16)
 
 /* ─────────────────────────────────────────────────────────────────────────
  * LoadDamageProbabilities ($82:8270, JSR, RTS). A = weather row; returns
@@ -179,6 +358,17 @@ static bool roll_zero(uint8_t *ram, HmRegs *r, uint16_t chance, uint16_t ret)
   return (uint8_t)r->a == 0;
 }
 
+static bool reinforcement_fails(uint8_t *ram, HmRegs *r)
+{
+  /* One in five of the damage rolls that would break a wooden fence. */
+  do {
+    hm_jsl(ram, r, RET_ROLL_FENCE, 0x83);
+    hm_GetRNG(ram, r);
+    hm_rtl(ram, r);
+  } while (r->a == 255);
+  return r->a % 5 == 0;
+}
+
 void hm_ClimateFarmDamageCheck(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82A713);
@@ -190,12 +380,15 @@ void hm_ClimateFarmDamageCheck(uint8_t *ram, HmRegs *r)
 
   FOR_EACH_FARM_TILE(x, y) {
       uint16_t index = tile_begin(ram, r, x, y, RET_GET_TILE_INDEX);
-      uint8_t *tile = &ram[HM_FARM_MAP + index];
+      uint8_t *tile = field_tile(ram, x, y, index);
       uint8_t t = *tile;
       /* What the 16-bit compare sees: the tile with the index's high byte. */
       uint16_t a16 = (uint16_t)((index & 0xFF00) | t);
 
-      if (t >= TILE_NOT_FIELD) {
+      if (t == HM_REINFORCED_FENCE_TILE) {
+        if (fence_chance && roll_zero(ram, r, fence_chance, RET_ROLL_FENCE) && reinforcement_fails(ram, r))
+          *tile = TILE_BROKEN_FENCE;
+      } else if (t >= TILE_NOT_FIELD) {
         /* not part of the field */
       } else if (t == TILE_FENCE) {
         if (fence_chance && roll_zero(ram, r, fence_chance, RET_ROLL_FENCE))
@@ -279,7 +472,7 @@ void hm_MonthlyFarmTilesCheck(uint8_t *ram, HmRegs *r)
     return;
   ram[HM_MAP_WIDTH] = 4;
   FOR_EACH_FARM_TILE(x, y) {
-    uint8_t *tile = &ram[HM_FARM_MAP + tile_begin(ram, r, x, y, RET_MONTHLY_TILE)];
+    uint8_t *tile = field_tile(ram, x, y, tile_begin(ram, r, x, y, RET_MONTHLY_TILE));
     if (*tile != 0 && *tile < TILE_NOT_FIELD) {
       if (*tile >= TILE_GRASS_FIRST) *tile = TILE_WINTER_GRASS;
       else if (*tile >= TILE_GRASS_SOWN) *tile = TILE_TILLED_A;
@@ -328,12 +521,13 @@ static bool is_grown_watered(uint8_t t)
 void hm_NightlyFarmTilesCheck(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82A811);
+  if (hm_diary_loaded(ram)) hm_prepare_farm_extension(ram);
   const uint8_t season = ram[HM_SEASON], day = ram[HM_DAY];
   ram[HM_MAP_WIDTH] = 4;
 
   FOR_EACH_FARM_TILE(x, y) {
     uint16_t index = tile_begin(ram, r, x, y, RET_NIGHTLY_TILE);
-    uint8_t *tile = &ram[HM_FARM_MAP + index];
+    uint8_t *tile = field_tile(ram, x, y, index);
     uint8_t t = *tile;
     enum { NOTHING, RAIN_WATERS, DRIES_UNLESS_RAIN, GROWS } what = NOTHING;
 
@@ -417,8 +611,9 @@ void hm_CalculateFarmDevelopment(uint8_t *ram, HmRegs *r)
   ram[HM_MAP_WIDTH] = 4;
   uint16_t score = 0;
   FOR_EACH_FARM_TILE(x, y) {
-    uint8_t t = ram[HM_FARM_MAP + tile_begin(ram, r, x, y, RET_DEVELOPMENT_TILE)];
-    if (t < TILE_NOT_FIELD && (t == TILE_FENCE || t == TILE_BROKEN_FENCE || t >= TILE_GRASS_SOWN))
+    uint8_t t = *field_tile(ram, x, y, tile_begin(ram, r, x, y, RET_DEVELOPMENT_TILE));
+    if (t == HM_REINFORCED_FENCE_TILE ||
+        (t < TILE_NOT_FIELD && (t == TILE_FENCE || t == TILE_BROKEN_FENCE || t >= TILE_GRASS_SOWN)))
       score++;
     tile_end(ram, r);
   }
@@ -443,7 +638,7 @@ void hm_CowEatsGrass(uint8_t *ram, HmRegs *r)
   ram[HM_MAP_WIDTH] = 4;
   hm_wr16(ram, HM_GROWN_GRASS_N, 0);
   FOR_EACH_FARM_TILE(x, y) {
-    uint8_t *tile = &ram[HM_FARM_MAP + tile_begin(ram, r, x, y, RET_GRAZE_TILE)];
+    uint8_t *tile = field_tile(ram, x, y, tile_begin(ram, r, x, y, RET_GRAZE_TILE));
     bool found = *tile >= 0x76 && *tile <= TILE_GRASS_GROWN;
     if (found) {
       *tile = TILE_WINTER_GRASS;
@@ -487,6 +682,7 @@ static void copy_to_farm_map(uint8_t *ram, HmRegs *r)
 void hm_CopyCurrentMapToFarmMap(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82A682);
+  save_live_extension(ram);
   hm_dp_w16(ram, r, MAP_SOURCE, HM_MAP_TILES);
   *hm_dp(ram, r, MAP_SOURCE_BANK) = 0x80;
   r->a = 0x0980;
@@ -519,6 +715,10 @@ void hm_LoadMap(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82A5FB);
   uint8_t map = *hm_dp(ram, r, HM_MAP_ID);
+  unsigned level = map < 4 && hm_diary_loaded(ram) ? hm_prepare_farm_extension(ram) : 0;
+  ram[HM_FARM_EXTENSION_ACTIVE] = (uint8_t)level;
+  if (level)
+    memcpy(ram + hm_farm_live_offset(level), ram + hm_farm_saved_offset(level), hm_farm_extension_size(level));
   r->a = map;                                         /* LDA #0; XBA; LDA */
   r->c = map >= 4;
   uint16_t index;

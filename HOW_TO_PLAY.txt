@@ -1,95 +1,218 @@
-Harvest Moon (SNES) - native build, v2.3.2
-===============================================
+HARVEST MOON · NATIVE EDITION
+English   •   Español   •   Português do Brasil
 
-The game runs on its code rewritten in C. No ROM and nothing taken from
-it is included: you need your own legal copy of Harvest Moon (USA or
-Europe) or Bokujou Monogatari (Japan). The first time, the program asks
-for it (.sfc or .smc), checks it and remembers it. To play another one:
-the globe button at the top right of either title menu.
+ENGLISH
+------------
 
-WINDOWS 10/11
-    Open HarvestMoonNative.exe. If Windows says "Windows protected your
-    PC" (the program is not signed with a paid certificate): More info >
-    Run anyway.
+1. Start the game
+   Supply your own Harvest Moon ROM (USA, Europe or Germany) or Bokujou
+   Monogatari (Japan). The download contains no ROM. Extract the desktop
+   package with its assets folder before you launch it.
 
-MAC (Apple Silicon or Intel, macOS 11+)
-    Double-click "Harvest Moon.command". If macOS says it is from an
-    unidentified developer: right-click it > Open > Open (or, in
-    Terminal: xattr -dr com.apple.quarantine on this folder).
+   Windows   Open HarvestMoonNative.exe.
+   macOS     Open Harvest Moon.command on Intel or Apple Silicon.
+   Linux     Run ./HarvestMoonNative from the extracted directory.
+             If needed, run chmod +x HarvestMoonNative first.
+   Android   Install the APK on your phone, tablet or TV. On AYN Thor, start
+             on the upper screen to use the lower screen for the journal.
+             One APK supports ARMv7 (armeabi-v7a), ARM64 and x86_64.
 
-ANDROID (phones, tablets, the AYN Thor)
-    Open the .apk on the device to install it. If Android says it cannot
-    install unknown apps from this source: Settings > allow it, then
-    Install (and Install anyway if Play Protect asks). Choose your ROM with
-    Android's file picker. On the AYN Thor launch the app on the top
-    screen: the pause menu stays on the lower one while you play.
+   Check the package against SHA256SUMS.txt on the project's release page.
+   Before replacing or uninstalling an Android app, use Options > Back up
+   diaries and keep the .srm outside the app folder. Quick states are separate.
 
-LINUX
-    ./HarvestMoonNative  (or ./HarvestMoonNative /path/to/your/rom.sfc)
+2. Find your ROM
+   Put the .smc or .sfc beside the executable. Android checks for .smc in /sdcard/
+   and /sdcard/Download/ when accessible. The file name can be anything.
+   Check the region flag and choose Yes. If the list is empty or your ROM
+   is elsewhere, choose Browse Files. The globe lets you change the ROM or
+   the interface language later. The game dialogue follows the ROM.
 
-Everything starts OFF: the game is the console's. Turn on what you like
-in the launcher (Esc): Improvements (widescreen, the Harvest Moon 64-style
-pause menu, the crop bag, your wife's help, fast text, longer days...),
-Cheats and Options.
+3. Choose your diary
+   Original Mode keeps the classic rules. Enhanced Mode includes the crop
+   bag, 25% more endurance and six real minutes from 6 am to 6 pm.
+   Pick Custom to choose features individually. During play, open the menu
+   with Esc or L3, then Improvements. Each diary remembers its improvements,
+   ongoing cheats and tool order. Save in the diary at home before leaving.
 
-MODS: put each mod (a folder with .ips or .bps patches and a mod.ini) in
-the mods folder, then turn it on in the launcher's Mods page. How to make
-one: mods/MODS.md.
+4. Move and interact
+   Arrows move. The default keyboard keys X, Z, S, A correspond to the
+   game's A, B, X, Y. Press X to interact, hold Z to run, press S to swap
+   tools and A to use the current tool. Enter is Start and Right Shift is
+   Select. Hold Tab to speed up. F11 toggles full screen.
 
-Keys: arrows, X = A, Z = B, S = X, A = Y, C = L, V = R, Enter = Start,
-Right Shift = Select. Esc launcher, M pause menu, Tab fast forward,
-F11 full screen, F1-F10 load a state, Shift+F1-F10 save one.
-A gamepad works too. Everything can be changed in Controls.
+   Press M or R3 for the journal. Switch tabs with C/V or the shoulders.
+   Inventory shows tools and storage. Select a cow or chicken in Animals
+   to check its care. Use Hearts for relationships and Farm for your stock.
+   On touchscreens, tap the player portrait. Tap an item to inspect it,
+   then again to select it. Drag between compatible slots.
+   With the crop bag enabled, Q stores or takes an item. Hold Q at the
+   shipping bin to ship the selected stack.
 
-The source, and scripts to build it yourself:
+   PlayStation Cross or Xbox A confirms. Circle or B goes back. Use
+   Controls > Gamepad to restore defaults, remap or change button icons.
+   Android TV without a gamepad uses the remote. OK performs a single
+   action or opens a list. Hold OK for half a second for shortcuts.
+   Back cancels. Connecting a gamepad hides the remote prompts.
+
+5. More on the farm
+   Enable Farm helper at the start for a guest house at the north end
+   and a visit from Milo on Spring 10. Enable it later and both arrive
+   the next morning. Step outside your farmhouse to meet him.
+   Use the book on his table for the weekly schedule. Talk to
+   him to confirm changes for today. At the expanded shed, the upper-right
+   guide explains the hay bag once you own it. Fill it at a feed dispenser.
+   It carries 12 portions. Face an empty trough before throwing.
+
+   F1–F10 load quick states. Shift + F1–F10 save them. A quick state restores
+   the moment and settings it captured. Use the matching ROM. Keep your
+   .srm, .bag if present, and .st1 to .st10 files when moving computers.
+   For community patches, see mods/MODS.md. Read GUIDE.md for technical notes.
+
+ESPAÑOL
+------------
+
+1. Inicia el juego
+   Necesitas tu propia ROM de Harvest Moon (EE. UU., Europa o Alemania) o
+   Bokujou Monogatari (Japón). La descarga no incluye ROM. En el ordenador,
+   extrae el paquete completo con la carpeta assets.
+
+   Windows   Abre HarvestMoonNative.exe.
+   macOS     Abre Harvest Moon.command en Intel o Apple Silicon.
+   Linux     Ejecuta ./HarvestMoonNative en la carpeta extraída.
+             Si hace falta, ejecuta primero chmod +x HarvestMoonNative.
+   Android   Instala el APK en el móvil, tableta o TV. En AYN Thor, abre el
+             juego arriba para usar el menú de inventario abajo.
+             El APK admite ARMv7 (armeabi-v7a), ARM64 y x86_64.
+
+   Compara el archivo con SHA256SUMS.txt de la página de descargas.
+   Antes de reemplazar o desinstalar la aplicación en Android, usa Opciones
+   > Exportar diarios y guarda el .srm fuera de la carpeta de la aplicación.
+   Los estados rápidos se guardan por separado.
+
+2. Elige tu ROM
+   Pon el archivo .smc o .sfc junto al ejecutable. Android busca archivos .smc
+   en /sdcard/ y /sdcard/Download/ si tiene acceso. El nombre es libre.
+   Comprueba la bandera y elige Sí. Si no aparece, usa el explorador de
+   archivos. El globo permite cambiar la ROM y el idioma de la interfaz.
+   Los diálogos del juego dependen de la ROM.
+
+3. Crea tu diario
+   El modo original conserva las reglas clásicas. El mejorado incluye la
+   bolsa de cosecha, un 25 % más de resistencia y seis minutos reales
+   de las 6 a las 18 h. Elige Personalizado para ajustar cada opción.
+   Durante la partida, pulsa Esc o L3 y entra en Mejoras. Cada diario
+   conserva sus mejoras, los trucos continuos y el orden de herramientas.
+   Guarda en el diario de casa antes de salir.
+
+4. Muévete e interactúa
+   Usa las flechas para moverte. X, Z, S y A del teclado equivalen a
+   A, B, X e Y del juego. Pulsa X para interactuar, mantén Z para correr,
+   S para cambiar de herramienta y A para usarla. Intro equivale a Start
+   y Mayús derecha a Select. Mantén Tab para acelerar. F11 cambia la
+   pantalla completa.
+
+   M o R3 abre el inventario. Cambia de pestaña con C/V o los botones
+   superiores del mando. En Animales, elige una vaca o gallina para ver
+   sus cuidados. Corazones muestra los vínculos y Granja las reservas.
+   En pantalla táctil, toca el retrato. Toca un objeto para examinarlo,
+   otra vez para seleccionarlo o arrástralo a un espacio compatible.
+   Con la bolsa de cosecha, pulsa Q para guardar o sacar un objeto.
+   Mantén Q junto a la caja de envíos para vender la pila seleccionada.
+
+   La cruz de PlayStation o A de Xbox confirma. Círculo o B vuelve atrás.
+   En Controles puedes restaurar los botones, reasignarlos y cambiar los
+   iconos. En Android TV sin mando de juego, pulsa OK en el mando de la
+   tele para ejecutar la única acción o elegir de la lista. Mantén OK
+   medio segundo para ver atajos. Atrás cancela. Los avisos se ocultan
+   cuando conectas un mando de juego.
+
+5. En la granja
+   Si activas al ayudante al crear el diario, la casa ya está al norte
+   y Milo llega el 10 de primavera. Si lo activas después, ambos llegan
+   a la mañana siguiente. Sal de casa para conocerlo.
+   Usa la agenda de su mesa para programar la semana.
+   Habla con él para confirmar cambios para hoy. Al comprar la bolsa de
+   heno, consulta la guía arriba a la derecha del cobertizo ampliado.
+   Llénala en el dispensador. Lleva 12 raciones. Mira hacia un comedero
+   vacío antes de lanzar el heno.
+
+   F1–F10 cargan estados rápidos. Mayús + F1–F10 los guardan. Usa la misma
+   ROM. El estado recupera el momento y los ajustes guardados. Al cambiar
+   de equipo, conserva el .srm, el .bag si existe y los .st1 a .st10.
+   Para parches consulta mods/MODS.es.md. La guía técnica es GUIDE.es.md.
+
+PORTUGUÊS DO BRASIL
+------------
+
+1. Abra o jogo
+   Use sua própria ROM de Harvest Moon (EUA, Europa ou Alemanha) ou
+   Bokujou Monogatari (Japão). O pacote não inclui ROM. No computador,
+   extraia tudo, inclusive a pasta assets, antes de abrir o jogo.
+
+   Windows   Abra HarvestMoonNative.exe.
+   macOS     Abra Harvest Moon.command em Intel ou Apple Silicon.
+   Linux     Execute ./HarvestMoonNative na pasta extraída.
+             Se necessário, rode chmod +x HarvestMoonNative antes.
+   Android   Instale o APK no celular, tablet ou TV. No AYN Thor, abra na
+             tela de cima para consultar o inventário na tela de baixo.
+             O APK suporta ARMv7 (armeabi-v7a), ARM64 e x86_64.
+
+   Confira o arquivo com o SHA256SUMS.txt da página de lançamento.
+   Antes de substituir ou desinstalar o aplicativo no Android, abra
+   Opções > Fazer backup dos diários e guarde o .srm fora da pasta do
+   aplicativo. Os estados rápidos são arquivos separados.
+
+2. Escolha a ROM
+   Coloque o arquivo .smc ou .sfc ao lado do executável. No Android, o jogo
+   procura .smc em /sdcard/ e /sdcard/Download/ quando tem acesso.
+   O nome do arquivo é livre. Confira a bandeira e confirme em Sim.
+   Se a lista estiver vazia, use Procurar arquivos. Pelo globo, você pode
+   trocar a ROM e o idioma da interface. Os diálogos do jogo seguem a ROM.
+
+3. Comece um diário
+   O Modo Original mantém as regras clássicas. O Modo Aprimorado inclui
+   a sacola de colheita, 25% a mais de resistência e seis minutos reais
+   entre 6h e 18h. Escolha Personalizado para ajustar cada melhoria.
+   Durante a partida, abra o menu com Esc ou L3 e entre em Melhorias.
+   Cada diário guarda suas melhorias, trapaças contínuas e a ordem das
+   ferramentas. Salve no diário de casa antes de sair.
+
+4. Ande e interaja
+   Use as setas para andar. As teclas X, Z, S e A correspondem aos botões
+   A, B, X e Y do jogo. Aperte X para interagir, segure Z para correr,
+   use S para trocar de ferramenta e A para usá-la. Enter é Start e Shift
+   direito é Select. Segure Tab para acelerar. F11 alterna a tela cheia.
+
+   Abra o inventário com M ou R3. Alterne as abas com C/V ou os botões de
+   ombro do controle. Em Animais, selecione uma vaca ou galinha para ver
+   os cuidados do dia. Corações mostra os vínculos e Fazenda, os estoques.
+   No celular, toque no retrato do jogador. Toque uma vez para examinar
+   um item e de novo para selecioná-lo. Arraste para um espaço compatível.
+   Com a sacola de colheita, use Q para guardar ou retirar um item.
+   Segure Q junto à caixa de envio para vender a pilha selecionada.
+
+   No PlayStation, confirme com Cruz e volte com Círculo. No Xbox, use A
+   e B. Em Controles, você pode restaurar os botões, mudar o mapeamento
+   e escolher os ícones. Na Android TV sem gamepad, use as setas e o OK.
+   Com uma ação disponível, OK executa a ação. Com várias, abre uma lista.
+   Segure OK por meio segundo para abrir os atalhos. Voltar cancela.
+   Ao conectar um gamepad, os avisos do controle da TV somem.
+
+5. Na fazenda
+   Com o ajudante ativo ao criar o diário, a casa dos fundos já fica no
+   alto da fazenda. Milo chega no dia 10 da primeira primavera. Se ativar
+   depois, a casa e Milo aparecem na manhã seguinte. Saia para conhecê-lo.
+   Planeje a semana na agenda sobre a mesa dele.
+   Para mudar o trabalho de hoje, fale com ele e confirme a alteração.
+   Após comprar a sacola de feno, consulte o guia no canto superior direito
+   do galpão ampliado. Encha a sacola no depósito. Ela leva 12 porções.
+   Vire para um cocho vazio antes de arremessar o feno.
+
+   F1–F10 carregam estados rápidos. Shift + F1–F10 gravam. Use a mesma ROM.
+   O estado recupera o momento e as opções da partida na hora da gravação.
+   Ao mudar de computador, leve o .srm, o .bag se houver e os .st1 a .st10.
+   Consulte GUIDE.pt-BR.md para entender o jogo por dentro e mods/MODS.md
+   para instalar modificações da comunidade.
+
 https://github.com/VoidPassenger/HarvestMoonNativeEdition
-Found a problem? Please report it in the repository's Issues.
-
-----------------------------------------------------------------------
-
-Harvest Moon (SNES) - version nativa, v2.3.2
-
-El juego corre sobre su codigo reescrito en C. No incluye la ROM ni nada
-sacado de ella: necesitas tu propia copia legal de Harvest Moon (USA o
-Europa) o de Bokujou Monogatari (Japon). La primera vez el programa te la
-pide (.sfc o .smc), la revisa y la recuerda. Para jugar otra: usa el botón del globo arriba a la derecha
-en las pantallas de título.
-
-WINDOWS 10/11
-    Abre HarvestMoonNative.exe. Si Windows dice "Windows protegio tu PC"
-    (el programa no esta firmado con un certificado de pago): Mas
-    informacion > Ejecutar de todas formas.
-
-MAC (Apple Silicon o Intel, macOS 11+)
-    Doble clic en "Harvest Moon.command". Si macOS dice que es de un
-    desarrollador no identificado: clic derecho > Abrir > Abrir (o, en
-    Terminal: xattr -dr com.apple.quarantine sobre esta carpeta).
-
-ANDROID (telefonos, tablets, la AYN Thor)
-    Abre el .apk en el equipo para instalarlo. Si Android dice que no
-    puede instalar apps desconocidas de esta fuente: Ajustes > permitirlo,
-    luego Instalar (e Instalar de todas formas si Play Protect pregunta). Elige tu ROM con el
-    selector de archivos de Android. En la AYN Thor abre la app en la
-    pantalla de arriba: el menu de pausa se queda en la de abajo.
-
-LINUX
-    ./HarvestMoonNative  (o ./HarvestMoonNative /ruta/a/tu/rom.sfc)
-
-Todo viene APAGADO: el juego es el de la consola. Activa lo que quieras
-en el launcher (Esc): Mejoras (pantalla ancha, menu de pausa estilo
-Harvest Moon 64, mochila de cosechas, la ayuda de tu esposa, texto
-rapido, dias mas largos...), Trucos y Opciones. El idioma se cambia en
-Options > Language.
-
-MODS: pon cada mod (una carpeta con parches .ips o .bps y un mod.ini) en
-la carpeta mods y activalo en la pagina Mods del launcher. Como hacer
-uno: mods/MODS.es.md.
-
-Teclas: flechas, X = A, Z = B, S = X, A = Y, C = L, V = R, Enter = Start,
-Shift derecho = Select. Esc launcher, M menu de pausa, Tab avance rapido,
-F11 pantalla completa, F1-F10 cargar un estado, Shift+F1-F10 guardarlo.
-Tambien funciona un mando. Todo se puede cambiar en Controles.
-
-El codigo, y los scripts para compilarlo tu:
-https://github.com/VoidPassenger/HarvestMoonNativeEdition
-¿Encontraste un problema? Repórtalo en los Issues del repositorio.

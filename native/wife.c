@@ -183,6 +183,7 @@ static bool walkable(int x, int y)
 {
   if (x < 1 || y < 1 || x >= map_w() - 1 || y >= 63) return false;
   uint8_t t = here(x, y);
+  if (on_farm() && t == HM_REINFORCED_FENCE_TILE) t = HM_WOOD_FENCE_TILE;
   if (t >= 0xC0 && t <= 0xCF) return false;              /* never through the doors */
   return !(hm_bus_rd8(g_ram, props() + 4u * t + 2) & 0x1F);   /* as the player: seeds yes, grown plants no */
 }
@@ -192,7 +193,7 @@ static bool fence(int x, int y)
 {
   if (x < 1 || y < 1 || x >= map_w() - 1 || y >= 63) return false;
   uint8_t t = here(x, y);
-  return t == 0x05 || t == 0xA6;
+  return t == HM_WOOD_FENCE_TILE || t == HM_REINFORCED_FENCE_TILE || t == 0xA6;
 }
 static int count_dry(void)
 {
@@ -270,11 +271,11 @@ static void water_now(uint8_t *ram, const HmRegs *regs, int x, int y)
 static int next_trough(void)
 {
   if (W.cow_done >= W.cow_quota || rd16(HM_STORED_GRASS) <= 0) return -1;
-  int bits = rd16(HM_COW_TROUGHS) | mods_hand_fed();   /* fed by hand: fed (mods.c) */
-  for (int i = 0; i < 12; i++) {
-    const uint8_t *c = &g_ram[HM_COW_DATA + 16 * i];
+  uint32_t bits = hm_feed_bits(g_ram, true) | mods_hand_fed();   /* fed by hand: fed (mods.c) */
+  for (int i = 0; i < (int)hm_livestock_limit(g_ram); i++) {
+    const uint8_t *c = &g_ram[hm_cow_record((unsigned)i)];
     if (!(c[0] & 0x08) || c[2] != 0x27) continue;
-    int n = (c[0] & 0x40) ? 12 : i;
+    unsigned n = hm_cow_trough(g_ram, (unsigned)i, c[0]);
     if (!(bits & (1 << n))) return n;
   }
   return -1;
@@ -282,56 +283,52 @@ static int next_trough(void)
 static int next_box(void)
 {
   if (W.hen_done >= W.hen_quota || g_ram[HM_FEED_CHICKS_N] == 0) return -1;
-  int bits = rd16(HM_CHICKEN_TROUGHS);
-  for (int k = 0; k < 12; k++) if (!(bits & (1 << k))) return k;
+  unsigned hens=0;
+  for (unsigned i=0;i<hm_chicken_slots(g_ram);i++) {
+    const uint8_t *h=g_ram+hm_chicken_record(i);
+    if ((h[0]&9)==9 && h[CHICKEN_MAP]==HM_COOP_MAP) hens++;
+  }
+  if (g_ram[HM_CHICKENS_FED]>=hens) return -1;
+  uint32_t bits = hm_feed_bits(g_ram, false);
+  for (int k = 0; k < (int)hm_livestock_limit(g_ram); k++) if (!(bits & (1 << k))) return k;
   return -1;
 }
-static void fill_trough(int n)
+static bool fill_trough(int n)
 {
+  if (!rd16(HM_STORED_GRASS) || (mods_hand_fed() & (1u << n)) ||
+      !hm_fill_trough(g_ram, true, (unsigned)n)) return false;
   wr16(HM_STORED_GRASS, rd16(HM_STORED_GRASS) - 1);
-  wr16(HM_COW_TROUGHS, rd16(HM_COW_TROUGHS) | 1 << n);
-  g_ram[HM_COWS_FED]++;
   W.cow_done++;
+  return true;
 }
-static void fill_box(int k)
+static bool fill_box(int k)
 {
+  if (!g_ram[HM_FEED_CHICKS_N] || !hm_fill_trough(g_ram, false, (unsigned)k)) return false;
   g_ram[HM_FEED_CHICKS_N]--;
-  wr16(HM_CHICKEN_TROUGHS, rd16(HM_CHICKEN_TROUGHS) | 1 << k);
-  g_ram[HM_CHICKENS_FED]++;
   W.hen_done++;
+  return true;
 }
-/* where they are (tiles): the barn's troughs ($81:B0ED), the coop's boxes ($81:B19F) */
-static void trough_at(int n, int *x, int *y)
-{
-  static const int rows[6] = { 17, 15, 13, 9, 7, 5 };
-  if (n == 12) { *x = 12; *y = 22; } else { *x = n < 6 ? 8 : 5; *y = rows[n % 6]; }
-}
-static void box_at(int k, int *x, int *y) { *x = 2 + k; *y = 2; }
 /* elsewhere: one trough or box, without being seen */
 static bool feed_cows(void)
 {
   int n = g_ram[HM_MAP_ID] == 0x27 ? -1 : next_trough();
   if (n < 0) return false;
-  fill_trough(n);
-  return true;
+  return fill_trough(n);
 }
 static bool feed_hens(void)
 {
   int k = g_ram[HM_MAP_ID] == 0x28 ? -1 : next_box();
   if (k < 0) return false;
-  fill_box(k);
-  return true;
+  return fill_box(k);
 }
 
 static void plan_day(void)
 {
   int cows = 0, hens = 0;
-  for (int i = 0; i < 12; i++) { const uint8_t *c = &g_ram[HM_COW_DATA + 16 * i]; if ((c[0] & 0x08) && c[2] == 0x27) cows++; }
-  for (int i = 0; i < 13; i++) { const uint8_t *h = &g_ram[HM_CHICKEN_DATA + 8 * i]; if ((h[0] & 0x08) && h[1] == 0x28) hens++; }
-  int fed_c = 0, fed_h = g_ram[HM_CHICKENS_FED];
-  for (int b = rd16(HM_COW_TROUGHS); b; b &= b - 1) fed_c++;
-  W.cow_quota = (cows - 0) / 2; W.hen_quota = hens / 2;
-  (void)fed_c; (void)fed_h;
+  for (int i = 0; i < (int)hm_livestock_limit(g_ram); i++) { const uint8_t *c = &g_ram[hm_cow_record((unsigned)i)]; if ((c[0] & 0x08) && c[2] == 0x27) cows++; }
+  for (int i = 0; i < (int)hm_chicken_slots(g_ram); i++) { const uint8_t *h = &g_ram[hm_chicken_record((unsigned)i)]; if ((h[0] & 0x08) && h[1] == 0x28) hens++; }
+  W.cow_quota = cows / 2;
+  W.hen_quota = hens / 2;
   W.water_quota = count_dry() / 2;
   W.water_done = W.cow_done = W.hen_done = 0;
   W.task = W.cow_quota ? T_COWS : W.hen_quota ? T_HENS : T_WATER;
@@ -424,7 +421,8 @@ static void work_here(uint8_t *ram, const HmRegs *regs, int w)
   }
   switch (W.task) {
   case T_COWS: case T_HENS: {
-    int dx = W.task == T_COWS ? BARN_X : COOP_X, dy = W.task == T_COWS ? BARN_Y : COOP_Y;
+    int coop_x = COOP_X + (hm_livestock_expanded(ram) ? HM_LIVESTOCK_COOP_SHIFT / 16 : 0);
+    int dx = W.task == T_COWS ? BARN_X : coop_x, dy = W.task == T_COWS ? BARN_Y : COOP_Y;
     if (!W.plen && !route(hx, hy, dx, dy + 1, true)) { next_task(); return; }
     W.tx = dx; W.ty = dy;
     if (walk(w)) { W.inside = 150; place(0x0F00, 0x0F00); W.plen = 0; }
@@ -479,10 +477,11 @@ static void work_inside(uint8_t *ram, const HmRegs *regs, int w, bool barn)
   case 0: {
     int n = barn ? next_trough() : next_box(), tx, ty;
     if (n < 0) { W.phase = 2; W.plen = 0; break; }
-    if (barn) trough_at(n, &tx, &ty); else box_at(n, &tx, &ty);
+    hm_trough_position(barn, hm_livestock_expanded(g_ram), (unsigned)n, &tx, &ty);
+    tx /= 16; ty /= 16;
+    if (W.plen && W.target != n) W.plen = W.pi = 0;
     if (!W.plen && !route(hx, hy, tx, ty, false)) {   /* no way: filled from where she is */
-      if (barn) fill_trough(n); else fill_box(n);
-      change_here(ram, regs, 0x99, tx, ty);
+      if (barn ? fill_trough(n) : fill_box(n)) change_here(ram, regs, 0x99, tx, ty);
       break;
     }
     W.target = n; W.tx = tx; W.ty = ty;
@@ -491,15 +490,19 @@ static void work_inside(uint8_t *ram, const HmRegs *regs, int w, bool barn)
   }
   case 1:
     if (--W.wait > 0) break;
-    if (barn) fill_trough(W.target); else fill_box(W.target);
-    change_here(ram, regs, 0x99, W.tx, W.ty);
+    /* The player may have fed this animal during the walk or animation. */
+    if ((barn ? next_trough() : next_box()) == W.target &&
+        (barn ? fill_trough(W.target) : fill_box(W.target)))
+      change_here(ram, regs, 0x99, W.tx, W.ty);
     W.phase = 0; W.plen = 0;
     break;
   default:                                           /* out by the door */
     if (!W.plen && !(hx == ex && hy == ey) && !route(hx, hy, ex, ey, true)) W.plen = 0;
     if (W.plen && !walk(w)) break;
     unspawn();
-    W.fx = (barn ? BARN_X : COOP_X) * 16 + 8; W.fy = ((barn ? BARN_Y : COOP_Y) + 1) * 16 + 8;
+    W.fx = (barn ? BARN_X : COOP_X) * 16 + 8;
+    if (!barn && hm_livestock_expanded(ram)) W.fx += HM_LIVESTOCK_COOP_SHIFT;
+    W.fy = ((barn ? BARN_Y : COOP_Y) + 1) * 16 + 8;
     W.px = W.fx; W.py = W.fy;
     next_task();
     W.phase = 0;
@@ -666,8 +669,7 @@ static void accept(int days)
   g_hm_wife_until = (uint16_t)(start + days - 1);
   W.planned = false;
 }
-/* Her words are in the game's own text box (textbox.c), in English as the
- * game's; in Japanese with the Japanese ROM (japanese.c). */
+/* Keep the original English line breaks as a fallback for textbox_lines. */
 static const char *const kAnswer[3] = { "Leave the farm to me,", "darling! I'll do half the", "work every morning." };
 static const char *const kAsk[2] = { "Darling, may I help you", "on the farm?" };
 /* the choices, on the third line: a white arrow before the one chosen */
@@ -692,6 +694,11 @@ static int page_letters(void)
     for (int i = 0; i < 4; i++) n += textbox_letters(textbox_words(kOpts[i]));
   }
   return n;
+}
+unsigned wife_dialog_controls(void)
+{
+  if (W.page!=0 || W.printer.shown<page_letters()) return DIALOG_ACCEPT;
+  return DIALOG_ACCEPT|DIALOG_CANCEL|DIALOG_HORIZONTAL;
 }
 bool wife_dialog_update(const UiInput *in)
 {

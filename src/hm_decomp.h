@@ -104,7 +104,7 @@ extern const uint8_t *g_rom;
  * address back as it is. Only what the rewrites take from their own code needs
  * it: a pointer read from the ROM already points into the loaded ROM. */
 typedef struct HmRomShift { uint32_t from; int32_t add; } HmRomShift;
-enum { HM_ROM_USA, HM_ROM_EUROPE, HM_ROM_JAPAN };
+enum { HM_ROM_USA, HM_ROM_EUROPE, HM_ROM_JAPAN, HM_ROM_GERMANY, HM_ROM_COUNT };
 extern int g_hm_rom_version;
 extern const HmRomShift *g_hm_rom_to, *g_hm_rom_back;
 extern unsigned g_hm_rom_to_n, g_hm_rom_back_n;
@@ -125,6 +125,8 @@ static inline uint32_t hm_rom_usa(uint32_t addr)
  * each checked where it is (text.c: its letters are one or two tiles wide,
  * the USA one's always one). */
 static inline bool hm_japanese(void) { return g_hm_rom_version == HM_ROM_JAPAN; }
+static inline bool hm_german(void) { return g_hm_rom_version == HM_ROM_GERMANY; }
+uint16_t hm_german_date_letter(uint8_t *ram, bool weekday, unsigned index);
 static inline bool hm_wide_letters(void) { return hm_japanese(); }
 /* Its RAM is laid out a little differently too: the date's names take 20
  * bytes ($08A1-$08B4) where the USA ones take 52 ($08A1-$08D4), so what
@@ -138,6 +140,12 @@ static inline uint32_t hm_ram_usa(uint32_t addr)
   uint16_t at = (uint16_t)addr;
   if (hm_japanese() && (bank == 0x7E || (bank & 0x7F) < 0x40) && at >= 0x08B5 && at < 0x19CB)
     return addr + 0x20;
+  /* German dates use 8 season letters and 10 weekday letters. Keep
+   * the native layout, translating addresses supplied by the cartridge. */
+  if (hm_german() && (bank == 0x7E || (bank & 0x7F) < 0x40)) {
+    if (at >= 0x08D7 && at < 0x19F1) return addr - 6;
+    if (at >= 0x08C3 && at < 0x08D7) return addr - 4;
+  }
   return addr;
 }
 /* The same for a place named by its USA file offset (LoROM: $80:8000 is 0),
@@ -347,10 +355,17 @@ int hm_crossroads_display_x(int x, int player_x);
 extern int g_hm_no_ending;
 extern int g_hm_crops_passable;
 extern int g_hm_freeze_clock, g_hm_walk_walls;
+extern bool g_hm_workroom_clock;
+enum { HM_CLOCK_UNIT = 720 };
+extern unsigned g_hm_clock_rate, g_hm_workroom_divisor;
 extern int g_hm_early_horse;
 extern int g_hm_wake_day, g_hm_wake_year, g_hm_wake_season, g_hm_wake_weekday;
 /* Desired forced direction for a called animal (0 = normal behaviour). */
+enum { HM_PET_HOLD_LANE = 32 };
 extern int g_hm_dog_direction, g_hm_horse_direction;
+extern bool (*g_hm_helper_player_collision)(int x,int y,int nx,int ny);
+extern bool g_hm_clip_run_step;
+extern bool (*g_hm_helper_blocks)(int x,int y,int dx,int dy);
 /* Enhanced whistle: 0 = original handling, 1 = pending, 2 = already heard. */
 extern int g_hm_dog_whistle, g_hm_horse_whistle;
 int hm_dog_display_offset(int x);
@@ -398,7 +413,7 @@ extern void (*g_hm_spring_offer)(uint8_t *ram, uint8_t item);
  * in its free bytes (SaveGameSlot / LoadGameSlot): each love / 4 in
  * +1B-+1F, the events in +2C, the wedding in +2D, with +5F = $5D. Nothing
  * of the day is kept: the diary is written at night, the day is over. */
-enum { HM_SUITORS = 5 };
+enum { HM_TOWN_SUITORS = 5, HM_MILO = HM_TOWN_SUITORS, HM_SUITORS = HM_MILO+1 };
 extern int g_hm_suitors_on;
 extern uint16_t g_hm_suitor[HM_SUITORS];
 extern uint8_t g_hm_suitor_events, g_hm_suitor_wed;
@@ -511,6 +526,8 @@ void hm_GetRNG(uint8_t *ram, HmRegs *r);              /* rng.c */
 void hm_AddWood(uint8_t *ram, HmRegs *r);             /* stock.c */
 void hm_AddGrass(uint8_t *ram, HmRegs *r);
 void hm_AddPlayerHappiness(uint8_t *ram, HmRegs *r);
+enum { HM_UNLIMITED_STAMINA=255 };
+extern unsigned g_hm_endurance;  /* additional work per full gauge, in percent */
 void hm_ChangeStamina(uint8_t *ram, HmRegs *r);       /* stamina.c */
 void hm_GetCowPointer(uint8_t *ram, HmRegs *r);      /* animals.c */
 void hm_GetChickenPointer(uint8_t *ram, HmRegs *r);
@@ -529,6 +546,9 @@ void hm_NightlyFarmTilesCheck(uint8_t *ram, HmRegs *r);
 void hm_CalculateFarmDevelopment(uint8_t *ram, HmRegs *r);
 void hm_StartEnding(uint8_t *ram, HmRegs *r);
 void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r);
+void hm_livestock_farm_events(uint8_t *ram, HmRegs *r);
+bool hm_farm_morning_busy(const uint8_t *ram);
+extern bool (*g_hm_farm_visit_queued)(bool entering);
 void hm_MapEvent_EndingSlideShow(uint8_t *ram, HmRegs *r);
 void hm_MapEvent_PlayerHouse(uint8_t *ram, HmRegs *r);
 void hm_StartMapEvents(uint8_t *ram, HmRegs *r);
@@ -573,6 +593,39 @@ void hm_CowFeedingAndStatus(uint8_t *ram, HmRegs *r);
 void hm_AddNewChicken(uint8_t *ram, HmRegs *r);
 void hm_AddNewCow(uint8_t *ram, HmRegs *r);
 bool hm_pet_on_map(const uint8_t *ram, bool horse);
+/* Additional animal stalls, troughs and nest tiles in the renovated interiors. */
+typedef enum { HM_LIVESTOCK_ORIGINAL, HM_LIVESTOCK_WAIT, HM_LIVESTOCK_HANDLED } HmLivestockOffer;
+extern HmLivestockOffer (*g_hm_livestock_offer)(void);
+extern void (*g_hm_livestock_work_text)(bool finished);
+extern void (*g_hm_fence_work_text)(bool finished);
+extern void (*g_hm_lumber_stock_notice)(void);
+extern bool (*g_hm_house_finished_text)(void);
+void hm_livestock_farm_front(uint8_t *ram);
+bool hm_repair_farm_ground(uint8_t *ram);
+bool hm_repair_cottage_path(uint8_t *ram);
+void hm_cottage_door(uint8_t *ram, const HmRegs *regs, bool open);
+void hm_restore_livestock_footprint(uint8_t *ram);
+void hm_restore_livestock_animals(uint8_t *ram);
+bool hm_livestock_interior(const uint8_t *ram, unsigned map);
+uint8_t hm_livestock_room_tile(uint8_t *ram, unsigned map, unsigned x, unsigned y);
+void hm_livestock_widen_map(uint8_t *ram, unsigned map);
+uint32_t hm_feed_bits(const uint8_t *ram, bool cow);
+bool hm_fill_trough(uint8_t *ram, bool cow, unsigned index);
+int hm_trough_index(unsigned map, unsigned x, unsigned y);
+void hm_trough_position(bool cow, bool expanded, unsigned index, int *x, int *y);
+unsigned hm_cow_trough(const uint8_t *ram, unsigned index, uint8_t status);
+int hm_cow_maternity_available(const uint8_t *ram);
+void hm_animal_home(const uint8_t *ram, bool cow, unsigned index, uint16_t *x, uint16_t *y);
+unsigned hm_coop_incubator_row(unsigned y);
+unsigned hm_coop_incubators(const uint8_t *ram);
+bool hm_hen_egg(const uint8_t *ram, unsigned index);
+void hm_set_hen_egg(uint8_t *ram, unsigned index, bool laid);
+unsigned hm_fill_test_hens(uint8_t *ram, const uint8_t *names, bool balance_breeds);
+unsigned hm_sick_cows_in_barn(const uint8_t *ram);
+bool hm_has_sick_cows(const uint8_t *ram);
+bool hm_cure_sick_cows(uint8_t *ram);
+unsigned hm_fill_cows(uint8_t *ram, const uint8_t *names);
+void hm_reset_livestock(uint8_t *ram);
 void hm_PlaceAnimalsOnMap(uint8_t *ram, HmRegs *r);
 void hm_FindMostLovedName(uint8_t *ram, HmRegs *r);   /* people.c */
 void hm_WifePregnancyAndChildren(uint8_t *ram, HmRegs *r);
@@ -600,6 +653,7 @@ void hm_RemoveProgrammedDMA(uint8_t *ram, HmRegs *r);
 void hm_DrawTilemapBlock2x2(uint8_t *ram, HmRegs *r);
 void hm_CopyLetterToVram(uint8_t *ram, HmRegs *r);
 void hm_LoadSpriteComponent(uint8_t *ram, HmRegs *r); /* objects.c */
+bool hm_missing_farm_sprites(const uint8_t *ram);
 void hm_LoadGameObjectComponents(uint8_t *ram, HmRegs *r);
 void hm_CreateGameObject(uint8_t *ram, HmRegs *r);
 void hm_SpawnMapObject(uint8_t *ram, HmRegs *r);
@@ -690,6 +744,9 @@ void hm_NamesScreenFrame(uint8_t *ram, HmRegs *r);
 void hm_SetKid1Name(uint8_t *ram, HmRegs *r);
 void hm_SetKid2Name(uint8_t *ram, HmRegs *r);
 void hm_SpawnAfterLoad(uint8_t *ram, HmRegs *r);  /* game.c */
+extern bool g_hm_skip_introductions;
+bool hm_is_first_day(const uint8_t *ram);
+bool hm_skip_intro_to_morning(uint8_t *ram);
 void hm_GameLoop(uint8_t *ram, HmRegs *r);
 void hm_FirstDemo(uint8_t *ram, HmRegs *r);    /* demo.c */
 void hm_DemoPresentation(uint8_t *ram, HmRegs *r);
@@ -870,6 +927,23 @@ void hm_ItemObject_47_ShopPotatoSeeds(uint8_t *ram, HmRegs *r);
 void hm_ItemObject_48_ShopTurnipSeeds(uint8_t *ram, HmRegs *r);
 void hm_ItemObject_49_ShopFlower(uint8_t *ram, HmRegs *r);
 void hm_ItemObject_4A_ShopPaint(uint8_t *ram, HmRegs *r);
+extern bool (*g_hm_buy_medicine)(unsigned price, unsigned owned);
+unsigned hm_medicine_count(const uint8_t *ram);
+extern bool (*g_hm_choose_paint)(unsigned price);
+extern bool (*g_hm_choose_chicken)(void);
+extern bool (*g_hm_confirm_chicken)(bool brown);
+extern bool (*g_hm_sell_brown_egg)(unsigned price);
+void hm_set_new_chicken_breed(uint8_t *ram, HmRegs *r);
+
+/* The game object and current graphic that produced each hardware sprite. */
+typedef struct {
+  uint32_t oam;
+  uint16_t graphic;
+  uint8_t object;
+  bool brown_egg;
+  uint16_t sprite;
+} HmOamPiece;
+extern HmOamPiece g_hm_oam_pieces[128];
 void hm_ItemObject_4B_ShopMilker(uint8_t *ram, HmRegs *r);
 void hm_ItemObject_4C_ShopBrush(uint8_t *ram, HmRegs *r);
 void hm_ItemObject_4D_ShopGoldSickle(uint8_t *ram, HmRegs *r);
@@ -1083,8 +1157,11 @@ void hm_SkipEventScene(uint8_t *ram, HmRegs *r);
 void hm_MenuEventPad(uint8_t *ram, HmRegs *r);
 void hm_PrintSilentTextFrame(uint8_t *ram,HmRegs *r);
 extern bool hm_reveal_page;
-extern int hm_overwrite_choice; /* 0 closed, 1 back, 2 continue */
+extern int hm_overwrite_choice; /* 0 closed, 1 back, 2 overwrite */
 void hm_queue_diary_touch(uint8_t stage,int slot);
+typedef enum { HM_EXPERIENCE_CANCEL, HM_EXPERIENCE_STANDARD, HM_EXPERIENCE_PREPARE_PLOT } HmExperienceChoice;
+extern HmExperienceChoice (*g_hm_choose_experience)(void);
+extern void (*g_hm_diary_settings)(unsigned slot, bool writing);
 void hm_MenuInputs(uint8_t *ram, HmRegs *r);
 void hm_TextBoxAutoClose(uint8_t *ram, HmRegs *r);
 void hm_InputTypeSelector(uint8_t *ram, HmRegs *r);

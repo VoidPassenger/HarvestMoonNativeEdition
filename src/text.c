@@ -178,8 +178,10 @@ void hm_DrawTextBoxArrow(uint8_t *ram, HmRegs *r)
   hm_push8(ram, r, (uint8_t)(frame >> 8));            /* PHA */
   hm_push8(ram, r, (uint8_t)frame);
   uint8_t place = rd8(ram, r, HM_ARROW_PLACE);
+  bool guide = place==12 && hm_sack_guide(ram);
   if (place >= 0x0B) place = 0x0B;
   r->x = hm_bus_rd16(ram, ARROW_PLACES + 2u * place);
+  if (guide) r->x+=2*32; /* second row under Exit */
   hm_pull8(ram, r); hm_pull8(ram, r);                 /* PLA */
   uint16_t tiles = frame == 1 ? ARROW_FRAME_1 : ARROW_FRAME_0;
   uint32_t tiles_at = hm_rom_at(0x830000 | tiles);    /* as it is in the loaded ROM */
@@ -551,7 +553,10 @@ static void print_name(uint8_t *ram, HmRegs *r)
   wr8(ram, r, HM_PRINT_LEFT, left);
   uint8_t which = (uint8_t)(rd8(ram, r, NAME_LAST) - left);  /* SEC; SBC $018C */
   r->y = (uint16_t)(which << 1);
-  r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, SOURCE, r->y));
+  if (hm_german() && (at == 0x08B3 || at == 0x08C3) && (from >> 16) == 0x80)
+    r->a = hm_german_date_letter(ram, at == 0x08C3, which);
+  else
+    r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, SOURCE, r->y));
   r->x = 1;
   jsl(ram, r, 0x96FC, hm_DrawLetter);
   wr8(ram, r, LETTER_WIDTH, 1);

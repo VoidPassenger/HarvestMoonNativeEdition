@@ -7,6 +7,8 @@
 
 /* At every frame's end, before it is drawn. */
 void mods_frame(uint8_t *ram);
+struct HmRegs;
+void mods_grow_horse(uint8_t *ram, const struct HmRegs *regs);
 /* Widescreen: the width of the picture (256, or wider while it is on) and the
  * margins to draw this frame (0 on screens that are not a map). */
 int mods_field_width(void);
@@ -15,12 +17,14 @@ int mods_field_width(void);
 uint16_t mods_title_button(int x, int y, int width);
 bool mods_start_available(void);
 bool mods_controls_waiting(void);
+bool mods_action_ready(void);
 bool mods_intro_touch_only(void);
 void mods_title_badge(int cx,bool back,bool focused);
 bool mods_title_navigation(uint16_t *pad, bool *open_rom);
 bool mods_title_rom_available(void);
 bool mods_rom_badge_hit(int x,int y,int width);
-void mods_rom_badge(int width,bool focused);
+void mods_rom_badge(int width,bool focused,int region);
+void mods_region_flag(int x,int y,int region);
 bool mods_title_corner_hit(int x,int y,int center);
 bool mods_title_back(void);
 bool mods_title_settings_hit(int x, int y);
@@ -51,17 +55,45 @@ int mods_bag_ship(int i);
 bool mods_bag_add(uint8_t it);         /* tests: one into the bag, as Q would */
 /* hand feeding: A with fodder in hand, facing a grown cow in the barn */
 uint16_t mods_feed_pad(uint16_t pad);
+bool mods_at_paint_shelf(void);
+int mods_hand_feed_target(void);
+bool mods_choose_owned_paint(void (*answer)(int));
+unsigned mods_paint_choice(int choice);
+uint32_t mods_paint_color(unsigned color);
+const char *mods_paint_color_name(unsigned color);
 /* the barn troughs' bits (as $0932) of the cows fed by hand today: they
  * count as fed at night, their troughs stay empty */
-uint16_t mods_hand_fed(void);
+uint32_t mods_hand_fed(void);
 void mods_bag_icon(int x, int y, uint8_t it);
 /* an item's own sprite (case: GetItemSprite's, 1 = carried), 16 x 16, colours
  * from the game's palettes (0 = see-through); false if it has none */
+bool mods_can_sprite(uint8_t color,uint32_t out[256]);
 bool mods_item_sprite(uint8_t it, int kase, uint32_t out[256]);
+/* Actor and item tracks share a square canvas anchored at the feet. */
+enum { HELPER_FRAME = 96 };
+bool mods_storekeeper_sprite(unsigned elapsed,bool walking,int dir,uint32_t out[HELPER_FRAME*HELPER_FRAME]);
+void mods_helper_door(unsigned left, bool coop, bool open);
+unsigned mods_helper_duration(unsigned pose);
+bool mods_helper_effect(unsigned sprite,unsigned elapsed,uint32_t *out);
+bool mods_helper_item_frame(uint8_t item, unsigned animation, unsigned elapsed, uint32_t *out);
+bool mods_helper_sprite(unsigned pose, unsigned elapsed, uint32_t *out);
 /* any sprite of the game (its first frame), centred in w x h */
 bool mods_sprite(uint16_t sprite, bool flip, uint32_t *out, int w, int h);
+bool mods_livestock_sprite(bool cow, unsigned index, bool adult, uint32_t *out, int w, int h);
+void mods_livestock_oam(const uint8_t *ram);
 bool mods_pet_portrait(bool horse, uint32_t out[16 * 16]);
+const char *mods_stone_notice(void);
+int mods_reinforce_fences(void);
 int mods_clear_farm(void);  /* obstacles removed, or -1 while the map cannot be edited */
+bool mods_schedule_livestock_work(void);
+bool mods_restore_livestock(void);
+bool mods_fill_livestock(bool cows);
+const char *mods_test_hen_name(unsigned index);
+void mods_request_livestock_plot(void);
+/* BG1 and the player in the picture currently on screen. */
+int mods_draw_camera_x(void);
+int mods_draw_camera_y(void);
+void mods_view_player(int *x,int *y);
 void mods_ws_margins(int *left, int *right);
 /* Screen-space displacement that centres the visible columns. */
 static inline int mods_ws_offset(int left, int right) { return (left - right) / 2; }
@@ -69,6 +101,7 @@ static inline int mods_ws_offset(int left, int right) { return (left - right) / 
 unsigned mods_ws_clamp(void);
 /* the background layers whose margins reflect the picture */
 bool mods_shows_game_map(void);
+int mods_visible_map(void);
 unsigned mods_ws_mirror(void);
 /* the intro's farm: the range BG1's camera is drawn within (false: as it is) */
 bool mods_ws_bg1_camera(int *lo, int *hi);

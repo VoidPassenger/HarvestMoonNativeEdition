@@ -26,15 +26,32 @@ typedef struct {
   int wheel;                 /* + up, - down */
 } UiInput;
 
+/* Navigation accepted by the current page of an in-game dialog. */
+enum {
+  DIALOG_ACCEPT=1, DIALOG_CANCEL=2, DIALOG_HORIZONTAL=4, DIALOG_VERTICAL=8,
+  DIALOG_TOP=16, DIALOG_PALETTE=32
+};
+
 void host_apply_video(void);           /* g_cfg's window size, full screen, vsync, picture */
 void host_apply_sound(void);           /* g_cfg's volume */
 void host_apply_language(void);
 bool host_show_button_hints(void);
+bool host_touch_navigation(void);
+bool host_tv_remote(void);
+bool host_pad_active(void);
+/* A connected pad (including Android's virtual pad) can be idle while
+ * the player is navigating by touch. Keep device settings accessible. */
+static inline bool host_pad_hints(void) { return host_pad_active() && !host_touch_navigation(); }
+static inline bool host_key_hints(void) { return host_show_button_hints() && !host_touch_navigation() && !host_pad_active(); }
+const char *host_pad_button(uint16_t mask);
+const char *host_pad_tabs(void);
 int host_gamepad_count(void);
 const char *host_gamepad_name(int i);
 int host_gamepad_current(void);        /* -1: none */
 void host_gamepad_select(int i);
+SDL_GamepadButton host_pad_binding(int i);
 bool host_gamepad_down(SDL_GamepadButton b);
+bool host_key_bound(SDL_Scancode key);
 const char *host_gamepad_label(SDL_GamepadButton b);   /* "A", "Cross", "LB"... */
 void host_rom_dialog(void);             /* the system's "open file" window */
 void host_diary_dialog(bool restore);
@@ -57,4 +74,5 @@ typedef struct {
 bool host_mod_report(int i, ModReport *rep);
 bool host_state_info(int slot, char *when, size_t n);
 void host_toast(const char *text);
+void host_request_inventory(void);
 void host_text_sound(void);         /* the game's text-letter sound (menus drawn by the host) */

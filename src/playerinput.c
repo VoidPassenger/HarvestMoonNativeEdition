@@ -115,7 +115,7 @@ static void key_y(uint8_t *ram, HmRegs *r)
   if (r->a) return;
   uint8_t tool = hm_bus_rd8(ram, db_addr(r, HM_TOOL_SELECTED));
   r->a = (uint16_t)((r->a & 0xFF00) | tool);
-  if (!tool) return;
+  if (!tool || tool == HM_TOOL_HAY_BAG) return;
   act(ram, r, 0x000A);                                     /* using a tool */
   jsl(ram, r, 0xCDDB, 0x82, hm_StartToolAnimation);
 }
@@ -144,6 +144,19 @@ static void from_player(uint8_t *ram, HmRegs *r, uint16_t far)
   set16(ram, r, HM_COLLIDE_STEP_X, 0);
   set16(ram, r, HM_COLLIDE_STEP_Y, 0);
 }
+/* The helper is not an event object. Test the whole jump before
+ * committing to its animation, including the landing footprint. */
+static bool helper_in_jump_path(uint8_t *ram, HmRegs *r, int distance)
+{
+  if (!g_hm_helper_player_collision || (dp16(ram,r,HM_GAME_STATE)&0x80)) return false;
+  int dir=dp16(ram,r,HM_PLAYER_DIRECTION)&3;
+  int dx=(dir==2)-(dir==3), dy=(dir==0)-(dir==1);
+  int x=dp16(ram,r,HM_PLAYER_X), y=dp16(ram,r,HM_PLAYER_Y);
+  for (int i=0;i<distance;i++,x+=dx,y+=dy)
+    if (g_hm_helper_player_collision(x,y,x+dx,y+dy)) return true;
+  return false;
+}
+
 static void key_b(uint8_t *ram, HmRegs *r)
 {
   if (!state(ram, r, 0x0800)) {
@@ -159,6 +172,11 @@ static void key_b(uint8_t *ram, HmRegs *r)
         r->a = (uint16_t)(r->a & 0xFF00);
         set16(ram, r, HM_GAME_STATE, (uint16_t)(dp16(ram, r, HM_GAME_STATE) | 0x0200));
         far = 0x0021;
+      }
+      if (helper_in_jump_path(ram,r,far)) {
+        if (far==0x21) set16(ram,r,HM_GAME_STATE,dp16(ram,r,HM_GAME_STATE)&~0x0200);
+        act(ram,r,0x0002);
+        return;
       }
       from_player(ram, r, far);
       r->a = dp16(ram, r, HM_PLAYER_DIRECTION);

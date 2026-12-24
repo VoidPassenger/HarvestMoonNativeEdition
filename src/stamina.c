@@ -41,6 +41,8 @@
 #define ANIM_COLLAPSE         0x004D
 #define ANIM_TIRED_BASE       0x4A
 
+unsigned g_hm_endurance;
+
 void hm_ChangeStamina(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81D061);
@@ -55,6 +57,27 @@ void hm_ChangeStamina(uint8_t *ram, HmRegs *r)
     return;
   }
 
+  /* Scale expenditure only. Carry the remainder between actions so
+     even one-point tools get the exact bonus. Leave berries, food,
+     daily refills and the diary's 8-bit maximum in their original units. */
+  if (change<0 && r->n && g_hm_endurance) {
+    if (g_hm_endurance==HM_UNLIMITED_STAMINA) {
+      r->a=0x0008;
+      return;
+    }
+    unsigned rate=100+g_hm_endurance;
+    unsigned carry=ram[HM_STAMINA_RATE]==g_hm_endurance ? ram[HM_STAMINA_FRACTION] : 0;
+    unsigned cost=100*(-change)+carry;
+    ram[HM_STAMINA_RATE]=(uint8_t)g_hm_endurance;
+    ram[HM_STAMINA_FRACTION]=(uint8_t)(cost%rate);
+    if (cost<rate) {
+      r->a=0x0008; /* same return as a frozen stamina gauge */
+      return;
+    }
+    change=-(int)(cost/rate);
+    *hm_dp(ram,r,STAMINA_CHANGE)=(uint8_t)change;
+    hm_dp_w16(ram,r,STAMINA_CHANGE16,(uint16_t)change);
+  }
   uint8_t max = ram[HM_MAX_STAMINA];
   uint16_t after = (uint16_t)(ram[HM_CURRENT_STAMINA] + hm_dp_r16(ram, r, STAMINA_CHANGE16));
   hm_dp_w16(ram, r, STAMINA_MAX_COPY, max);
@@ -71,6 +94,7 @@ void hm_ChangeStamina(uint8_t *ram, HmRegs *r)
     a = ACTION_TIRED;
   } else if (after >= max) {
     ram[HM_CURRENT_STAMINA] = max;
+    if (g_hm_endurance) ram[HM_STAMINA_FRACTION]=0;
     hm_wr16(ram, HM_GAME_STATE, a = (uint16_t)(state & ~EXHAUSTED));
   } else {
     hm_wr16(ram, HM_GAME_STATE, (uint16_t)(state & ~EXHAUSTED));

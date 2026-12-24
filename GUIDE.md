@@ -1,6 +1,8 @@
 # Guide: Harvest Moon (SNES) from the inside
 
-**English** · [Español](GUIDE.es.md)
+**English** · [Español](GUIDE.es.md) · [Português do Brasil](GUIDE.pt-BR.md)
+
+**For players** · [Getting started](HOW_TO_PLAY.txt) · [Features and screenshots](README.md) · [Native Edition internals](#native-edition)
 
 This guide explains, assuming nothing, **how the game works on the inside**,
 from what we find while decompiling it. It is updated with every new
@@ -1990,30 +1992,33 @@ With every routine rewritten, the game runs without the recompiled code
   recompilation at the same points of the title screen (the start of each
   stage), the whole WRAM matches except the random numbers, the bytes they
   decide and the stack.
-- **Around the game.** `launcher.c` (Change ROM, Options, Controls,
-  Improvements, Save states) and `pause.c` (the pause menu) are drawn on a
-  256x224 canvas (`ui.c`) and run inside `g_hm_frame_hook`: the game stands
-  still at a frame's end while the sound chip goes on playing. `mods.c` is
-  the recompilation's improvements; they touch the WRAM between frames,
-  only with values the game itself writes, plus three hooks in the C
-  (`g_hm_oam_right/left` in PrepareOAMData for widescreen, `g_hm_no_ending`
-  in MapEvent_PlayerHouse for the endless game, `g_hm_year_suffix` in DrawSaveFileLine
-  for "4th", "5th"...) whose defaults are the ROM's, so the checker sees no
-  difference.
-- **The clean point.** At the start of every GameLoop frame (`main` is
-  about to call `hm_GameLoop`) no routine is half done, only the WRAM, the
-  registers and the chips: save states are made there (`hw.c`,
-  `native_state_save`) and loaded back with a `longjmp` from anywhere (a
-  frame inside a wait, the launcher). A state is the machine, then the
-  improvements' own memory (`mods_saveload`: the suitors, the Goddess, the
-  wife's days), the crop bag's (`mods_bag_saveload`) and how many of each
-  its places hold (`mods_bag_counts_saveload`), then the cows fed by
-  hand today (`mods_feed_saveload`); one saved before
-  a part was kept holds the first parts alone, and still loads. The
-  endless game uses the same: it keeps the machine on the evening of
-  Summer 29, Year 3, lets the ending play, and goes back there with
-  `$0973 = 2` (on to the next day, as when sleeping) and the ending's
-  date check off once.
+- **Interface.** The launcher and journal share the drawing primitives in `native/ui.c`. The journal uses a centered 256 × 224 canvas and draws its background across the full display. Its second-screen view stays interactive while the game runs.
+- **Quick states.** At the start of `hm_GameLoop` no routine is halfway through. At that point `native/hw.c` can store the machine, the improvements’ memory, the crop bag and its counts, hand feeding, livestock sprite data and an options profile. Older formats ending on a known part boundary still load. Endless play uses the same mechanism to return to the evening before the ending and continue after the credits.
+
+<a id="native-edition"></a>
+
+### 5.35 Native Edition and per-farm data
+
+The preceding sections describe the original rules. When reproducing a result in Native Edition, record the ROM region, diary, improvements and active cheats. The interface language is independent of the ROM region.
+
+| Question | Where to look | How to check |
+|---|---|---|
+| Why does a day feel different? | `native/config.c` and `src/stamina.c` | Compare the same time and tool in Original and Enhanced modes. Enhanced adds 25% endurance and gives six real minutes between 6 am and 6 pm. |
+| What follows a diary? | `native/diary.c` and `src/save.c` | Save different tool orders in two diaries. Restart and switch between them. Load a quick state of each as a separate check. |
+| When does farm helper Milo arrive? | `native/helper.c` and `src/mapevents.c` | When enabled at creation, the guest house is already at the north end and Milo comes on Spring 10, Year 1. Enabling him later schedules both for the next morning. Construction and story scenes take priority. |
+| What should the action button show? | `native/touch.c` and `native/main.c` | Approach the table from the door. The schedule requires facing it at close range. On TV, OK opens a list only for multiple actions. |
+| How does the M menu fit? | `native/pause.c` and `native/launcher.c` | Switch tabs, test Back and compare 4:3 with widescreen. Check that a grid cell and its touch target match. |
+
+Each diary has a separate 128-byte record starting at file offset `0x3B00` for the first slot. The loader checks the format, slot and checksum before applying settings. Recent quick states carry a snapshot of their own. Check the settings in effect when the state was made. Android diary export saves the `.srm` file. Keep separate copies of any quick states.
+
+**Android and Android TV.** A single APK supports ARMv7 (`armeabi-v7a`), ARM64 and x86_64. On a TV without a gamepad, press OK to use the available action or choose among several. Back cancels the selection.
+
+**Reproducible check.** Use a copy of your ROM and a daytime farm state. Run the following from the source tree with your own paths. The second command works in a temporary directory and covers livestock, Milo’s routes, the paint shelf and the TV remote, among other cases.
+
+```text
+python native/tests/translations.py
+python native/tests/milo.py game.sfc game.st1 --exe ./HarvestMoonNative.exe
+```
 
 ---
 

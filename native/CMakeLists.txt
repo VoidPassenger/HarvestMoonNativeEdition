@@ -79,13 +79,13 @@ set(CHIP_SOURCES
   ${RUNNER}/snes/dsp_shadow.c ${RUNNER}/snes/audio_shadow.c ${RUNNER}/snes/color_lut.c
   ${RUNNER}/audio_trace.c)
 add_library(hm_chips STATIC ${CHIP_SOURCES})
-target_include_directories(hm_chips PRIVATE ${RUNNER} ${RUNNER}/snes)
+target_include_directories(hm_chips PRIVATE ${RUNNER} ${RUNNER}/snes ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 if(NOT MSVC)
   target_compile_options(hm_chips PRIVATE -w)
 endif()
 
 # the host: the window, the launcher, the improvements (native/*.c)
-file(GLOB HOST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/*.c")
+file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.c")
 if(ANDROID)
   # the game is libmain.so; SDLActivity calls its SDL_main (main.c's main)
   add_library(HarvestMoonNative SHARED ${HOST_SOURCES} ${GAME_SOURCES})
@@ -106,6 +106,10 @@ if(NOT MSVC)
   target_link_libraries(HarvestMoonNative PRIVATE m)
 endif()
 if(ANDROID)
+  # The picture and sound chips must finish every frame in real time even
+  # on a debug APK. Keep debug symbols and assertions for device testing.
+  target_compile_options(hm_chips PRIVATE "$<$<CONFIG:Debug>:-O2>")
+  target_compile_options(HarvestMoonNative PRIVATE "$<$<CONFIG:Debug>:-O2>")
   target_link_libraries(HarvestMoonNative PRIVATE log android)
 endif()
 if(WIN32)

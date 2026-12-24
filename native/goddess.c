@@ -119,8 +119,9 @@ static int today(void) { return g_ram[HM_YEAR] * 120 + (g_ram[HM_SEASON] & 3) * 
 
 static unsigned sale_money(uint8_t item)
 {
-  uint32_t a = HM_ROM(SALE_TABLE) + 3u * item + 2u;
-  return g_rom[(a >> 16 & 0x3F) << 15 | (a & 0x7FFF)];
+  uint32_t a = HM_ROM(SALE_TABLE) + 3u * hm_base_item(item) + 2u;
+  return g_rom[(a >> 16 & 0x3F) << 15 | (a & 0x7FFF)] +
+         (item == HM_BROWN_EGG_ITEM ? HM_BROWN_EGG_PREMIUM : 0);
 }
 
 static void add_hearts(int d)
@@ -799,13 +800,25 @@ static void shop_open(void)
   s_shop_sel = 1;                                    /* the golden one */
   s_shop_printer.shown = s_shop_printer.tick = 0;
 }
+static int shop_left;
+unsigned goddess_dialog_controls(void)
+{
+  if (s_shop!=SHOP_OPEN || s_shop_printer.shown<shop_letters()) return DIALOG_ACCEPT;
+  return DIALOG_ACCEPT|DIALOG_CANCEL|DIALOG_HORIZONTAL;
+}
 static bool shop_update(const UiInput *in)
 {
   if (!textbox_print(&s_shop_printer, shop_letters(), in)) return false;
   if (in->pressed & (B_LEFT | B_UP)) do s_shop_sel = (s_shop_sel + 2) % 3; while (!shop_opt_ok(s_shop_sel));
   if (in->pressed & (B_RIGHT | B_DOWN)) do s_shop_sel = (s_shop_sel + 1) % 3; while (!shop_opt_ok(s_shop_sel));
   if (in->back || in->rclick) s_shop_sel = 2;
-  else if (!(in->accept || in->click)) return false;
+  else if (in->click) {
+    int x=in->mouse_x-shop_left;
+    if (x<8 || x>=248 || in->mouse_y<191 || in->mouse_y>=207) return false;
+    int choice=x>=shop_opt_x(2)-8 ? 2 : x>=shop_opt_x(1)-8 ? 1 : 0;
+    if (!shop_opt_ok(choice)) return false;
+    s_shop_sel=choice;
+  } else if (!in->accept) return false;
   s_shop = NO_SHOP;
   if (s_shop_sel == 0) g_ram[HM_ANSWER] = 0;         /* her own sale of the Blue Feather goes on */
   else if (s_shop_sel == 1) sell_golden();           /* answer 1: her "no" path, kept quiet */
@@ -815,6 +828,7 @@ static void shop_draw(uint32_t *dst, int w)
 {
   ui_target(dst, w, 224);
   int ox = (w - 256) / 2;
+  shop_left=ox;
   textbox_frame(ox);
   int left = s_shop_printer.shown;
   for (int i = 0; i < 2; i++) textbox_line(ox, i, s_shop_lines[i], &left);
@@ -1270,18 +1284,17 @@ uint16_t goddess_pad(uint16_t pad)
   return (uint16_t)(pad & ~B_A);
 }
 
-/* one of her lines into the box: its pages as written, or its Japanese
- * (textbox_japanese_lines) wrapped anew */
+/* Use the original pages unless a translation needs fresh line breaks. */
 static void open_line(const Line *l)
 {
   static char room[PAGES * TEXTBOX_LINES][TEXTBOX_BYTES];
   const char *english[3 * TEXTBOX_LINES];
   for (int p = 0; p < 3; p++)
     for (int i = 0; i < TEXTBOX_LINES; i++) english[p * TEXTBOX_LINES + i] = p < l->pages ? l->page[p][i] : NULL;
-  const char *ja = textbox_japanese_lines(english, 3 * TEXTBOX_LINES);
+  const char *words = textbox_translated_lines(english, 3 * TEXTBOX_LINES);
   memset(&G.talk, 0, sizeof G.talk);
-  if (ja) {
-    int n = textbox_wrap(ja, room, PAGES * TEXTBOX_LINES);
+  if (words) {
+    int n = textbox_wrap(words, room, PAGES * TEXTBOX_LINES);
     G.talk.pages = (n + TEXTBOX_LINES - 1) / TEXTBOX_LINES;
     for (int i = 0; i < n; i++) G.talk.lines[i / TEXTBOX_LINES][i % TEXTBOX_LINES] = room[i][0] ? room[i] : NULL;
   } else {

@@ -37,6 +37,15 @@
 #define WEEKDAY_TEXT    0x008BF   /* 9 x 16b */
 #define ORDINAL_TEXT    0x008D1   /* 2 x 16b */
 
+/* Read the full German words from the cartridge. Copying all ten
+ * letters to the six/nine-letter native buffers overwrites the names. */
+uint16_t hm_german_date_letter(uint8_t *ram, bool weekday, unsigned index)
+{
+  unsigned table = weekday ? WEEKDAY_NAMES : SEASON_NAMES;
+  unsigned day = weekday ? ram[HM_WEEKDAY] % 7 : ram[HM_SEASON] & 3;
+  return hm_bus_rd16(ram, table + day * 32 + 2 * index);
+}
+
 /* Copies `n` words from table + x; leaves X/A as the original's INX pairs. */
 static void copy_text(uint8_t *ram, HmRegs *r, uint32_t table, uint16_t x, uint32_t to, int n)
 {
@@ -60,7 +69,7 @@ void hm_LoadDateNames(uint8_t *ram, HmRegs *r)
     r->c = 0;
     return;
   }
-  copy_text(ram, r, SEASON_NAMES, (uint16_t)(ram[HM_SEASON] << 4), HM_SEASON_TEXT, 6);
+  copy_text(ram, r, SEASON_NAMES, (uint16_t)(ram[HM_SEASON] << (hm_german() ? 5 : 4)), HM_SEASON_TEXT, 6);
   copy_text(ram, r, WEEKDAY_NAMES, (uint16_t)(ram[HM_WEEKDAY] << 5), WEEKDAY_TEXT, 9);
 
   uint8_t day = ram[HM_DAY];

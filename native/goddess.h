@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "host.h"
+unsigned goddess_dialog_controls(void);
 enum { GODDESS_HINTED = 0x01, GODDESS_ENGAGED = 0x02, GODDESS_MARRIED = 0x04, GODDESS_GOLDEN_FEATHER = 0x08 };
 void goddess_frame(void);   /* the end of every frame: the improvement on or off */
 void goddess_married_tick(uint8_t *ram);   /* every frame: the wedding, then where she is */

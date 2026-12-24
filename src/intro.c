@@ -560,6 +560,8 @@ static void slot_resume(uint8_t *ram, HmRegs *r, uint16_t slot, uint16_t at)
 }
 
 /* stage 7's frames ($82:E0EB): the new game's file screen */
+HmExperienceChoice (*g_hm_choose_experience)(void);
+
 static void new_file_frame(uint8_t *ram, HmRegs *r, uint8_t entry)
 {
   wait_nmi(ram, r, 0xE0ED, entry);
@@ -575,6 +577,11 @@ static void new_file_frame(uint8_t *ram, HmRegs *r, uint8_t entry)
     set_a8(r, slot);
     if (!slot) { slot_resume(ram, r, 0, 0xE11A); file_marks(ram, r, false, 0xE148, 0xE163); }
     else       { slot_resume(ram, r, 1, 0xE170); file_marks(ram, r, true, 0xE19E, 0xE1B9); }
+  }
+  if (dp8(ram, r, COUNT) == 2 && g_hm_choose_experience) {
+    HmExperienceChoice choice = g_hm_choose_experience();
+    if (choice == HM_EXPERIENCE_CANCEL) set_dp8(ram, r, COUNT, 0);
+    else ram[HM_LIVESTOCK_FARM_BUILT] = choice == HM_EXPERIENCE_PREPARE_PLOT ? HM_LIVESTOCK_PLOT_PENDING : 0;
   }
   file_screen_end(ram, r, 0x82E0EB, 0x82E7F9);
 }
@@ -736,7 +743,9 @@ void hm_StartFromLoad(uint8_t *ram, HmRegs *r)
 void hm_StartFromNewGame(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82E7F9);
+  bool prepare_plot = ram[HM_LIVESTOCK_FARM_BUILT] == HM_LIVESTOCK_PLOT_PENDING;
   jsl(ram, r, 0xE7F9, 0x83, hm_NewGameSetup);
+  if (prepare_plot) ram[HM_LIVESTOCK_FARM_BUILT] = HM_LIVESTOCK_PLOT_PENDING;
   hm_SpawnAfterLoad(ram, r);                               /* JML */
 }
 void hm_UnusedRewritePlayerName(uint8_t *ram, HmRegs *r)

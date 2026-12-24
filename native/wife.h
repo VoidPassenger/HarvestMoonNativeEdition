@@ -6,6 +6,7 @@
 
 #include "hm_decomp.h"
 #include "host.h"
+unsigned wife_dialog_controls(void);
 
 /* at the start of every GameLoop frame (nothing of the game half done):
  * `regs` are the game's own, copied before any routine is called */

@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "config.h"
 #include "snes.h"
 #include "ppu.h"
 #include "dma.h"
@@ -27,9 +28,12 @@
 #include "saveload.h"
 
 #include "hm_decomp.h"
+#include "hm_vars.h"
+#include "hm_ram.h"
 #include "mods.h"
+#include "helper.h"
 #include "native.h"
-#include "mods.h"
+#include "suitors.h"
 
 /* ── What the decompilation expects (hm_decomp.h) ─────────────────────── */
 uint8_t g_ram[0x20000];
@@ -53,6 +57,7 @@ static uint32_t s_rom_size;
 static uint16_t s_pad[2];             /* the pads as the auto-read latched them */
 static bool s_nmi_flag;               /* RDNMI bit 7 */
 static uint64_t s_apu_cycles;         /* run so far */
+static bool s_livestock_rendering;
 
 /* ── The memory map (LoROM) ───────────────────────────────────────────── */
 static uint8_t hm_cart_read(uint8_t bank, uint16_t a)
@@ -152,10 +157,19 @@ static void cpu_reg_write(uint16_t reg, uint8_t v)
   case 0x4208: s->hTimer = (uint16_t)((s->hTimer & 0x0FF) | (v & 1) << 8); break;
   case 0x4209: s->vTimer = (uint16_t)((s->vTimer & 0x100) | v); break;
   case 0x420A: s->vTimer = (uint16_t)((s->vTimer & 0x0FF) | (v & 1) << 8); break;
-  case 0x420B:                         /* a DMA: done at once */
+  case 0x420B: {                       /* a DMA: done at once */
+    const DmaChannel *oam = &s->dma->channel[4];
+    bool game_oam = (v & 0x10) && oam->bAdr == 4 && oam->aBank == 0x7E &&
+                    oam->aAdr == HM_OAM_COPY && oam->size == 0x220;
+    uint32_t writes = g_ppu->oamWriteCount;
     dma_startDma(s->dma, v, false);
     while (dma_cycle(s->dma)) {}
+    if (s_livestock_rendering && g_ppu->oamWriteCount != writes) {
+      if (game_oam) mods_livestock_oam(g_ram);
+      else g_ppu->livestockLooks = false;
+    }
     break;
+  }
   case 0x420C:
     g_snesrecomp_last_hdmaen = v;
     dma_startDma(s->dma, v, true);
@@ -227,9 +241,10 @@ void hm_io_write_live(uint16_t reg, uint8_t v)
 uint8_t hm_io_read(uint16_t reg) { return cpu_reg_read(reg); }
 
 /* ── Start, frames ────────────────────────────────────────────────────── */
-bool native_hw_init(const uint8_t *rom, uint32_t rom_size, uint8_t *sram, uint32_t sram_size)
+bool native_hw_init(const uint8_t *rom, uint32_t rom_size, uint8_t *sram, uint32_t sram_size, bool mods)
 {
-  g_rom = rom; s_rom_size = rom_size; hm_rom_select(rom, rom_size);   /* USA, or another version (romver.c) */
+  s_livestock_rendering = mods;
+  g_rom = rom; s_rom_size = rom_size;   /* use_rom selected the base cartridge */
   g_hm_sram = sram; g_hm_sram_size = sram_size;
   g_snes = calloc(1, sizeof(Snes));
   if (!g_snes) return false;
@@ -254,6 +269,43 @@ void native_set_pads(uint16_t pad1, uint16_t pad2) { s_pad[0] = pad1; s_pad[1] =
  * then the 256 are in the middle and `left` / `right` columns of the
  * margins are drawn (the rest of them black). Then the vertical blank's
  * own work. */
+static uint8_t foreground[224][kPpuBufWidth];
+static int foreground_start, foreground_end;
+/* Preserve the sub-screen at the actor's screen coordinates before HDMA
+   advances to the next scanline. Bit 15 selects the half-brightness table. */
+static uint16_t actor_sub[224][kPpuBufWidth];
+static int8_t actor_math[224];
+static uint16_t actor_fixed[224];
+static bool actor_uses_sub[224];
+
+uint32_t native_actor_color(int x,int y,uint32_t rgb)
+{
+  int i=x-foreground_start;
+  if ((unsigned)y>=224 || i<0 || x>=foreground_end) return rgb;
+  uint16_t sub=actor_uses_sub[y] ? actor_sub[y][i] : actor_fixed[y];
+  uint32_t result=rgb&0xff000000u;
+  for (int c=0;c<3;c++) {
+    int shift=16-c*8;
+    int value=((rgb>>(shift+3))&31) + actor_math[y]*(int)((sub>>(c*5))&31);
+    if (value<0) value=0;
+    if (sub&0x8000) value>>=1;
+    result|=(uint32_t)g_ppu->brightnessMult[value>31 ? 31 : value]<<shift;
+  }
+  return result;
+}
+
+bool native_sprite_at(int x,int y)
+{
+  return x>=foreground_start && x<foreground_end && (unsigned)y<224 &&
+         (foreground[y][x-foreground_start]&1);
+}
+
+bool native_actor_cover_at(int x,int y)
+{
+  return x>=foreground_start && x<foreground_end && (unsigned)y<224 &&
+         (foreground[y][x-foreground_start]&2);
+}
+
 void native_draw_frame(uint8_t *pixels, int field_w, int left, int right, uint32_t *dialogue)
 {
   int budget = (field_w - 256) / 2;
@@ -290,10 +342,62 @@ void native_draw_frame(uint8_t *pixels, int field_w, int left, int right, uint32
     if (hs > hi) hs = hi;
     g_ppu->hScroll[0] = (uint16_t)((keep & ~0x1FF) | hs);
   }
+  /* Match the final viewport, including asymmetric margins at map edges. */
+  foreground_start=budget-left+mods_ws_offset(left,right);
+  bool outside=g_ram[HM_MAP_ID]<4;
+  bool visitor=outside && g_cfg.expanded_shed && g_ram[HM_VISIT_TICK];
+  bool helper=helper_on_map();
+  bool shed = g_cfg.expanded_shed && (mods_visible_map() == 0x26 || mods_visible_map() == 0x22);
+  int mx,my,pose;
+  bool wedding;
+  int actor=suitors_milo_object(&mx,&my,&pose,&wedding);
+  int parts[128],count=0;
+  uint16_t backup[128];
+  if (actor>=0 && actor<40 && !PPU_forcedBlank(g_ppu)) {
+    for (int i=0;i<128 && g_hm_oam_pieces[i].object!=0xff;i++) {
+      if (g_hm_oam_pieces[i].object!=actor) continue;
+      uint32_t oam=g_ppu->oam[i*2]|((uint32_t)g_ppu->oam[i*2+1]<<16);
+      if (oam!=g_hm_oam_pieces[i].oam) continue;
+      parts[count]=i*2;
+      backup[count++]=g_ppu->oam[i*2];
+      g_ppu->oam[i*2]=(oam&255)|0xe000;
+    }
+  }
+  /* A farmer can use the bag behind the stall even with Milo disabled.
+   * Capture the foreground for both a throw and a tool swap. */
+  bool sack=g_cfg.expanded_shed && g_ram[HM_MAP_ID]==HM_BARN_MAP &&
+            (g_ram[HM_SACK_POSE] || g_ram[HM_TOOL_BACKPACK]==HM_TOOL_HAY_BAG ||
+             g_ram[HM_TOOL_SELECTED]==HM_TOOL_HAY_BAG);
+  int mask_width=(count || hm_cottage_picture(g_ram) || helper || visitor || shed || sack) ? 256+left+right : 0;
+  foreground_end=foreground_start+mask_width;
+  bool barn=g_ram[HM_MAP_ID]==HM_BARN_MAP;
+  bool farm_cover=outside && helper;
   if (dialogue) memset(dialogue, 0, (size_t)field_w * 224 * sizeof *dialogue);
   for (int line = 1; line <= 224; line++) {
     g_snes->vPos = (uint16_t)line;
     ppu_runLine(g_ppu, line);
+    actor_math[line-1]=(PPU_mathEnabled(g_ppu)&16) && PPU_preventMathMode(g_ppu)!=3
+                      ? (PPU_subtractColor(g_ppu) ? -1 : 1) : 0;
+    /* Rain and dusk often use a single color for the entire scanline. */
+    bool half=PPU_halfColor(g_ppu);
+    actor_uses_sub[line-1]=actor_math[line-1] && PPU_addSubscreen(g_ppu);
+    actor_fixed[line-1]=actor_math[line-1] ? (g_ppu->fixedColor&0x7fff)|(half ? 0x8000 : 0) : 0;
+    if (actor_uses_sub[line-1]) {
+      for (int x=0;x<mask_width;x++) {
+        int at=kPpuExtraLeftRight-left+x;
+        uint16_t sub=g_ppu->bgBuffers[1].data[at];
+        uint16_t color=(sub&255) ? PpuPixelColor(g_ppu,sub,at) : g_ppu->fixedColor;
+        actor_sub[line-1][x]=(color&0x7fff)|((half && (sub&255)) ? 0x8000 : 0);
+      }
+    }
+    for (int x=0;x<mask_width;x++) {
+      int at=kPpuExtraLeftRight-left+x;
+      uint8_t mask=(g_ppu->objBuffer.data[at]&255)!=0;
+      /* Mode 1 high-priority BG1 covers the player and livestock. Milo
+       * is composited later and needs that same per-pixel depth test. */
+      if ((barn || farm_cover) && (g_ppu->bgBuffers[0].data[at]>>8)==0xc0) mask|=2;
+      foreground[line-1][x]=mask;
+    }
     if (dialogue && !PPU_forcedBlank(g_ppu) && PPU_mode(g_ppu) == 1) {
       int dst = budget - left + mods_ws_offset(left,right);
       uint32_t *overlay = dialogue + (line-1)*field_w + dst;
@@ -309,6 +413,7 @@ void native_draw_frame(uint8_t *pixels, int field_w, int left, int right, uint32
     }
     dma_doHdma(dma);
   }
+  for (int i=0;i<count;i++) g_ppu->oam[parts[i]]=backup[i];
   /* The PPU draws around the native camera. Centre the finished visible
    * span, including sprites and dialogue, without changing world scroll. */
   if (left != budget || right != budget) {
@@ -321,6 +426,26 @@ void native_draw_frame(uint8_t *pixels, int field_w, int left, int right, uint32
       memset(row, 0, (size_t)dst * sizeof *row);
       memset(row + dst + span, 0, (size_t)(field_w - dst - span) * sizeof *row);
     }
+  }
+  if (count) {
+    uint32_t sprite[HELPER_FRAME*HELPER_FRAME];
+    /* Event scripts can pan sprites independently of the BG1 scroll.
+       Match the camera used by the original pieces in objects.c. */
+    int player_y=hm_rd16(g_ram,HM_PLAYER_Y);
+    int player_dx=(int)hm_rd16(g_ram,HM_PLAYER_X)-mx;
+    bool in_front=player_y>my && player_y-my<40 && abs(player_dx)<32;
+    mx+=budget+mods_ws_offset(left,right)-(int16_t)hm_rd16(g_ram,HM_CAMERA_X)-HELPER_FRAME/2;
+    my-=(int16_t)hm_rd16(g_ram,HM_CAMERA_Y)+HELPER_FRAME/2;
+    if (mods_helper_sprite(pose,pose>=4 ? 7 : 0,sprite))
+      for (int y=0;y<HELPER_FRAME;y++) for (int x=0;x<HELPER_FRAME;x++) {
+        int u=x+mx,v=y+my;
+        uint32_t c=sprite[y*HELPER_FRAME+x];
+        if (!c || u<foreground_start || u>=foreground_end || (unsigned)v>=224) continue;
+        if (in_front && abs(x-HELPER_FRAME/2-player_dx)<16 && native_sprite_at(u,v)) continue;
+        if (wedding && ((c>>8)&255)>((c>>16)&255)+24)
+          c=((c>>8)&255)>115 ? 0xfff8f8ff : 0xffb6bcd3;
+        ((uint32_t*)pixels)[v*field_w+u]=native_actor_color(u,v,c);
+      }
   }
   if (keep >= 0) g_ppu->hScroll[0] = (uint16_t)keep;
   g_snes->vPos = 225;
@@ -347,7 +472,11 @@ static void mem_func(SaveLoadInfo *i, void *data, size_t n)
 static void machine_saveload(MemSli *m)
 {
   Snes *s = g_snes;
+  /* Old mod sections have exactly five men. Keep Milo's daily flags and
+     hearts in the reserved native RAM instead of shifting later fields. */
+  if (!m->load && m->p) hm_wr16(g_ram,HM_MILO_STATE,g_hm_suitor[HM_MILO]);
   mem_func(&m->sli, g_ram, sizeof g_ram);
+  if (m->load) g_hm_suitor[HM_MILO]=hm_rd16(g_ram,HM_MILO_STATE);
   SL(m, s->ramAdr); SL(m, s->nmiEnabled); SL(m, s->hIrqEnabled); SL(m, s->vIrqEnabled);
   SL(m, s->autoJoyRead); SL(m, s->hTimer); SL(m, s->vTimer); SL(m, s->multiplyA);
   SL(m, s->multiplyResult); SL(m, s->divideA); SL(m, s->divideResult);
@@ -368,7 +497,26 @@ static void mods_part(MemSli *m) { mods_saveload(&m->sli); }
 static void bag_part(MemSli *m) { mods_bag_saveload(&m->sli); }
 static void bag_counts_part(MemSli *m) { mods_bag_counts_saveload(&m->sli); }   /* how many of each */
 static void feed_part(MemSli *m) { mods_feed_saveload(&m->sli); }   /* the cows fed by hand */
-static void (*const kParts[])(MemSli *) = { machine_saveload, mods_part, bag_part, bag_counts_part, feed_part };
+static void livestock_oam_part(MemSli *m)
+{
+  /* OAM and its pending WRAM upload can describe different animation frames. */
+  SL(m, g_hm_oam_pieces);
+  SL(m, g_ppu->livestockOam);
+  SL(m, g_ppu->livestockLooks);
+}
+static void options_part(MemSli *m)
+{
+  uint8_t bytes[DIARY_OPTIONS_SIZE];
+  if (m->p && !m->load) config_diary_snapshot(bytes);
+  SL(m, bytes);
+  if (m->p && m->load && !m->err && s_livestock_rendering) {
+    if (hm_diary_loaded(g_ram)) config_diary_resume(bytes);
+    else config_diary_end();
+  }
+}
+static void (*const kParts[])(MemSli *) = {
+  machine_saveload, mods_part, bag_part, bag_counts_part, feed_part, livestock_oam_part, options_part,
+};
 enum { PARTS = sizeof kParts / sizeof kParts[0] };
 static size_t part_size(void (*part)(MemSli *))
 {
@@ -406,6 +554,24 @@ bool native_state_load(const uint8_t *buf, size_t size)
   MemSli m = { { mem_func, NULL }, (uint8_t *)buf, 0, size, true, false };
   for (int n = 0; n < parts; n++) kParts[n](&m);
   if (m.err) return false;
+  /* Older states stored the second incubator at the start of the extra
+   * sprite pool. Transfer only an identifiable event, never a sprite. */
+  if (hm_livestock_expanded(g_ram) && hm_rd16(g_ram,HM_GOBJ_COUNT)<=GOBJ_MAX) {
+    unsigned last=HM_EXPANDED_EVENT_SLOTS-1;
+    uint8_t *old=g_ram+HM_EXTRA_EVENTS+(last-HM_BASE_EVENT_SLOTS)*64;
+    if (old[SLOT_IN_USE]==1 && old[SLOT_NUMBER]==last) {
+      memcpy(g_ram+hm_event_address(last),old,64);
+      memset(old,0,64);
+    }
+  }
+  if (parts < 6 || !s_livestock_rendering) {
+    g_hm_oam_pieces[0].object = 0xFF;
+    g_ppu->livestockLooks = false;
+  }
+  if (parts < 7 && s_livestock_rendering) {
+    if (hm_diary_loaded(g_ram)) config_diary_legacy_state(g_hm_sram, g_ram[0x098e] & 1);
+    else config_diary_end();
+  }
   mods_state_loaded(parts >= 2, parts >= 3, parts >= 4, parts >= 5);
   return true;
 }
@@ -413,8 +579,9 @@ bool native_state_load(const uint8_t *buf, size_t size)
 /* A new start (another ROM, a reset): the chips as at power on. */
 void native_hw_reset(const uint8_t *rom, uint32_t rom_size)
 {
-  g_rom = rom; s_rom_size = rom_size; hm_rom_select(rom, rom_size);   /* USA, or another version (romver.c) */
+  g_rom = rom; s_rom_size = rom_size;   /* use_rom selected the base cartridge */
   memset(g_ram, 0, sizeof g_ram);
+  g_hm_oam_pieces[0].object = 0xFF;
   ppu_reset(g_ppu);
   apu_reset(g_snes->apu);
   dma_reset(g_snes->dma);

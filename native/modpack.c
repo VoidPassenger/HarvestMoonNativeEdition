@@ -7,7 +7,7 @@
  *   mods/
  *     My mod/
  *       mod.ini        [Mod] Name, Author, Version, Description, ROM (optional;
- *                      ROM = USA, Europe, Japan: the ROMs it is for, USA if it says nothing)
+ *                      ROM = USA, Europe, Japan, Germany: the ROMs it is for, USA if it says nothing)
  *       *.ips, *.bps   patches to the game's ROM, applied in name order
  *
  * Patches are the ROM hackers' usual ones (Lunar IPS, Floating IPS, beat...)
@@ -78,13 +78,14 @@ static void read_ini(ModPack *m)
     else if (!SDL_strcasecmp(k, "author")) snprintf(m->author, sizeof m->author, "%s", v);
     else if (!SDL_strcasecmp(k, "version")) snprintf(m->version, sizeof m->version, "%s", v);
     else if (!SDL_strcasecmp(k, "description")) snprintf(m->desc, sizeof m->desc, "%s", v);
-    else if (!SDL_strcasecmp(k, "rom")) {             /* ROM = USA, Europe, Japan (one or more) */
+    else if (!SDL_strcasecmp(k, "rom")) {             /* ROM = USA, Europe, Japan, Germany (one or more) */
       char list[200]; snprintf(list, sizeof list, "%s", v);
       uint8_t roms = 0;
       for (char *t = strtok(list, ",;/ "); t; t = strtok(NULL, ",;/ ")) {
         if (!SDL_strcasecmp(t, "usa") || !SDL_strcasecmp(t, "us") || !SDL_strcasecmp(t, "ntsc")) roms |= 1 << HM_ROM_USA;
         else if (!SDL_strcasecmp(t, "europe") || !SDL_strcasecmp(t, "eu") || !SDL_strcasecmp(t, "pal")) roms |= 1 << HM_ROM_EUROPE;
         else if (!SDL_strcasecmp(t, "japan") || !SDL_strcasecmp(t, "jp") || !SDL_strcasecmp(t, "jpn")) roms |= 1 << HM_ROM_JAPAN;
+        else if (!SDL_strcasecmp(t, "germany") || !SDL_strcasecmp(t, "de") || !SDL_strcasecmp(t, "deu")) roms |= 1 << HM_ROM_GERMANY;
       }
       if (roms) { m->roms = roms; m->roms_stated = true; }
     }

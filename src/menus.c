@@ -227,6 +227,15 @@ static void moved(uint8_t *ram, HmRegs *r, uint8_t to)
 void hm_ListInputs(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x84C540);
+  /* In the shed only, the second column now has one more row.
+     Preserve the original list and its blink/erase routines. */
+  bool guide=hm_sack_guide(ram);
+  if (guide && ram[HM_ARROW_PLACE]>=11 && (rd16(ram,r,HM_PAD1_REPEAT)&(BTN_UP|BTN_DOWN))) {
+    beep(ram,r,3,0xC5E2);
+    erase_arrow_if(ram,r,false,0xC5F4);
+    moved(ram,r,ram[HM_ARROW_PLACE]==11 ? 12 : 11);
+    return;
+  }
   if (pressed(ram, r, HM_PAD1_REPEAT, BTN_DOWN)) {
     beep(ram, r, 3, 0xC5E2);
     if (!erase_arrow_if(ram, r, true, 0xC5F4)) return;
@@ -244,7 +253,8 @@ void hm_ListInputs(uint8_t *ram, HmRegs *r)
     beep(ram, r, 3, 0xC662);
     if (!erase_arrow_if(ram, r, true, 0xC674)) return;
     r->c = 0;                                         /* CLC; ADC #$0B */
-    moved(ram, r, (uint8_t)(rd8(ram, r, HM_ARROW_PLACE) + 0x0B));
+    uint8_t row=rd8(ram,r,HM_ARROW_PLACE);
+    moved(ram,r,0x0b+(guide && row>0 ? 1 : row));
   } else if (pressed(ram, r, HM_PAD1_REPEAT, BTN_LEFT)) {
     beep(ram, r, 3, 0xC695);
     if (!erase_arrow_if(ram, r, false, 0xC6A7)) return;
@@ -258,6 +268,7 @@ void hm_ListInputs(uint8_t *ram, HmRegs *r)
     r->a = at;                                        /* LDA #0; XBA; LDA $018A */
     r->c = at >= 0x0B;
     if (at >= 0x0B) {
+      if (guide && at==12) ram[HM_SACK_NOTICE]=SACK_GUIDE;
       wr8(ram, r, HM_INPUT_STATE, 1);
       r->a = 1;
       jsl83(ram, r, 0xC5B1, hm_DrawTextBoxArrow);

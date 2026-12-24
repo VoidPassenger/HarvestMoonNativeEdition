@@ -55,6 +55,7 @@ void config_default_pad(Config *c)
     SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
     SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT };
   memcpy(c->pad, p, sizeof p);
+  c->pad_custom=false;
 }
 const char *const kLangs[] = { "en", "es", "it", "pt-BR", "fr", "de", "ru" };
 
@@ -85,6 +86,8 @@ void config_defaults(Config *c)
   memset(c, 0, sizeof *c);
   c->touch_size=100;
   c->smooth = true;
+  c->native_paint = c->expanded_shed = true;
+  c->animal_variety = c->restored_stone_walls = c->reinforced_fences = true;
   c->analog_stick = true;
   c->context_buttons = true;
   strcpy(c->tool_order, "ABCDEFGHIJKLMNOPQRSTUVWX");
@@ -107,6 +110,55 @@ void config_defaults(Config *c)
   default_language(c);
   snprintf(c->last_seen_version, sizeof c->last_seen_version, "%s", HM_NATIVE_VERSION);
 }
+
+void config_apply_experience(Config *c, bool native, int widescreen)
+{
+  Config defaults;
+  config_defaults(&defaults);
+  c->widescreen = native ? defaults.widescreen : widescreen;
+  c->smooth = native && defaults.smooth;
+  c->exact_pixels = false;
+  c->filter = c->zoom = 0;
+  c->sprite_limits = !native;
+  c->border_background = BORDER_BLACK;
+  c->fast_text = native && defaults.fast_text;
+  c->pause_menu = native && defaults.pause_menu;
+  c->title_options = native && defaults.title_options;
+  c->endless = native && defaults.endless;
+  c->walk_crops = native && defaults.walk_crops;
+  c->single_seed = native && defaults.single_seed;
+  c->mouse = native && defaults.mouse;
+  c->crop_bag = native;
+  c->hand_feed = native && defaults.hand_feed;
+  c->farm_helper = native;
+  c->wife_help = native && defaults.wife_help;
+  c->wife_clothes = native && defaults.wife_clothes;
+  c->goddess = native && defaults.goddess;
+  c->male_suitors = native && defaults.male_suitors;
+  c->remote_tool_shed = native && defaults.remote_tool_shed;
+  c->nearby_hearts = c->livestock_expansion = native;
+  c->farm_expansion = native ? 1 : 0;
+  c->native_paint = c->expanded_shed = native;
+  c->animal_variety = c->restored_stone_walls = c->reinforced_fences = native;
+  c->money_hud = false;
+  c->endurance = native ? ENDURANCE_25 : ENDURANCE_OFF;
+  c->day_length = native ? DAY_LENGTH_6 : DAY_LENGTH_OFF;
+  c->context_buttons = native && defaults.context_buttons;
+  c->classic_touch_hud = native && defaults.classic_touch_hud;
+  c->keyboard_hud = native && defaults.keyboard_hud;
+  c->gamepad_hud = native && defaults.gamepad_hud;
+  c->touch_walk = native && defaults.touch_walk;
+  c->analog_stick = native && defaults.analog_stick;
+  c->second_screen = native && defaults.second_screen;
+  c->money = c->stamina = c->freeze_clock = c->stock = c->infinite_stones = c->bags = false;
+  c->early_horse = c->grown_horse = c->open_mountain_path = false;
+  c->water = c->livestock_feed = c->affection = c->joy = c->shipments = c->walls = false;
+  c->tool_level = 0;
+  c->weather = WEATHER_STOCK;
+}
+
+static bool s_preview;
+void config_preview(bool active) { s_preview = active; }
 
 static void trim(char *t)
 {
@@ -176,7 +228,11 @@ void config_load(void)
   config_defaults(&g_cfg);
   char path[1100]; path_of(path, sizeof path, "config.ini");
   FILE *f = fopen(path, "r");
-  bool have_last_seen = false;
+  bool have_pad_custom=false;
+  bool have_helper = false, have_tool_level = false;
+  bool have_shed = false, have_last_seen = false, have_native_paint = false;
+  bool have_animal_variety = false, have_restored_walls = false, have_reinforced_fences = false;
+  bool have_legacy_animals = false, legacy_chickens = false, legacy_cows = false;
   if (f) {
     char line[1400], section[32] = "";
     while (fgets(line, sizeof line, f)) {
@@ -198,7 +254,10 @@ void config_load(void)
         else if (!strcmp(k, "vsync")) c->vsync = yes(v);
         else if (!strcmp(k, "spritelimits")) c->sprite_limits = yes(v);
         else if (!strcmp(k, "widescreen")) c->widescreen = !strcmp(v, "2") ? WIDESCREEN_UNLIMITED : yes(v) ? WIDESCREEN_16_9 : WIDESCREEN_OFF;
-        else if (!strcmp(k, "borderbackground")) { int n=atoi(v); c->border_background=n>=0 && n<=2 ? n : 0; }
+        else if (!strcmp(k, "borderbackground")) {
+          int n = atoi(v);
+          c->border_background = n >= 0 && n < BORDER_COUNT ? n : BORDER_BLACK;
+        }
         else if (!strcmp(k, "zoom")) { int z = atoi(v); c->zoom = z >= 0 && z <= 3 ? z : 0; }
         else if (!strcmp(k, "exactpixels")) c->exact_pixels = yes(v);
         else if (!strcmp(k, "filter")) { c->filter = atoi(v); if (c->filter == 4) { c->filter = 0; c->smooth = true; } if (c->filter < 0 || c->filter > 3) c->filter = 0; }
@@ -206,7 +265,11 @@ void config_load(void)
       } else if (!strcmp(section, "[sound]")) {
         if (!strcmp(k, "volume")) { c->volume = atoi(v); if (c->volume < 0) c->volume = 0; if (c->volume > 100) c->volume = 100; }
       } else if (!strcmp(section, "[general]")) {
-        if (!strcmp(k, "language")) {
+        if (!strcmp(k, "nativepaint")) {
+          c->native_paint = yes(v);
+          have_native_paint = true;
+        }
+        else if (!strcmp(k, "language")) {
           const char *code = supported_language(v);
           if (code) {
             snprintf(c->language, sizeof c->language, "%s", code);
@@ -215,6 +278,8 @@ void config_load(void)
         }
         else if (!strcmp(k, "showlauncher")) c->show_launcher = yes(v);
         else if (!strcmp(k, "fastforward")) { c->ff_speed = atoi(v); if (c->ff_speed < 2 || c->ff_speed > 8) c->ff_speed = 3; }
+        else if (!strcmp(k,"updateskipped")) SDL_strlcpy(c->update_skipped,v,sizeof c->update_skipped);
+        else if (!strcmp(k,"updatedelay")) c->update_delay=SDL_clamp(atoi(v),0,3);
         else if (!strcmp(k, "lastseenversion") && *v) { snprintf(c->last_seen_version, sizeof c->last_seen_version, "%s", v); have_last_seen = true; }
       } else if (!strcmp(section, "[improvements]")) {
         if (!strcmp(k,"toolorder") && strlen(v)==24) {
@@ -223,7 +288,14 @@ void config_load(void)
           if (mask==0xffffffu) strcpy(c->tool_order,v);
         }
         else if (!strcmp(k, "fasttext")) c->fast_text = yes(v);
-        else if (!strcmp(k, "daylength")) { c->day_length = atoi(v); if (c->day_length < 0 || c->day_length > 4) c->day_length = 0; }
+        else if (!strcmp(k, "endurance")) {
+          int level = atoi(v);
+          c->endurance = level >= 0 && level < ENDURANCE_COUNT ? level : ENDURANCE_OFF;
+        }
+        else if (!strcmp(k, "daylength")) {
+          int length = atoi(v);
+          c->day_length = length >= 0 && length < DAY_LENGTH_COUNT ? length : DAY_LENGTH_OFF;
+        }
         else if (!strcmp(k, "pausemenu")) c->pause_menu = yes(v);
         else if (!strcmp(k, "titleoptions")) c->title_options = yes(v);
         else if (!strcmp(k, "endless")) c->endless = yes(v);
@@ -234,14 +306,42 @@ void config_load(void)
         else if (!strcmp(k, "remotetoolshed")) c->remote_tool_shed = yes(v);
         else if (!strcmp(k, "cropbag")) c->crop_bag = yes(v);
         else if (!strcmp(k, "nearbyhearts")) c->nearby_hearts = yes(v);
+        else if (!strcmp(k, "moneyhud")) c->money_hud = yes(v);
         else if (!strcmp(k, "handfeeding")) c->hand_feed = yes(v);
-        else if (!strcmp(k, "goldtools")) c->gold_tools = yes(v);
+        else if (!strcmp(k, "animalvariety")) {
+          c->animal_variety = yes(v);
+          have_animal_variety = true;
+        }
+        else if (!strcmp(k, "restoredstonewalls")) {
+          c->restored_stone_walls = yes(v);
+          have_restored_walls = true;
+        }
+        else if (!strcmp(k, "reinforcedfences")) {
+          c->reinforced_fences = yes(v);
+          have_reinforced_fences = true;
+        }
+        else if (!strcmp(k, "chickenbreeds")) {
+          legacy_chickens = yes(v);
+          have_legacy_animals = true;
+        }
+        else if (!strcmp(k, "cowpatterns")) {
+          legacy_cows = yes(v);
+          have_legacy_animals = true;
+        }
+        else if (!strcmp(k, "livestockexpansion")) c->livestock_expansion = yes(v);
+        else if (!strcmp(k, "farmexpansion")) c->farm_expansion = !strcmp(v, "2") ? 2 : yes(v);
+        else if (!strcmp(k, "goldtools") && !have_tool_level) c->tool_level = yes(v) ? 2 : 0;
+        else if (!strcmp(k, "expandedshed")) { c->expanded_shed = yes(v); have_shed = true; }
+        else if (!strcmp(k, "farmhelper")) { c->farm_helper = yes(v); have_helper = true; }
         else if (!strcmp(k, "wifehelps")) c->wife_help = yes(v);
         else if (!strcmp(k, "wifeoldclothes")) c->wife_clothes = yes(v);
         else if (!strcmp(k, "harvestgoddess")) c->goddess = yes(v);
         else if (!strcmp(k, "malesuitors")) c->male_suitors = yes(v);
       } else if (!strcmp(section, "[cheats]")) {
-        if (!strcmp(k, "money")) c->money = yes(v);
+        if (!strcmp(k, "toollevel")) {
+          c->tool_level = !strcmp(v, "2") ? 2 : !strcmp(v, "1") ? 1 : 0;
+          have_tool_level = true;
+        } else if (!strcmp(k, "money")) c->money = yes(v);
         else if (!strcmp(k, "stamina")) c->stamina = yes(v);
         else if (!strcmp(k, "water")) c->water = yes(v);
         else if (!strcmp(k, "livestock_feed")) c->livestock_feed = yes(v);
@@ -254,6 +354,7 @@ void config_load(void)
         else if (!strcmp(k, "openmountainpath")) c->open_mountain_path = yes(v);
         else if (!strcmp(k, "freezeclock")) c->freeze_clock = yes(v);
         else if (!strcmp(k, "stock")) c->stock = yes(v);
+        else if (!strcmp(k, "infinitestones")) c->infinite_stones = yes(v);
         else if (!strcmp(k, "bags")) c->bags = yes(v);
         else if (!strcmp(k, "weather")) { c->weather = atoi(v); if (c->weather < 0 || c->weather > 3) c->weather = 0; }
       } else if (!strcmp(section, "[touch]")) {
@@ -277,6 +378,8 @@ void config_load(void)
       } else if (!strcmp(section, "[mods]")) {
         if (!strcmp(k, "on")) snprintf(c->mods_on, sizeof c->mods_on, "%s", v);
       } else if (!strcmp(section, "[gamepad]")) {
+        if (!strcmp(k,"custom")) { have_pad_custom=true; c->pad_custom=yes(v); }
+        if (!strcmp(k,"icons")) c->pad_icons=SDL_clamp(atoi(v),0,3);
         for (int i = 0; i < NBUTTONS; i++)
           if (!strcmp(k, kButtons[i].ini)) {
             SDL_GamepadButton b = SDL_GetGamepadButtonFromString(v);
@@ -286,35 +389,55 @@ void config_load(void)
     }
     fclose(f);
   }
+  if (!have_pad_custom) {
+    Config initial;
+    config_default_pad(&initial);
+    g_cfg.pad_custom=memcmp(g_cfg.pad,initial.pad,sizeof initial.pad)!=0;
+  }
+  if (!have_helper) g_cfg.farm_helper = g_cfg.native_paint && g_cfg.livestock_expansion;
   /* no key yet (a new install, or one from before this): nothing was
    * skipped, so "what's new" must not show for it either */
   if (!have_last_seen) snprintf(g_cfg.last_seen_version, sizeof g_cfg.last_seen_version, "%s", HM_NATIVE_VERSION);
+  if (g_cfg.sprite_limits && !g_cfg.smooth && !g_cfg.classic_touch_hud &&
+      !g_cfg.keyboard_hud && !g_cfg.gamepad_hud && !g_cfg.livestock_expansion && !g_cfg.farm_expansion) {
+    if (!have_native_paint) g_cfg.native_paint = false;
+    if (!have_animal_variety && !have_legacy_animals) g_cfg.animal_variety = g_cfg.native_paint;
+    if (!have_restored_walls) g_cfg.restored_stone_walls = false;
+    if (!have_reinforced_fences) g_cfg.reinforced_fences = false;
+  }
+  if (!have_shed) g_cfg.expanded_shed = g_cfg.native_paint;
+  if (g_cfg.expanded_shed) g_cfg.native_paint=true;
+  if (!have_animal_variety && have_legacy_animals)
+    g_cfg.animal_variety = legacy_chickens || legacy_cows;
   keys_load();
 }
 
 void config_save(void)
 {
+  if (s_preview) return;
+  const Config *c = config_device_settings();
   char path[1100]; path_of(path, sizeof path, "config.ini");
   FILE *f = fopen(path, "w");
   if (f) {
-    const Config *c = &g_cfg;
     fprintf(f, "# Harvest Moon (native build). The launcher (Esc) writes this file;\n"
                "# it can be edited by hand too.\n\n");
-    fprintf(f, "[General]\nLanguage = %s\nShowLauncher = %d\nFastForward = %d\nLastSeenVersion = %s\n\n",
-            c->follow_system_language ? "auto" : c->language, c->show_launcher, c->ff_speed, c->last_seen_version);
+    fprintf(f, "[General]\nLanguage = %s\nShowLauncher = %d\nFastForward = %d\nLastSeenVersion = %s\nNativePaint = %d\n",
+            c->follow_system_language ? "auto" : c->language, c->show_launcher, c->ff_speed, c->last_seen_version, c->native_paint);
+    fprintf(f, "UpdateSkipped = %s\nUpdateDelay = %d\n\n",c->update_skipped,c->update_delay);
     fprintf(f, "[Games]\nRom = %s\n", c->rom);
     for (int i = 0; i < c->ngames; i++) fprintf(f, "Game%d = %s\n", i + 1, c->games[i]);
     fprintf(f, "\n[Video]\nFullscreen = %d\nScale = %d\nVSync = %d\nSpriteLimits = %d\n# Widescreen: 0 original (4:3), 1 16:9, 2 without limit\nWidescreen = %d\nBorderBackground = %d\nExactPixels = %d\nSmoothPixels = %d\nZoom = %d\n# Filter: 0 none, 1 scanlines, 2 CRT, 3 green\nFilter = %d\n\n",
             c->fullscreen, c->scale, c->vsync, c->sprite_limits, c->widescreen, c->border_background, c->exact_pixels, c->smooth, c->zoom, c->filter);
     fprintf(f, "[Sound]\nVolume = %d\n\n", c->volume);
-    fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nHandFeeding = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
-            c->fast_text, c->day_length, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->hand_feed, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
-    fprintf(f,"RemoteToolShed = %d\nNearbyHearts = %d\nGoldTools = %d\nToolOrder = %s\n\n",
-            c->remote_tool_shed,c->nearby_hearts,c->gold_tools,c->tool_order);
-    fprintf(f, "[Cheats]\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nBags = %d\nWeather = %d\n",
-            c->money, c->stamina, c->freeze_clock, c->stock, c->bags, c->weather);
+    fprintf(f, "[Improvements]\nFastText = %d\nDayLength = %d\nEndurance = %d\nPauseMenu = %d\nTitleOptions = %d\nEndless = %d\nWalkThroughCrops = %d\nOneSeedAtATime = %d\nMouseControls = %d\nCropBag = %d\nHandFeeding = %d\nLivestockExpansion = %d\nFarmExpansion = %d\nExpandedShed = %d\nFarmHelper = %d\nWifeHelps = %d\nWifeOldClothes = %d\nHarvestGoddess = %d\nMaleSuitors = %d\n\n",
+            c->fast_text, c->day_length, c->endurance, c->pause_menu, c->title_options, c->endless, c->walk_crops, c->single_seed, c->mouse, c->crop_bag, c->hand_feed, c->livestock_expansion, c->farm_expansion, c->expanded_shed, c->farm_helper, c->wife_help, c->wife_clothes, c->goddess, c->male_suitors);
+    fprintf(f,"RemoteToolShed = %d\nNearbyHearts = %d\nMoneyHUD = %d\nToolOrder = %s\nAnimalVariety = %d\nRestoredStoneWalls = %d\nReinforcedFences = %d\n\n",
+            c->remote_tool_shed,c->nearby_hearts,c->money_hud,c->tool_order,c->animal_variety,c->restored_stone_walls,c->reinforced_fences);
+    fprintf(f, "[Cheats]\nToolLevel = %d\nMoney = %d\nStamina = %d\nFreezeClock = %d\nStock = %d\nInfiniteStones = %d\nBags = %d\nWeather = %d\n",
+            c->tool_level, c->money, c->stamina, c->freeze_clock, c->stock, c->infinite_stones, c->bags, c->weather);
     fprintf(f,"water = %d\nlivestock_feed = %d\naffection = %d\njoy = %d\nshipments = %d\nwalls = %d\nEarlyHorse = %d\nGrownHorse = %d\nOpenMountainPath = %d\n\n",
-            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls, c->early_horse, c->grown_horse, c->open_mountain_path);
+            c->water, c->livestock_feed, c->affection, c->joy, c->shipments, c->walls, c->early_horse, c->grown_horse,
+            c->open_mountain_path);
     fprintf(f, "[Touch]\n# Controls: 0 shown when the screen is touched, 1 always, 2 never\nControls = %d\nAnalogStick = %d\nSecondScreen = %d\n\n",
             c->touch, c->analog_stick, c->second_screen);
     fprintf(f,"ContextButtons = %d\nTouchWalk = %d\n",c->context_buttons,c->touch_walk);
@@ -329,6 +452,7 @@ void config_save(void)
     fprintf(f, "[Mods]\n# the folders in mods/ that are turned on, applied in this order\nOn = %s\n\n", c->mods_on);
     fprintf(f, "[Gamepad]\n# SDL gamepad button names: a (bottom), b (right), x (left), y (top),\n"
                "# back, start, leftshoulder, rightshoulder, dpup, dpdown, dpleft, dpright...\n");
+    fprintf(f,"Icons = %d\nCustom = %d\n",c->pad_icons,c->pad_custom);
     for (int i = 0; i < NBUTTONS; i++) {
       const char *n = c->pad[i] == SDL_GAMEPAD_BUTTON_INVALID ? NULL : SDL_GetGamepadStringForButton(c->pad[i]);
       fprintf(f, "%s = %s\n", kButtons[i].ini, n ? n : "none");

@@ -40,6 +40,7 @@ void hm_ToolUsedSound1(uint8_t *ram, HmRegs *r)
   if (sound == 2) return;
   hm_dp_w16(ram, r, NOISE_CHOICE, sound);
   uint16_t tool = hm_bus_rd8(ram, db_(r, HM_TOOL_SELECTED));
+  if (tool==HM_TOOL_HAY_BAG) return;
   hm_dp_w16(ram, r, NOISE_TOOL, tool);
   r->c = 0;                                                /* ASL, CLC; ADC */
   r->x = idx(r, (uint16_t)(tool * 3));                     /* TAX */
@@ -73,6 +74,7 @@ void hm_ToolUsedSound2(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x828FF3);
   uint8_t entry = r->p;
   uint8_t tool = hm_bus_rd8(ram, db_(r, HM_TOOL_SELECTED));
+  if (tool==HM_TOOL_HAY_BAG) return;
   r->a = tool;                                             /* LDA #0; XBA; LDA $0921 */
   uint8_t noted = hm_bus_rd8(ram, db_(r, HM_LOADED_TOOL_SOUND));
   r->c = tool >= noted;

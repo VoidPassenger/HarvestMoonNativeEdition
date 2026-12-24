@@ -16,8 +16,19 @@ typedef struct { const char *ini, *label; uint16_t mask; } ButtonInfo;
 extern const ButtonInfo kButtons[NBUTTONS];
 
 enum { WEATHER_STOCK, WEATHER_SUNNY, WEATHER_RAIN, WEATHER_NO_STORMS };
+enum { ENDURANCE_OFF, ENDURANCE_23, ENDURANCE_25, ENDURANCE_50, ENDURANCE_75,
+       ENDURANCE_UNLIMITED, ENDURANCE_COUNT };
+static inline unsigned endurance_bonus(unsigned level)
+{
+  static const uint8_t percent[ENDURANCE_COUNT]={0,23,25,50,75,0};
+  return level<ENDURANCE_COUNT ? percent[level] : 0;
+}
+enum { DAY_LENGTH_OFF, DAY_LENGTH_4_5, DAY_LENGTH_6, DAY_LENGTH_9, DAY_LENGTH_12,
+       DAY_LENGTH_15, DAY_LENGTH_20, DAY_LENGTH_COUNT };
 
 enum { WIDESCREEN_OFF, WIDESCREEN_16_9, WIDESCREEN_UNLIMITED };
+enum { BORDER_BLACK, BORDER_HENHOUSE, BORDER_ORCHARD, BORDER_WHEAT,
+       BORDER_TILES, BORDER_STARS, BORDER_COUNT };
 
 typedef struct {
   /* games */
@@ -34,13 +45,19 @@ typedef struct {
   int ff_speed;                      /* fast forward: 2, 3, 4, 6 */
   char language[8];                  /* interface locale code, e.g. "pt-BR" */
   bool show_launcher;                /* the launcher first, at start */
-  char last_seen_version[16];        /* update.c: "what's new" shows once past this */
+  char last_seen_version[16];
+  char update_skipped[32];
+  int update_delay; /* launches until the next reminder, shared by all diaries */
   /* improvements (the recompilation's quality-of-life package) */
-  bool fast_text, pause_menu, title_options, endless, walk_crops, single_seed, mouse, crop_bag, hand_feed, wife_help, wife_clothes, goddess, male_suitors;
-  int day_length;                    /* 0 off; 1 1.5x, 2 2x, 3 3x, 4 4x */
-  bool gold_tools;
+  bool fast_text, pause_menu, title_options, endless, walk_crops, single_seed, mouse, crop_bag, hand_feed, livestock_expansion, farm_helper, wife_help, wife_clothes, goddess, male_suitors;
+  int farm_expansion;                 /* 0 original, 1 +15%, 2 +30% */
+  bool native_paint, expanded_shed;
+  bool animal_variety, restored_stone_walls, reinforced_fences;
+  int endurance;                     /* ENDURANCE_* */
+  int day_length;                    /* DAY_LENGTH_* */
   /* cheats */
-  bool money, stamina, freeze_clock, stock, bags;
+  int tool_level;                    /* 0 off, 1 basic, 2 gold and sprinkler */
+  bool money, stamina, freeze_clock, stock, infinite_stones, bags;
   bool early_horse, grown_horse, open_mountain_path;
   int weather;                       /* WEATHER_* */
   /* controls */
@@ -55,6 +72,8 @@ typedef struct {
   char mods_on[2048];
   SDL_Scancode keys[NBUTTONS];
   SDL_GamepadButton pad[NBUTTONS];
+  bool pad_custom;
+  int pad_icons; /* 0 automatic, 1 PlayStation, 2 Xbox, 3 SNES */
   bool remote_tool_shed, context_buttons;
   bool classic_touch_hud, keyboard_hud, gamepad_hud;
   struct TouchPlacement classic_placement[3];
@@ -63,8 +82,10 @@ typedef struct {
   bool water, livestock_feed, affection, joy, shipments, walls;
   bool touch_walk;
   bool nearby_hearts;
+  bool money_hud;
   bool follow_system_language;
   int border_background;
+  bool helper_move_in;               /* this diary enabled Milo after starting */
 } Config;
 
 enum { TOUCH_ORIGINAL_COUNT = 11, HUD_PORTRAIT = 14, HUD_CLOCK, HUD_HAND, HUD_PACK, HUD_DOG, HUD_HORSE, TOUCH_BUTTON_COUNT };
@@ -74,10 +95,25 @@ enum { TOUCH_ORIGINAL_COUNT = 11, HUD_PORTRAIT = 14, HUD_CLOCK, HUD_HAND, HUD_PA
 extern Config g_cfg;
 extern const char *const kLangs[7];
 void config_defaults(Config *c);
+void config_apply_experience(Config *c, bool native, int widescreen);
+void config_preview(bool active);
 void config_default_keys(Config *c);
 void config_default_pad(Config *c);
 void config_load(void);
 void config_save(void);
+/* Profile bytes are shared by diary backups and the optional last part of
+ * quick states. No host structs, pointers or platform key codes on disk. */
+enum { DIARY_OPTIONS_BASE=0x3b00, DIARY_OPTIONS_SIZE=128 };
+static inline bool config_helper_ready(void) { return g_cfg.farm_helper && !g_cfg.helper_move_in; }
+void config_helper_changed(bool was_enabled, bool in_progress);
+void config_diary_begin(void);
+void config_diary_end(void);
+void config_diary_load(uint8_t *sram,unsigned slot);
+void config_diary_legacy_state(uint8_t *sram,unsigned slot);
+void config_diary_write(uint8_t *sram,unsigned slot);
+void config_diary_snapshot(uint8_t *bytes);
+void config_diary_resume(const uint8_t *bytes);
+const Config *config_device_settings(void);
 const char *config_dir(void);        /* the program's folder ("" when unknown); on Android the
                                         app's own folder in the shared storage */
 void config_add_game(const char *path);

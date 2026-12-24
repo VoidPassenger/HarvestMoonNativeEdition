@@ -83,6 +83,11 @@ static void next_step(uint8_t *ram, HmRegs *r)               /* INC $096F */
 {
   wr8(ram, r, HM_INTERACTION_STEP, (uint8_t)(rd8(ram, r, HM_INTERACTION_STEP) + 1));
 }
+static void set_step(uint8_t *ram, HmRegs *r, uint8_t s)
+{
+  set_a8(r, s);
+  wr8(ram, r, HM_INTERACTION_STEP, s);
+}
 /* INC $0970; LDA $0970; CMP #n: has the counter reached n? */
 static bool count_to(uint8_t *ram, HmRegs *r, uint8_t n)
 {
@@ -558,8 +563,8 @@ void hm_PlayerAction_50(uint8_t *ram, HmRegs *r) {
  * $2E ($81:DE1C): the ranch's counter. Closed before the ranch's first
  * event ($7F1F68 bit 0) or on days with $0196 bits 1 / 3 (text $03D0);
  * otherwise the menu (text $0305; B closes it). The answers:
- *   0 a cow: one a day ($7F1F5A bit 5, text $03B6), at most 12 ($7F1F0A,
- *     text $03B7); "sure?" (text $0307); then the barn must have room
+ *   0 a cow: one a day ($7F1F5A bit 5, text $03B6), at most 12 or 20
+ *     after expansion ($7F1F0A, text $03B7); "sure?" (text $0307); then the pasture must have room
  *     ($7F1F29 >= 16 x (cows + 1 + chickens), text $0306), and 5,000 G
  *     (AddMoney -500, text $0304 if not): text $0308, $7F1F5A bits 1 and
  *     5 (it comes tomorrow), one more cow, +20 happiness;
@@ -617,6 +622,9 @@ static void happiness(uint8_t *ram, HmRegs *r, uint16_t n, uint16_t at)
   jsl(ram, r, at, 0x83, hm_AddPlayerHappiness);
 }
 
+bool (*g_hm_choose_chicken)(void);
+bool (*g_hm_confirm_chicken)(bool brown);
+
 void hm_PlayerAction_2E(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81DE1C);
@@ -642,8 +650,13 @@ void hm_PlayerAction_2E(uint8_t *ram, HmRegs *r)
         r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & 0x0020);
         if (r->a) { say_done(ram, r, 0x03B6, 0xDF57); return; }
         set_a8(r, hm_bus_rd8(ram, WRAM_LONG(HM_CHICKEN_N)));
-        r->c = (uint8_t)r->a >= 0x0C;
-        if ((uint8_t)r->a == 0x0C) { say_done(ram, r, 0x03B7, 0xE169); return; }
+        r->c = (uint8_t)r->a >= hm_livestock_limit(ram);
+        if (r->c) { say_done(ram, r, 0x03B7, 0xE169); return; }
+        if (g_hm_choose_chicken && g_hm_choose_chicken()) {
+          wr8(ram, r, HM_INPUT_STATE, 2);
+          set_step(ram, r, 4);
+          return;
+        }
         say(ram, r, 0x030A, 0xDF3A);
         set_a8(r, 3);
         wr8(ram, r, HM_INTERACTION_STEP, 3);
@@ -665,8 +678,8 @@ void hm_PlayerAction_2E(uint8_t *ram, HmRegs *r)
     r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & 0x0020);
     if (r->a) { say_done(ram, r, 0x03B6, 0xDF00); return; }
     set_a8(r, hm_bus_rd8(ram, WRAM_LONG(HM_COW_N)));
-    r->c = (uint8_t)r->a >= 0x0C;
-    if ((uint8_t)r->a == 0x0C) { say_done(ram, r, 0x03B7, 0xE03D); return; }
+    r->c = (uint8_t)r->a >= hm_livestock_limit(ram);
+    if (r->c) { say_done(ram, r, 0x03B7, 0xE03D); return; }
     say(ram, r, 0x0307, 0xDEE3);
     set_a8(r, 2);
     wr8(ram, r, HM_INTERACTION_STEP, 2);
@@ -686,17 +699,28 @@ void hm_PlayerAction_2E(uint8_t *ram, HmRegs *r)
     happiness(ram, r, 0x0014, 0xE0C6);
     return;
   }
-  if (is(r, 3)) {                                          /* a chicken: sure? */
+  if (is(r, 4)) {                                          /* breed selected */
+    if (text_open(ram, r)) return;
+    uint8_t pick = rd8(ram, r, HM_ANSWER);
+    if (pick > HM_ISA_BROWN) { say_done(ram, r, 0x0303, 0xE20F); return; }
+    if (!g_hm_confirm_chicken || !g_hm_confirm_chicken(pick == HM_ISA_BROWN)) return;
+    wr8(ram, r, HM_INPUT_STATE, 2);
+    set_step(ram, r, pick == HM_ISA_BROWN ? 6 : 5);
+    return;
+  }
+  if (is(r, 3) || is(r, 5) || is(r, 6)) {                  /* a chicken: sure? */
+    bool brown = is(r, 6);
     if (text_open(ram, r)) return;
     if (said_no(ram, r)) { say_done(ram, r, 0x0303, 0xE20F); return; }
     if (!room_for(ram, r, (uint16_t)(hm_bus_rd8(ram, WRAM_LONG(HM_CHICKEN_N)) + 1), hm_bus_rd8(ram, WRAM_LONG(HM_COW_N)))) {
       say_done(ram, r, 0x0306, 0xE145);
       return;
     }
-    if (!pay(ram, r, 0xFF9C, 0xE189)) { say_done(ram, r, 0x0304, 0xE1A3); return; }
+    if (!pay(ram, r, (uint16_t)-hm_chicken_price(brown), 0xE189)) { say_done(ram, r, 0x0304, 0xE1A3); return; }
     say_done(ram, r, 0x0311, 0xE1C4);
     r->a = 2;
     jsl(ram, r, 0xE1D9, 0x83, hm_AddNewChicken);
+    if (brown) hm_set_new_chicken_breed(ram, r);
     day_flag(ram, r, 0x0020);
     one_more(ram, r, WRAM_LONG(HM_CHICKEN_N));
     happiness(ram, r, 0x000A, 0xE1FA);
@@ -861,11 +885,6 @@ void hm_PlayerAction_42(uint8_t *ram, HmRegs *r)
  * Leftovers: those of the last routine called and the stores after it.
  * ───────────────────────────────────────────────────────────────────────── */
 
-static void set_step(uint8_t *ram, HmRegs *r, uint8_t s)
-{
-  set_a8(r, s);
-  wr8(ram, r, HM_INTERACTION_STEP, s);
-}
 /* LDY #0; LDA [$72],Y; AND #mask */
 static uint8_t cow_bits(uint8_t *ram, HmRegs *r, uint8_t mask)
 {
@@ -907,7 +926,7 @@ static void animal_record(uint8_t *ram, HmRegs *r, const Animal *an, uint16_t at
 {
   uint8_t slot = rd8(ram, r, an->slot);
   r->c = slot >= an->first;
-  r->a = (uint8_t)(slot - an->first);
+  r->a = (uint8_t)hm_livestock_index(an->first == COW_SLOT0, slot);
   jsl(ram, r, at, 0x83, an->record);
 }
 static void animal_leaves(uint8_t *ram, HmRegs *r, const Animal *an, uint16_t at_event, uint16_t at_rec)
@@ -1371,6 +1390,32 @@ void hm_PlayerAction_48(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81F2DA);
   step(ram, r);
+  if (is(r, 6)) {
+    if (text_open(ram, r) || !count_to(ram, r, 0x20)) return;
+    wr8(ram, r, HM_INTERACTION_FRAMES, 0);
+    if (g_hm_fence_work_text) g_hm_fence_work_text(true);
+    set_step(ram, r, 7);
+    return;
+  }
+  if (is(r, 7)) {
+    if (text_open(ram, r)) return;
+    ram[HM_FENCE_NOTICE] = 0;
+    event_short(ram, r, 9, 0x38, 0xF39E);
+    set_step(ram, r, 2);
+    return;
+  }
+  if (is(r, 4)) {
+    if (text_open(ram, r) || !count_to(ram, r, 0x20)) return;
+    wr8(ram, r, HM_INTERACTION_FRAMES, 0);
+    g_hm_livestock_work_text(true);
+    set_step(ram, r, 5);
+    return;
+  }
+  if (is(r, 5)) {
+    ram[HM_LIVESTOCK_NOTICE] = 0;
+    carpenters_leave(ram, r, 0xF39E, 0xF3AD);
+    return;
+  }
   if (is(r, 1)) {
     if (text_open(ram, r)) return;
     r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_64)) & 0x0080);
@@ -1404,6 +1449,10 @@ void hm_PlayerAction_48(uint8_t *ram, HmRegs *r)
     r->x = 0x013D;
   } else {
     happiness(ram, r, 0x0064, 0xF325);
+    if (g_hm_house_finished_text && g_hm_house_finished_text()) {
+      set_step(ram, r, 1);
+      return;
+    }
     r->x = 0x0140;
   }
   text_x(ram, r, 0xF33A);
@@ -1511,6 +1560,20 @@ void hm_PlayerAction_53(uint8_t *ram, HmRegs *r)
   hold(ram, r, 0x14);
   done(ram, r);
   uint16_t v = rd16(ram, r, HM_TILE_IN_FRONT_X);
+  if (hm_livestock_expanded(ram)) {
+    unsigned y = rd16(ram, r, HM_TILE_IN_FRONT_Y) / 16;
+    for (unsigned n = 0; n < hm_chicken_slots(ram); n++) {
+      uint16_t px, py;
+      hm_animal_home(ram, false, n, &px, &py);
+      if (v / 16 == px / 16 && y == py / 16 && hm_hen_egg(ram, n)) {
+        if (ram[hm_chicken_record(n) + CHICKEN_BREED] == HM_ISA_BROWN)
+          wr8(ram, r, HM_ITEM_ON_HAND, HM_BROWN_EGG_ITEM);
+        hm_set_hen_egg(ram, n, false);
+        return;
+      }
+    }
+    return;
+  }
   for (int i = 0; i < 4; i++) { r->c = v & 1; v = (uint16_t)(v >> 1); }
   for (int i = 0; i < 4; i++) { r->c = v >> 15; v = (uint16_t)(v << 1); }
   r->a = v;
@@ -1521,6 +1584,8 @@ void hm_PlayerAction_53(uint8_t *ram, HmRegs *r)
     r->a = (uint16_t)(hm_bus_rd16(ram, CHICKEN_PLACES + r->x) - 8);
     r->c = r->a >= v;
     if (r->a == v) {
+      if (ram[hm_chicken_record(r->y) + CHICKEN_BREED] == HM_ISA_BROWN && hm_hen_egg(ram, r->y))
+        wr8(ram, r, HM_ITEM_ON_HAND, HM_BROWN_EGG_ITEM);
       r->a = (uint16_t)(r->y << 1);
       r->c = 0;
       r->x = r->a;

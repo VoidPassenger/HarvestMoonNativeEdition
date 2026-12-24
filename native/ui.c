@@ -91,14 +91,22 @@ void ui_image(int x, int y, const uint32_t *p, int w, int h)
     for (int i = 0; i < w; i++) ui_px(x + i, y + j, p[j * w + i]);
 }
 
-void ui_hand(int x, int y)
+static void draw_hand(int x, int y, bool left)
 {
-  static const char *hand[7] = { "..##....", ".#cc####", "#cccccc#", "#ccc####", "#cccc#..", ".####...", "........" };
-  for (int j = 0; j < 7; j++)
-    for (int i = 0; i < 8; i++)
-      if (hand[j][i] == '#') ui_px(x + i, y + j, C_WOOD_EDGE);
-      else if (hand[j][i] == 'c') ui_px(x + i, y + j, C_CREAM);
+  static const char hand[][12] = {
+    "....##.....", "...#ww#####", "..#wwwwwww#", "##wwwwccss#",
+    "#b#www####.", "#b#wwwcs#..", "#d#cccs#...", "##sssss#...", "..#####...."
+  };
+  for (int j = 0; j < 9; j++) for (int i = 0; i < 11; i++) {
+    char c = hand[j][i];
+    if (c == '.') continue;
+    ui_px(x + (left ? 10 - i : i), y + j - 1, c == '#' ? C_WOOD_EDGE : c == 'b' ? C_BLUE :
+          c == 'd' ? C_BLUE_DARK : c == 'w' ? UI_RGB(0xFFFFFF) : c == 'c' ? C_CREAM : C_PAPER_LINE);
+  }
 }
+
+void ui_hand(int x, int y) { draw_hand(x - 3, y, false); }
+void ui_hand_left(int x, int y) { draw_hand(x, y, true); }
 
 void ui_heart_pixels(int x, int y, uint32_t fill, uint32_t outline, uint32_t shine)
 {
@@ -128,21 +136,33 @@ void ui_checker(void)
 
 void ui_switch(int x, int y, bool on)
 {
-  ui_rect(x + 1, y, 18, 9, C_WOOD_EDGE);
-  ui_rect(x, y + 1, 20, 7, C_WOOD_EDGE);
-  ui_rect(x + 1, y + 1, 18, 7, on ? C_GREEN : C_PAPER_DARK);
-  int k = on ? x + 11 : x + 1;
-  ui_rect(k, y + 1, 8, 7, C_WOOD_EDGE);
-  ui_rect(k + 1, y + 2, 6, 5, on ? C_CREAM : C_WOOD_LIGHT);
+  ui_rect(x+2,y,16,9,C_WOOD_EDGE);
+  ui_rect(x,y+2,20,5,C_WOOD_EDGE);
+  ui_rect(x+1,y+1,18,7,C_WOOD_EDGE);
+  ui_rect(x+2,y+1,16,7,on ? C_GREEN_DARK : C_WOOD);
+  ui_rect(x+1,y+2,18,5,on ? C_GREEN : C_PAPER_LINE);
+  int k=on ? x+11 : x+1;
+  ui_rect(k,y,8,9,C_WOOD_EDGE);
+  ui_rect(k+1,y+1,6,7,C_WOOD_SHINE);
+  ui_rect(k+1,y+1,6,5,C_CREAM);
+  if (on) {
+    ui_px(x+4,y+4,C_CREAM);
+    for (int j=0;j<4;j++) ui_px(x+5+j,y+5-j,C_CREAM);
+  } else ui_hline(x+12,y+4,4,C_WOOD_DARK);
 }
 void ui_bar(int x, int y, int w, int v, int max)
 {
-  if (max < 1) max = 1;
-  if (v < 0) v = 0;
-  if (v > max) v = max;
-  ui_rect(x, y, w, 5, C_WOOD_EDGE);
-  ui_rect(x + 1, y + 1, w - 2, 3, C_PAPER_DARK);
-  ui_rect(x + 1, y + 1, (w - 2) * v / max, 3, C_GREEN);
+  if (max < 1) max=1;
+  if (v<0) v=0;
+  if (v>max) v=max;
+  int offset=(w-5)*v/max;
+  ui_rect(x,y,w,5,C_WOOD_EDGE);
+  ui_rect(x+1,y+1,w-2,3,C_PAPER_DARK);
+  ui_rect(x+1,y+1,offset+1,3,C_GREEN);
+  ui_hline(x+1,y+1,offset+1,UI_RGB(0x92C84C));
+  ui_rect(x+offset,y-2,5,9,C_WOOD_EDGE);
+  ui_rect(x+offset+1,y-1,3,7,C_AMBER);
+  ui_rect(x+offset+1,y-1,3,2,C_CREAM);
 }
 
 /* ── Text ────────────────────────────────────────────────────────────── */
@@ -172,18 +192,47 @@ const uint16_t *ui_glyph_rows(uint32_t cp, int *width, int *height)
   *height = kPix_body.h;
   return g->cp == cp ? kPix_body.rows + g->off : NULL;
 }
+/* Face-button glyphs fit one small-font line, including its descender. */
+static void pad_glyph(int x,int y,unsigned id)
+{
+  static const unsigned char marks[8][7]={
+    {0,17,10,4,10,17,0}, {28,34,65,65,65,34,28},
+    {63,33,33,33,33,33,63}, {8,8,20,20,34,34,127},
+    {0,14,17,31,17,17,0}, {0,30,17,30,17,30,0},
+    {0,17,10,4,10,17,0}, {0,17,10,4,4,4,0}
+  };
+  static const uint32_t ink[]={0x82bcff,0xff847c,0xffa2d3,0x74ebcf,
+                              0x99f277,0xff7965,0x76caff,0xffdf57};
+  int size=id==1 || id==3 ? 7 : id==2 ? 6 : 5;
+  for (int j=0;j<10;j++) {
+    int edge=j==0 || j==9 ? 2 : j==1 || j==8 ? 1 : 0;
+    ui_hline(x+edge,y-8+j,10-2*edge,UI_RGB(0x24222c));
+  }
+  for (int j=0;j<7;j++) for (int i=0;i<size;i++)
+    if (marks[id][j]&(1<<(size-1-i))) ui_px(x+(10-size)/2+i,y-7+j,UI_RGB(ink[id]));
+}
+
 int ui_text_w(int fi, const char *t)
 {
   const HmPixFont *f = font(fi);
   int w = 0;
-  while (*t) w += glyph(f, ui_utf8_next(&t))->adv;
+  while (*t) {
+    uint32_t cp=ui_utf8_next(&t);
+    w+=cp>=0xe000 && cp<0xe008 ? 11 : glyph(f,cp)->adv;
+  }
   return w;
 }
 static int text_scaled(const HmPixFont *f, int x, int y, const char *t, uint32_t col, int k)
 {
   int top = y - f->ascent * k;
   while (*t) {
-    const HmPixGlyph *g = glyph(f, ui_utf8_next(&t));
+    uint32_t cp=ui_utf8_next(&t);
+    if (cp>=0xe000 && cp<0xe008) {
+      pad_glyph(x,y,cp-0xe000);
+      x+=11*k;
+      continue;
+    }
+    const HmPixGlyph *g = glyph(f, cp);
     for (int j = 0; j < f->h; j++) {
       uint16_t bits = f->rows[g->off + j];
       for (int i = 0; bits; i++, bits >>= 1)
@@ -368,10 +417,23 @@ void ui_scene(uint32_t t)
   }
 }
 
+/* On translucent paper the sky can change the background by a few shades
+ * between adjacent pixels. Treat them as one surface when testing a corner,
+ * or EPX can carve a hole in a one-pixel stroke as a cloud passes behind it.
+ * Always copy an original colour, including its alpha. */
+static inline bool same_surface(uint32_t a,uint32_t b)
+{
+  if (a==b) return true;
+  int r=(int)((a>>16)&255)-(int)((b>>16)&255);
+  int g=(int)((a>>8)&255)-(int)((b>>8)&255);
+  int blue=(int)(a&255)-(int)(b&255);
+  return !((a^b)>>24) && r>=-32 && r<=32 && g>=-32 && g<=32 && blue>=-32 && blue<=32;
+}
+
 /* Filter "Smooth": Scale2x (EPX) twice, so 4 times the picture with its
  * diagonals rounded and its edges kept sharp (no blur across a colour
  * change), then a soft scale to the screen. */
-void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
+static inline void scale2x(const uint32_t *src, int w, int h, uint32_t *dst, bool menu)
 {
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
@@ -379,7 +441,14 @@ void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
       uint32_t a = y > 0 ? src[(y - 1) * w + x] : p, d = y < h - 1 ? src[(y + 1) * w + x] : p;
       uint32_t c = x > 0 ? src[y * w + x - 1] : p, b = x < w - 1 ? src[y * w + x + 1] : p;
       uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
-      if (a != d && c != b) {
+      if (menu && a != d && c != b) {
+        if (!same_surface(a,d) && !same_surface(c,b)) {
+          if (same_surface(c,a)) e0 = c;
+          if (same_surface(a,b)) e1 = b;
+          if (same_surface(c,d)) e2 = c;
+          if (same_surface(d,b)) e3 = b;
+        }
+      } else if (a != d && c != b) {
         if (c == a) e0 = c;
         if (a == b) e1 = b;
         if (c == d) e2 = c;
@@ -388,6 +457,60 @@ void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
       uint32_t *o = dst + (size_t)(2 * y) * (2 * w) + 2 * x;
       o[0] = e0; o[1] = e1; o[2 * w] = e2; o[2 * w + 1] = e3;
     }
+}
+
+void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst)
+{
+  scale2x(src,w,h,dst,false);
+}
+
+void ui_scale2x_menu(const uint32_t *src, int w, int h, uint32_t *dst)
+{
+  scale2x(src,w,h,dst,true);
+}
+
+UiRegion ui_scale4x_changed(const uint32_t *src,const uint32_t *previous,int w,int h,
+                            uint32_t *tmp,uint32_t *out,bool menu)
+{
+  int l=0,t=0,r=w,b=h;
+  if (previous) {
+    l=w; t=h; r=b=0;
+    for (int y=0;y<h;++y) {
+      const uint32_t *a=src+y*w,*old=previous+y*w;
+      if (!memcmp(a,old,w*sizeof *a)) continue;
+      if (y<t) t=y;
+      b=y+1;
+      int x=0;
+      while (x<l && a[x]==old[x]) ++x;
+      l=x;
+      x=w;
+      while (x>r && a[x-1]==old[x-1]) --x;
+      r=x;
+    }
+    if (!b) return (UiRegion){0};
+    /* Cover both passes' dependencies, then include an input halo so
+       artificial crop edges never change a pixel sent to the renderer. */
+    l=l>2 ? l-2 : 0; r=r<w-2 ? r+2 : w;
+    t=t>2 ? t-2 : 0; b=b<h-2 ? b+2 : h;
+  }
+  int x0=l>2 ? l-2 : 0, x1=r<w-2 ? r+2 : w;
+  int y0=t>2 ? t-2 : 0, y1=b<h-2 ? b+2 : h;
+  int sw=x1-x0,sh=y1-y0;
+  const uint32_t *input=src+y0*w;
+  if (sw!=w) {
+    for (int y=0;y<sh;++y)
+      memcpy(out+y*sw,input+y*w+x0,sw*sizeof *out);
+    input=out;
+  }
+  scale2x(input,sw,sh,tmp,menu);
+  scale2x(tmp,sw*2,sh*2,out,menu);
+  UiRegion region={4*l,4*t,4*(r-l),4*(b-t)};
+  /* GLES on older TVs may otherwise repack every row of the texture. */
+  int skip=16*(t-y0)*sw+4*(l-x0);
+  if (skip || region.w!=4*sw)
+    for (int y=0;y<region.h;++y)
+      memmove(out+y*region.w,out+skip+y*4*sw,region.w*sizeof *out);
+  return region;
 }
 
 uint32_t ui_over(uint32_t src,uint32_t dst,unsigned alpha)

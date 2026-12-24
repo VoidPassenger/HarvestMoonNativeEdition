@@ -1,4 +1,5 @@
 #include "ppu.h"
+#include "hm_shed.h"
 #include "mode7_hd.h"
 
 extern unsigned char g_snesrecomp_last_hdmaen;
@@ -838,7 +839,7 @@ void ppu_runLine(Ppu* ppu, int line) {
              sizeof(ppu->overlayBuffers[kPpuOverlaySource_Obj]));
     ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1);
 
-    if (ppu->renderFlags & kPpuRenderFlags_NewRenderer) {
+    if ((ppu->renderFlags & kPpuRenderFlags_NewRenderer) || ppu->worldMapRows || ppu->farmStoneWalls || ppu->farmFenceTiles || ppu->farmPaintCount || ppu->shedTiles || ppu->expandedShedRoom || ppu->livestockLooks) {
       debug_server_on_ppu_line_drawn(line, 1, ppu->bgmode);
       PPU_T0; PpuDrawWholeLine(ppu, line); PPU_ACC(g_ppu_sec_line_ms);
 #ifdef SNESRECOMP_INTERP_PROFILE
@@ -1075,23 +1076,131 @@ static bool PpuViewportAllows(Ppu *ppu, uint layer, int screen_x,
 }
 
 // Draw a whole line of a 4bpp background layer into bgBuffers
+/* These four seasonal maps use the same masonry tiles. Replace the chipped
+ * ends with the intact blocks from the same tileset, at the buildings only.
+ * Coordinates are in 8x8 BG1 tiles; the collision and saved farm stay intact. */
+static inline uint16_t PpuRestoredStoneWallTile(const Ppu *ppu, int x, unsigned y, uint16_t tile) {
+  unsigned graphic = tile & 0x3ff;
+  if (ppu->farmStoneWalls & kRestoredHouseWall) {
+    if (x >= 16 && x <= 21) {
+      if (y == 28 && (graphic == 0x164 || graphic == 0x165)) return (tile & 0x3c00) | 0x166;
+      if (y == 29 && (graphic == 0x174 || graphic == 0x175)) return (tile & 0x3c00) | 0x176;
+    }
+    if ((x == 10 && y >= 28 && y <= 39) || (x == 25 && y >= 28 && y <= 31)) {
+      if (graphic == 0x15c || graphic == 0x19f) return (tile & 0xfc00) | 0x167;
+      if (graphic == 0x156) return (tile & 0xfc00) | 0x14c;
+    }
+  }
+  if (ppu->farmStoneWalls & kRestoredBarnWall) {
+    if (x == 36 || x == 37) {
+      if (y == 32 && (graphic == 0x164 || graphic == 0x165)) return (tile & 0x3c00) | 0x166;
+      if (y == 33 && (graphic == 0x174 || graphic == 0x175)) return (tile & 0x3c00) | 0x176;
+    }
+    if (x == 62 && y == 30 && graphic == 0x15c) return (tile & 0xfc00) | 0x14c;
+    if (x == 51 && y == 31 && graphic == 0x15c) return (tile & 0xfc00) | 0x167;
+    if (x == 72 && y == 33 && graphic == 0x175) return (tile & 0xfc00) | 0x176;
+  }
+  return tile;
+}
+
 /* Near the ends of the 64-column streaming window, fine scroll and
  * pending DMA can leave a slot holding a different world column. */
 static inline uint16 PpuWorldMarginTile(const Ppu *ppu, unsigned layer,
                                         int sx, unsigned y, uint16 tile) {
-  if (layer || !ppu->worldMap || PPU_bgTilemapAdr(ppu, layer) != 0x6000)
+  bool shelf = ppu->farmPaintCount && ppu->farmPaint[0].surface == kPaintCan;
+  if (layer || (!ppu->worldMap && !ppu->farmStoneWalls && !shelf) || PPU_bgTilemapAdr(ppu, layer) != 0x6000)
     return tile;
   int scroll = ppu->hScroll[0] & 1023;
   int x = scroll + sx;
   int col = x >> 3;
   int relative = col - (scroll >> 3);
-  if (relative >= -15 && relative < 47)
-    return tile;
-  unsigned stride = ppu->worldMapRowBytes;
-  if (x < 0 || (unsigned)col >= stride / 2)
-    return tile;
-  unsigned offset = ((y & 1023) >> 3) * stride + col * 2;
-  return ppu->worldMap[offset] | (ppu->worldMap[offset + 1] << 8);
+  unsigned row = ppu->worldMapRows ? y >> 3 : (y & 1023) >> 3;
+  if (ppu->worldMap && (ppu->worldMapRows || relative < -15 || relative >= 47)) {
+    unsigned stride = ppu->worldMapRowBytes;
+    if (x >= 0 && (unsigned)col < stride / 2 && (!ppu->worldMapRows || row < ppu->worldMapRows)) {
+      unsigned offset = row * stride + col * 2;
+      tile = ppu->worldMap[offset] | (ppu->worldMap[offset + 1] << 8);
+    }
+  }
+  if (ppu->farmStoneWalls) tile = PpuRestoredStoneWallTile(ppu, col, row, tile);
+  /* The shelf is a color selector even while the single can is equipped.
+   * Draw over the empty slot without changing tool ownership or saved tiles. */
+  if (shelf) {
+    unsigned dx = col - ppu->farmPaint[0].x0 / 8;
+    unsigned dy = row - ppu->farmPaint[0].y0 / 8;
+    if (dx < 2 && dy < 2) return 0x10a0 + dx + 16 * dy;
+  }
+  return tile;
+}
+
+/* Extend only BG1, inside its window and before weather, colour math and
+ * other overlays. The last two source rows are low-priority on the
+ * original building. Their extension is over a walkable lane, so keep
+ * the full roof above actors and the facade behind them. */
+static void PpuShedEdges(Ppu *ppu, PpuPixelPrioBufs *dst, int y, int start, int end, int bias) {
+  int scroll = (ppu->hScroll[0] & 1023) + bias;
+  const uint16 *vram = PpuRenderVram(ppu);
+  int extra = y < HM_SHED_EAVES ? HM_SHED_EXTRA : HM_SHED_WALL_EXTRA;
+  for (int side = -1; side <= 1; side += 2) {
+    int left = side < 0 ? HM_SHED_LEFT - extra : HM_SHED_RIGHT - 8;
+    int right = left + 8 + extra;
+    if (side < 0 && y >= HM_SHED_BACK)
+      left = HM_SHED_LEFT - HM_SHED_WALL_EXTRA - 8;  // Shadow follows the wall.
+    for (int x = IntMax(left, start + scroll); x < IntMin(right, end + scroll); x++) {
+      int sx = x - scroll;
+      if (!PpuViewportAllows(ppu, 0, sx, sx + bias)) continue;
+      int src = x - side * extra;
+      const uint8_t *p = ppu->shedTiles + (y >> 3) * 256 + (src >> 3) * 2;
+      unsigned tile = p[0] | p[1] << 8;
+      PpuZbufType *pixel = &dst->data[kPpuExtraLeftRight + sx];
+      /* Only the eaves cover actors. The strip west of the roof is
+       * the cast shadow on walkable ground, even on high priority rows. */
+      bool eaves = y < HM_SHED_EAVES && x >= HM_SHED_LEFT - extra;
+      unsigned z = eaves ? 0xc000 : 0x8000;
+      if ((*pixel & 0xf00) && *pixel >= z) continue;
+      int bit = (tile & 0x4000) ? src & 7 : 7 - (src & 7);
+      int row = (tile & 0x8000) ? 7 - (y & 7) : y & 7;
+      int addr = PPU_bgTileAdr(ppu, 0) + 16 * (tile & 1023) + row;
+      unsigned lo = vram[addr & 0x7fff] >> bit, hi = vram[(addr+8) & 0x7fff] >> bit;
+      unsigned index = (lo & 1) | ((lo >> 7) & 2) | ((hi & 1) << 2) | ((hi >> 5) & 8);
+      if (index) *pixel = z | ((tile & 0x1c00) >> 6) | index;
+    }
+  }
+}
+
+/* A tool tile includes its old counter end. Continue the wood grain
+ * through the two former ends, even when the game swaps in an empty
+ * tile during pickup. Leave objects and the actual outer edges alone. */
+static void PpuShedCounters(Ppu *ppu, PpuPixelPrioBufs *dst, int y, int start, int end, int bias, PpuZbufType z) {
+  if (y<96 || y>=208 || y%48>=16) return;
+  int scroll=(ppu->hScroll[0]&1023)+bias;
+  const uint16 *vram=PpuRenderVram(ppu);
+  int tile=y%48<8 ? 0x0a : 0x1a;
+  int addr=PPU_bgTileAdr(ppu,0)+tile*16+(y&7);
+  for (int side=0;side<2;side++) {
+    int edge=side ? 207 : 48;
+    unsigned at=0x6000+(y/8)*32+edge/8;
+    uint16 board=vram[at];
+    /* Taking a tool stamps an entire eight-pixel end cap, including a
+       bevel and a shadow. Replace that cap with the plain plank. */
+    bool empty=side ? board==0x043b || board==0x044b : board==0x0408 || board==0x441b;
+    for (int i=0;i<(empty ? 8 : 2);i++) {
+      int x=side ? edge-i : edge+i, sx=x-scroll;
+      if (sx<start || sx>=end || !PpuViewportAllows(ppu,0,sx,sx+bias)) continue;
+      PpuZbufType *pixel=&dst->data[kPpuExtraLeftRight+sx];
+      if ((*pixel&0xff00)!=z) continue;
+      if (!empty) {
+        if (y%48==0) continue; /* continuous rear lip */
+        unsigned color=ppu->cgram[*pixel&255];
+        bool wood=false;
+        for (int k=0x18;k<=0x1d;k++) if (color==ppu->cgram[k]) wood=true;
+        if (!wood) continue;
+      }
+      int bit=7-(x&7);
+      unsigned lo=vram[addr&0x7fff]>>bit, hi=vram[(addr+8)&0x7fff]>>bit;
+      *pixel=z | 0x10 | (lo&1) | ((lo>>7)&2) | ((hi&1)<<2) | ((hi>>5)&8);
+    }
+  }
 }
 
 static void PpuDrawBackground_4bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
@@ -1198,6 +1307,11 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
         }
       }
     }
+    if (!layer && ppu->expandedShedRoom && PPU_bgTilemapAdr(ppu,0)==0x6000)
+      PpuShedCounters(ppu,dstbuf,y&1023,win.edges[windex],win.edges[windex+1],ws_bias[windex],zlo);
+    if (!layer && ppu->shedTiles && (y & 1023) >= HM_SHED_ROOF &&
+        (y & 1023) < HM_SHED_FRONT && PPU_bgTilemapAdr(ppu, 0) == 0x6000)
+      PpuShedEdges(ppu, dstbuf, y & 1023, win.edges[windex], win.edges[windex+1], ws_bias[windex]);
   }
 #undef WS_TILE
 #undef READ_BITS
@@ -2584,6 +2698,174 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
   }
 }
 
+static bool PpuSiloWallPixel(int x, int y, uint16_t pixel) {
+  if ((pixel & 0xf0) != 0x50) return false;
+  unsigned shade = pixel & 15;
+
+  /* The masonry rises at the sides of the overhang. The little window
+   * starts two rows before the masonry below the center of the roof. */
+  static const uint16_t wall_top[] = {
+    302, 302, 302, 302, 302, 303, 303, 303,
+    303, 303, 303, 303, 303, 303, 304, 305,
+    305, 306, 306, 307, 307, 307, 307, 308,
+    308, 308, 308, 308, 308, 308, 308, 308,
+  };
+  int side = IntMin(x, 63 - x);
+  bool window = x >= 27 && x <= 37 && y >= 306 && y < 318 && (y >= 308 || shade == 4);
+  if (!window && y < wall_top[side]) return false;
+  if (y < 309 && shade >= 9 && shade <= 11) return false;
+
+  /* The darkest ink is also the mortar. Tint it inside the brickwork,
+   * keeping the window panes, ladder holes and ventilation grille open. */
+  if (shade == 1) {
+    if (y <= wall_top[side]) return false;
+    if (x >= 26 && x <= 38 && y <= 317) return false;
+    if (x >= 29 && x <= 34 && ((y >= 324 && y <= 325) || (y >= 340 && y <= 341))) return false;
+    if (y >= 352 && y <= 358) {
+      int inset = y == 352 || y == 358 ? 2 : 0;
+      if (x >= 26 + inset && x < 39 - inset) return false;
+    }
+  }
+
+  /* The shadow and the sign share the masonry palette. Follow the base's
+   * asymmetric silhouette instead of mirroring the corners of its shadow. */
+  static const uint8_t right_edge[] = {61, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 50, 47, 45, 40, 38};
+  static const uint8_t left_edge[]  = { 3,  3, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 17, 19, 24, 27};
+  if (y >= 350) {
+    unsigned row = y - 350;
+    return row < countof(right_edge) && x >= left_edge[row] && x < right_edge[row];
+  }
+  return side >= 2;
+}
+
+static bool PpuBarnFacadePixel(int x, int y, int right)
+{
+  /* The sloping eave and the first vertical planks share a palette. */
+  static const uint16_t first_wall_row[] = {
+    329,329,329,329, 329,329,329,329,
+    328,328,328,328, 327,327,326,328,
+    326,325,325,327, 324,324,323,326,
+    323,322,322,324, 321,321,320,322,
+    320,319,319,320, 318,318,318,320,
+    317,316,316,319, 315,315,314,317,
+  };
+  if (x == 288 || x == right) return false;
+  if (y == 351 && (x == 289 || x == right - 1)) return false;
+  unsigned column = (unsigned)(x - 288);
+  return y >= (column < countof(first_wall_row) ? first_wall_row[column] : 313);
+}
+
+static uint16_t PpuFenceStoneColor(uint16_t reference, char shade)
+{
+  static const int tones[] = {-13, -9, -4, 0, 3};
+  int light = (3 * (reference & 31) + 5 * (reference >> 5 & 31) + 2 * (reference >> 10 & 31) + 5) / 10;
+  light = IntMax(2, IntMin(30, light + tones[shade - '0']));
+  return (uint16_t)((light - 2) | light << 5 | (light + 1) << 10);
+}
+
+static uint16_t PpuFenceMasonry(const Ppu *ppu, uint16_t pixel, int x, int y, uint16_t color)
+{
+  /* Four 3x3 inlays in the lumber rack, keeping its wooden dividers. */
+  if (x >= 216 && x < 232 && y >= 261 && y < 264 && (x & 3) != 3) {
+    static const char stone[3][4] = {"343", "231", "110"};
+    return PpuFenceStoneColor(ppu->cgram[0x1f], stone[y-261][x & 3]);
+  }
+  if ((pixel & 0xf0) != 0x10 || x < 0 || y < 0) return color;
+  unsigned tx = (unsigned)x / 16, ty = (unsigned)y / 16;
+  if (tx >= ppu->farmFenceCols || ty >= ppu->farmFenceRows ||
+      ppu->farmFenceTiles[ty * ppu->farmFenceCols + tx] != ppu->farmFenceTile) return color;
+  /* The sides start higher than the curved front in the farm's perspective. */
+  static const char collars[][17] = {
+    "00    00        ",
+    "13000010        ",
+    "12334210" "00    00",
+    "01123210" "13000010",
+    " 000000 " "12334210",
+    "        01123210",
+    "         000000 ",
+  };
+  unsigned px = (unsigned)x & 15, py = (unsigned)y & 15;
+  if (py >= 5 && py < 5 + countof(collars)) {
+    char shade = collars[py - 5][px];
+    if (shade != ' ') return PpuFenceStoneColor(ppu->cgram[0x1f], shade);
+  }
+  return color;
+}
+
+/* Tint the applicable BG1 pixels and retain their lighting and texture. */
+static inline uint16_t PpuFarmPaintColor(const Ppu *ppu, uint16_t pixel, size_t x, int world_y,
+                                        const struct PpuFarmPaint *const *walls, unsigned count,
+                                        bool *painted) {
+  uint16_t color = PpuPixelColor(ppu, pixel, x);
+  if ((!count && !ppu->farmFenceTiles) || (pixel & 0x0f00) || !(pixel & 15)) return color;
+  int world_x = (ppu->hScroll[0] & 1023) + (int)x - kPpuExtraLeftRight;
+  if (ppu->farmFenceTiles) color = PpuFenceMasonry(ppu, pixel, world_x, world_y, color);
+  for (unsigned i = 0; i < count; i++) {
+    const struct PpuFarmPaint *wall = walls[i];
+    if (world_x < wall->x0 || world_x >= wall->x1) continue;
+    if (wall->surface == kCottageRoof) {
+      unsigned r = color & 31, g = color >> 5 & 31, b = color >> 10 & 31;
+      if (r <= g || r <= b) return color;
+      return (uint16_t)(b | ((2*g+r)/3) << 5 | r << 10);
+    }
+    if (wall->surface == kPaintHouse) {
+      if (world_x == 96 || world_x == 207 ||
+          (world_y == 335 && (world_x == 97 || world_x == 206))) return color;
+      // Old states can still have the game's white paint palette on the porch bin.
+      if ((pixel & 0xf0) == 0x70) color = ppu->cgram[0x50 | (pixel & 15)];
+      if (world_y >= 326) {
+        int inset = IntMax(328 - world_y, 0);
+        if (world_x >= 161 + inset && world_x < 176 - inset) return color;
+      }
+      if (world_y >= 331) {
+        int inset = world_y == 331;
+        if ((world_x >= 104 + inset && world_x <= 108 - inset) ||
+            (world_x >= 195 + inset && world_x <= 199 - inset)) return color;
+      }
+    } else if (wall->surface == kPaintBarn) {
+      if ((pixel & 0xf0) != 0x50 || (pixel & 15) == 1 ||
+          !PpuBarnFacadePixel(world_x, world_y, ppu->expandedBarnPaint ? 431 : 367))
+        return color;
+    } else if (wall->surface == kPaintCoop) {
+      if ((pixel & 0xf0) != 0x50 || (pixel & 15) == 1 ||
+          world_x == 432 || world_x == 495 || world_x == 496 || world_x == 591 ||
+          (world_y == 351 && (world_x == 433 || world_x == 497)))
+        return color;
+    } else if (wall->surface == kPaintFacade) {
+      int side = IntMin(world_x - HM_SHED_LEFT, HM_SHED_RIGHT - 1 - world_x) + (ppu->shedTiles ? HM_SHED_WALL_EXTRA : 0);
+      if ((pixel & 0xf0) != 0x50 || (pixel & 15) == 1 || side < 2 ||
+          (side == 2 && world_y == 479)) return color;
+    } else if (wall->surface == kPaintHorse) {
+      if ((pixel & 0xf0) != 0x50 || (world_y == 335 && ((world_x & 7) == 0 || (world_x & 7) == 7)))
+        return color;
+    } else if (wall->surface == kPaintSilo) {
+      if (!PpuSiloWallPixel(world_x - wall->x0, world_y, pixel)) return color;
+    } else if (wall->surface == kPaintCan) {
+      // Only the shades of the can's painted face on the shed tile.
+      unsigned index = pixel & 0xff;
+      return (index >= 0x44 && index <= 0x46) || index == 0x4b
+          ? PpuPaintCanColor(color, wall->tint) : color;
+    } else if (wall->surface == kBrownEggNest) {
+      unsigned r = color & 31, g = color >> 5 & 31, b = color >> 10 & 31;
+      if (r >= 20 && g >= 19 && b >= 14 && g + 2 >= r) {
+        if (painted) *painted = true;
+        return PpuLivestockColor((struct PpuLivestockLook){.kind = kBrownEgg}, 9, color, 0, 0);
+      }
+      return color;
+    }
+    uint16_t tint = wall->tint;
+    if (painted) *painted = true;
+    unsigned r = color & 31, g = color >> 5 & 31, b = color >> 10 & 31;
+    unsigned shade = (3 * r + 5 * g + 2 * b + 5) / 10;
+    shade = IntMin(31, (shade * 4 + 1) / 3);
+    r = (shade * (tint & 31) + 15) / 31;
+    g = (shade * (tint >> 5 & 31) + 15) / 31;
+    b = (shade * (tint >> 10 & 31) + 15) / 31;
+    return (uint16_t)(r | g << 5 | b << 10);
+  }
+  return color;
+}
+
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   PpuClearOverlayRenderLine(ppu, y);
   if (PPU_forcedBlank(ppu)) {
@@ -2668,6 +2950,12 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
 
   uint32 hud_world_left = kPpuExtraLeftRight - ppu->extraLeftCur;
   uint32 hud_world_right = kPpuExtraLeftRight + 256 + ppu->extraRightCur;
+  int world_y = y + (ppu->vScroll[0] & 1023);
+  if (!ppu->worldMapRows) world_y &= 1023;
+  const struct PpuFarmPaint *walls[countof(ppu->farmPaint)];
+  unsigned wall_count = 0;
+  for (unsigned i = 0; i < ppu->farmPaintCount; i++)
+    if (world_y >= ppu->farmPaint[i].y0 && world_y < ppu->farmPaint[i].y1) walls[wall_count++] = &ppu->farmPaint[i];
 
   uint32 windex = 0;
   do {
@@ -2691,7 +2979,7 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
         if (outside_world && !keep_hud) {
           dst[0] = 0;
         } else {
-          uint32 color = PpuPixelColor(ppu,pixel,i);
+          uint32 color = PpuFarmPaintColor(ppu, pixel, i, world_y, walls, wall_count, NULL);
           dst[0] = ppu->brightnessMult[color & clip_color_mask] << 16 |
             ppu->brightnessMult[(color >> 5) & clip_color_mask] << 8 |
             ppu->brightnessMult[(color >> 10) & clip_color_mask];
@@ -2715,19 +3003,27 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
         if (outside_world && !keep_hud) {
           dst[0] = 0;
         } else {
-          uint32 color = PpuPixelColor(ppu,pixel,i), color2;
+          bool painted = false;
+          uint32 color = PpuFarmPaintColor(ppu, pixel, i, world_y, walls, wall_count, &painted);
           uint32 r = color & clip_color_mask;
           uint32 g = (color >> 5) & clip_color_mask;
           uint32 b = (color >> 10) & clip_color_mask;
           uint8 *color_map = ppu->brightnessMult;
           if (math_enabled_cur & (1 << main_layer)) {
-            if (math_enabled_cur & 0x100) {  // addSubscreen ?
-              if ((ppu->bgBuffers[1].data[i] & 0xff) != 0)
-                color2 = PpuPixelColor(ppu,ppu->bgBuffers[1].data[i],i), color_map = half_color_map;
-              else  // Don't halve if PPU_addSubscreen(ppu) && backdrop
-                color2 = fixed_color;
-            } else {
-              color2 = fixed_color, color_map = half_color_map;
+            bool add_subscreen = (math_enabled_cur & 0x100) != 0;
+            uint16_t sub = add_subscreen ? ppu->bgBuffers[1].data[i] : 0;
+            uint32 color2 = fixed_color;
+            bool sub_painted = false;
+            if (add_subscreen && (sub & 0xff)) {
+              color2 = PpuFarmPaintColor(ppu, sub, i, world_y, walls, wall_count, &sub_painted);
+              color_map = half_color_map;
+            } else if (!add_subscreen) {
+              color_map = half_color_map;
+            }
+            // Rain and other overlays still change brightness on painted surfaces.
+            if (painted && !sub_painted) {
+              unsigned light = ((color2 & 31) + (color2 >> 5 & 31) + (color2 >> 10 & 31) + 1) / 3;
+              color2 = light * 0x421;
             }
             uint32 r2 = (color2 & 0x1f), g2 = ((color2 >> 5) & 0x1f), b2 = ((color2 >> 10) & 0x1f);
             if (math_enabled_cur & 0x200) {  // subtractColor?
@@ -3072,6 +3368,159 @@ bool PpuComposeExtraObjects(const PpuExtraObject *objects,size_t count,
   return added;
 }
 
+static uint16_t livestock_shade(uint16_t color, int dr, int dg, int db)
+{
+  unsigned r = IntMax(0, IntMin(31, (int)(color & 31) + dr));
+  unsigned g = IntMax(0, IntMin(31, (int)((color >> 5) & 31) + dg));
+  unsigned b = IntMax(0, IntMin(31, (int)((color >> 10) & 31) + db));
+  return (uint16_t)(r | g << 5 | b << 10);
+}
+
+/* The eye's position in each 16x16 graphic, including the intermediate
+ * graphics of multi-frame animations. GOBJ_SPRITE names an animation,
+ * while its current piece list changes independently. A shared graphic
+ * therefore always carries exactly the same marking pixels. */
+static char cow_eye_spot(struct PpuLivestockLook look, int x, int y)
+{
+  enum { FIRST_GRAPHIC = 0x500, LAST_GRAPHIC = 0x613 };
+  enum { AdultSpot = 1, SmallSpot, StartledSpot };
+  static const struct { int8_t x, y; uint8_t shape; } eye[LAST_GRAPHIC - FIRST_GRAPHIC + 1] = {
+#define E(graphic, x, y, shape) [graphic - FIRST_GRAPHIC] = {x, y, shape}
+    E(0x500,   5,  16, AdultSpot), E(0x502,   5,   0, AdultSpot), E(0x504,   5,  16, AdultSpot),
+    E(0x505,   6,  16, AdultSpot), E(0x506,   5,  17, AdultSpot), E(0x508,   5,   0, AdultSpot),
+    E(0x50A,   5,   0, AdultSpot), E(0x50C,   5,   0, AdultSpot), E(0x50D,   6,   0, AdultSpot),
+    E(0x50E,   5,   1, AdultSpot), E(0x510,   5,  16, AdultSpot), E(0x512,   5,  17, AdultSpot),
+    E(0x516,   5,   1, AdultSpot), E(0x517,   5,  17, AdultSpot), E(0x518,   5,   0, AdultSpot),
+    E(0x51A,   5,   1, AdultSpot), E(0x51C,   6,   4, AdultSpot), E(0x51E,   6,   4, AdultSpot),
+    E(0x51F,   5,   1, AdultSpot), E(0x520,   5,  17, AdultSpot), E(0x522,   5,  17, AdultSpot),
+    E(0x528,   5,   1, AdultSpot), E(0x52A,   5,   1, AdultSpot), E(0x52B,   5,  17, AdultSpot),
+    E(0x52C,   8,   3, AdultSpot), E(0x52E,   6,   4, AdultSpot), E(0x530,   6,   5, AdultSpot),
+    E(0x531,   5,   2, AdultSpot), E(0x533,   5,   1, AdultSpot), E(0x534,   5,  17, AdultSpot),
+    E(0x536,   3,  16, SmallSpot), E(0x537,   6,   4, AdultSpot), E(0x538,   5,   2, AdultSpot),
+    E(0x539,   5,   2, AdultSpot), E(0x53B,   5,   4, AdultSpot), E(0x53C,   5,   1, AdultSpot),
+    E(0x53E,   3,   0, SmallSpot), E(0x540,   5,  18, AdultSpot), E(0x541,   5,  17, AdultSpot),
+    E(0x543,   5,  17, StartledSpot), E(0x545,   5,  17, StartledSpot), E(0x548,   5,   2, AdultSpot),
+    E(0x549,   5,   1, AdultSpot), E(0x54B,   5,   1, StartledSpot), E(0x54D,   5,   1, StartledSpot),
+    E(0x54F,   5,   2, AdultSpot), E(0x550,   5,   2, AdultSpot), E(0x553,   5,  18, AdultSpot),
+    E(0x555,   6,   4, AdultSpot), E(0x556,   5,  17, AdultSpot), E(0x557,   5,  17, AdultSpot),
+    E(0x558,   5,   2, AdultSpot), E(0x559,   5,   4, AdultSpot), E(0x55A,   5,   4, AdultSpot),
+    E(0x55B,   5,   2, AdultSpot), E(0x55C,   6,   4, AdultSpot), E(0x55E,   5,   1, AdultSpot),
+    E(0x55F,   5,   1, AdultSpot), E(0x561,   6,  18, AdultSpot), E(0x565,   6,   7, AdultSpot),
+    E(0x567,   6,   4, AdultSpot), E(0x568,   6,   3, AdultSpot), E(0x569,   6,   2, AdultSpot),
+    E(0x56A,   6,   3, AdultSpot), E(0x56B,   5,   4, AdultSpot), E(0x56C,   6,   7, AdultSpot),
+    E(0x56D,   6,   6, AdultSpot), E(0x56E,   6,   6, AdultSpot), E(0x56F,   6,   3, AdultSpot),
+    E(0x570,   6,   3, AdultSpot), E(0x577,   6,   4, AdultSpot), E(0x584,   8,   8, AdultSpot),
+    E(0x586,   8,  10, AdultSpot), E(0x588,   6,   5, AdultSpot), E(0x589,   6,   5, AdultSpot),
+    E(0x58A,   6,   5, AdultSpot), E(0x58B,   8,   9, AdultSpot), E(0x590,   8,  11, AdultSpot),
+    E(0x594,   8,   9, AdultSpot), E(0x596,   8,   9, AdultSpot), E(0x59A,   8,   9, AdultSpot),
+    E(0x59B,   7,   3, AdultSpot), E(0x5A0,  14,  13, AdultSpot), E(0x5A1,  -2,  13, AdultSpot),
+    E(0x5A2,  14,  13, AdultSpot), E(0x5A3,  -2,  13, AdultSpot), E(0x5A4,  14,  15, AdultSpot),
+    E(0x5A5,  -2,  15, AdultSpot), E(0x5A8,  13,  -2, AdultSpot), E(0x5AA,  14,  -3, AdultSpot),
+    E(0x5AC,  14,  -1, AdultSpot), E(0x5AD,  -2,  -1, AdultSpot), E(0x5B5,   7,   3, AdultSpot),
+    E(0x5B8,   8,   9, AdultSpot), E(0x5BA,   8,   9, AdultSpot), E(0x5BC,  13,  14, AdultSpot),
+    E(0x5BD,  -3,  14, AdultSpot), E(0x5BE,  13,  14, AdultSpot), E(0x5BF,  -3,  14, AdultSpot),
+    E(0x5C0,  17,   7, SmallSpot), E(0x5C1,   1,   6, SmallSpot), E(0x5C2,   1,   6, SmallSpot),
+    E(0x5C3,   1,   6, SmallSpot), E(0x5C4,   1,   6, SmallSpot), E(0x5C5,   1,   7, SmallSpot),
+    E(0x5C6,   9,   5, SmallSpot), E(0x5C8,   9,   3, SmallSpot), E(0x5CA,  11,   8, SmallSpot),
+    E(0x5CC,  11,   8, SmallSpot), E(0x5CE,  10,   4, SmallSpot), E(0x5D0,  10,   6, SmallSpot),
+    E(0x5D2,  10,   5, SmallSpot), E(0x5D4,  11,   5, SmallSpot), E(0x5D6,   1,   7, SmallSpot),
+    E(0x5D7,   1,   7, SmallSpot), E(0x5D8,   1,   7, SmallSpot), E(0x5D9,   6,   7, SmallSpot),
+    E(0x5DA,   6,   7, SmallSpot), E(0x5DB,   6,   7, SmallSpot), E(0x5E5,   9,   5, SmallSpot),
+    E(0x5E7,   9,   5, SmallSpot), E(0x5E9,   9,   5, SmallSpot), E(0x5EB,  11,  10, SmallSpot),
+    E(0x5EF,  10,   5, SmallSpot), E(0x5F1,  10,   6, SmallSpot), E(0x5F5,   8,   6, SmallSpot),
+    E(0x5F7,   9,   5, SmallSpot), E(0x5F8,   9,   6, SmallSpot), E(0x5FA,   9,   6, SmallSpot),
+    E(0x5FC,  13,   5, SmallSpot), E(0x602,   8,   7, SmallSpot), E(0x603,   8,   7, SmallSpot),
+    E(0x604,   9,   6, SmallSpot), E(0x606,   9,   6, SmallSpot), E(0x608,   9,   5, SmallSpot),
+    E(0x60A,   9,   5, SmallSpot), E(0x60C,   6,   7, SmallSpot), E(0x60D,   6,   7, SmallSpot),
+    E(0x610,   5,   7, SmallSpot), E(0x611,   5,   7, SmallSpot), E(0x612,   5,   7, SmallSpot),
+    E(0x613,   6,   7, SmallSpot),
+#undef E
+  };
+  static const char adult[7][8] = {
+    "  ..   ", " .###. ", ".####. ", ".#####.", " .###. ", "  .#.  ", "       ",
+  };
+  static const char small[5][6] = {
+    " .#. ", ".###.", ".###.", " .##.", "  .  ",
+  };
+  if (look.sprite < 0x18B || look.sprite > 0x1D8 ||
+      look.graphic < FIRST_GRAPHIC || look.graphic > LAST_GRAPHIC) return ' ';
+  unsigned graphic = look.graphic - FIRST_GRAPHIC;
+  unsigned shape = eye[graphic].shape;
+  if (!shape) return ' ';
+  int dx = x - eye[graphic].x;
+  int dy = y - eye[graphic].y;
+  /* Facing the camera, the lids close and the muzzle rises independently.
+   * End the patch above the muzzle seam of each expression. */
+  if ((look.graphic >= 0x565 && look.graphic <= 0x570) || look.graphic == 0x577 ||
+      (look.graphic >= 0x588 && look.graphic <= 0x58A)) {
+    static const char face[][7] = {"  ..  ", " .##. ", ".####.", ".####.", " .### ", "  .#  "};
+    static const uint8_t cheek_bottom[] = {8,0,5,5,4,4,5,7,6,6,4,4};
+    int bottom = look.graphic <= 0x570 ? cheek_bottom[look.graphic - 0x565] : 5;
+    dx = x - 6;
+    dy = y - (bottom - 2);
+    if ((unsigned)(dx + 3) >= 6 || (unsigned)(dy + 3) >= 6) return ' ';
+    return face[dy + 3][dx + 3];
+  }
+  /* The startled graphic has enlarged eyes; leave their interiors intact. */
+  if (shape == StartledSpot && dx * dx + dy * dy < 5) return ' ';
+  if (shape == SmallSpot)
+    return (unsigned)(dx + 2) < 5 && (unsigned)(dy + 2) < 5 ? small[dy + 2][dx + 2] : ' ';
+  return (unsigned)(dx + 3) < 7 && (unsigned)(dy + 3) < 7 ? adult[dy + 3][dx + 3] : ' ';
+}
+
+uint16_t PpuLivestockColor(struct PpuLivestockLook look, unsigned index, uint16_t color, int x, int y)
+{
+  switch (look.kind) {
+  case kBrownHen:
+    if (index >= 9 && index <= 12) return livestock_shade(color, -4, -12, -14);
+    if (index == 15) return livestock_shade(color, -2, -8, -13);
+    break;
+  case kBrownEgg:
+    if ((index >= 9 && index <= 12) || index == 15) {
+      /* Warm ochre shell with a lighter crown and deep chestnut rim. */
+      unsigned light=(color>>5)&31;
+      if (light>=30) return livestock_shade(color,-1,-8,-14);
+      if (light>=25) return livestock_shade(color,-3,-12,-16);
+      return livestock_shade(color,-5,-13,-14);
+    }
+    break;
+  case kDarkCow:
+    if (index == 7 || index == 8) return livestock_shade(color, -9, -6, -4);
+    if (index >= 9 && index <= 12) {
+      /* The same graphic and source pixel used for the actual sprite. */
+      char spot = cow_eye_spot(look, x, y);
+      if (spot == '#') return livestock_shade(color, -20, -20, -14);
+      if (spot == '.') return livestock_shade(color, -13, -13, -9);
+    }
+    break;
+  case kCopperCow:
+    if (index == 7 || index == 8) return livestock_shade(color, 7, 2, -3);
+    break;
+  case kReinforcedFence: {
+    /* Two separate bands across the grain. Leave both cut ends and the
+     * dividing outline of the stacked logs exposed. */
+    static const char collar[][17] = {
+      "         01     ",
+      "        0320    ",
+      "       04310    ",
+      "        210     ",
+      "     01  0      ",
+      "    0320        ",
+      "   04310        ",
+      "    210         ",
+      "     0          ",
+    };
+    if (look.graphic == 0x49B && index >= 10 && index <= 12 &&
+        (unsigned)x < 16 && y >= 2 && y < 2 + (int)countof(collar)) {
+      char shade = collar[y - 2][x];
+      if (shade != ' ') return PpuFenceStoneColor(color, shade);
+    }
+    break;
+  }
+  }
+  return color;
+}
+
 static bool ppu_evaluateSprites(Ppu* ppu, int line) {
   if(ppu->extraObjectCount) {
     memset(ppu->objectColors,0,sizeof(ppu->objectColors));
@@ -3142,6 +3591,9 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
         int paletteBase = 0x80 + 16 * ((oam1 & 0xe00) >> 9);
         int prio = SPRITE_PRIO_TO_PRIO((oam1 & 0x3000) >> 12, (oam1 & 0x800) == 0);
         PpuZbufType z = paletteBase + (prio << 8);
+        uint16_t paint_mask = ppu->paintCanObjTint && !(oam1 & 0x100) && paletteBase == 0xc0
+            ? ppu->paintCanObjMasks[oam1 & 0xff] : 0;
+        const struct PpuLivestockLook look = ppu->livestockOam[index >> 1];
 
         for(int col = 0; col < spriteSize; col += 8) {
       if(col + x <= -8 - left_extra ||
@@ -3227,6 +3679,16 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
               }
         // Lower OAM indices are processed later and overwrite higher ones.
                 dst[0] = z + pixel;
+                if (ppu->paintCanObjTint || ppu->livestockLooks) {
+                  uint16_t color = 0;
+                  if (paint_mask & (1u << pixel))
+                    color = 0x8000 | PpuPaintCanColor(ppu->cgram[paletteBase + pixel], ppu->paintCanObjTint);
+                  else if (look.kind && ppu->livestockLooks && paletteBase == (look.kind == kReinforcedFence ? 0xE0 : 0xD0)) {
+                    int source_x = oam1 & 0x4000 ? usedCol - px : usedCol + px;
+                    color = 0x8000 | PpuLivestockColor(look, pixel, ppu->cgram[paletteBase + pixel], source_x, row);
+                  }
+                  ppu->objectColors[dst - ppu->objBuffer.data] = color;
+                }
                 if(ppu->extraObjectCount)
                   ppu->objectOrder[dst-ppu->objBuffer.data]=(uint64_t)((slot-first_slot)&127)<<32;
             }

@@ -13,7 +13,7 @@ typedef struct {
   char name[64], author[64], version[24], desc[240];
   int patches;               /* .ips and .bps files in it */
   bool header;               /* IPS made for a ROM with a copier's header */
-  uint8_t roms;              /* the ROMs it is for: bit HM_ROM_USA / _EUROPE / _JAPAN (mod.ini ROM =; USA if it says nothing) */
+  uint8_t roms;              /* the ROMs it is for: bit HM_ROM_USA / _EUROPE / _JAPAN / _GERMANY (mod.ini ROM =; USA if it says nothing) */
   bool roms_stated;          /* mod.ini says which */
   bool on;
 } ModPack;

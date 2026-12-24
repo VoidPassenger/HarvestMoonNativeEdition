@@ -95,6 +95,28 @@ static void palette_pointer(uint8_t *ram, HmRegs *r, uint16_t n, unsigned at)
   *hm_dp(ram, r, at + 2) = (uint8_t)r->a;
 }
 
+/* The guest room uses background palettes 1 and 2. The bed gets its own
+   copy of the starter home's linen and wood in the unused third row. */
+static uint32_t cottage_bed_palette(uint8_t *ram)
+{
+  if (ram[HM_MAP_ID]!=HM_COTTAGE_ROOM || !ram[HM_COTTAGE_INSIDE]) return 0;
+  unsigned id=hm_bus_rd8(ram,TIME_PALETTES+6*0x15+1);
+  uint32_t entry=PALETTE_POINTERS+3*id;
+  return (hm_bus_rd16(ram,entry) | (uint32_t)hm_bus_rd8(ram,entry+2)<<16)+0x40;
+}
+
+/* Only the woven rug uses inks 8..11 of the cottage's second wood
+   palette. Use the same target during fades as on the first frame. */
+static uint16_t room_colour(uint8_t *ram,uint32_t src,uint32_t bed,uint16_t y)
+{
+  if (bed) {
+    static const uint16_t blue[]={0x3ce4,0x5987,0x720b,0x7f13};
+    if (y>=0x50 && y<0x58) return blue[(y-0x50)/2];
+    if (y>=0x60 && y<0x80) src=bed+(y-0x60);
+  }
+  return hm_bus_rd16(ram,src);
+}
+
 /* the part of the day: 0 before 7:00, 1 7-14, 2 15-16, 3 17, 4 from 18:00 */
 static uint16_t part_of_day(uint8_t *ram, HmRegs *r)
 {
@@ -110,6 +132,8 @@ static uint16_t part_of_day(uint8_t *ram, HmRegs *r)
 /* the map's palette for the part of the day: X = $22 * 6 + part */
 static uint8_t time_palette(uint8_t *ram, HmRegs *r, uint16_t part)
 {
+  /* The cabin is normally locked at dawn. Guests can enter at any hour. */
+  if (ram[HM_MAP_ID] == HM_COTTAGE_ROOM && ram[HM_COTTAGE_INSIDE]) part = 1;
   set16(ram, r, PART, part);                              /* STX $7E */
   uint16_t map = *hm_dp(ram, r, HM_MAP_ID);               /* LDA #0; XBA; LDA $22 */
   set16(ram, r, MAP_NUMBER, map);
@@ -198,6 +222,7 @@ void hm_TransitionTimeOfDayPalettes(uint8_t *ram, HmRegs *r)
   if (r->c) set16(ram, r, COLOURS_END, r->a = 0x0200);
   *hm_dp(ram, r, CHANGED) = 0;
 
+  uint32_t bed=cottage_bed_palette(ram);
   uint16_t y = 0;
   do {
     r->c = y >= 2;
@@ -209,7 +234,7 @@ void hm_TransitionTimeOfDayPalettes(uint8_t *ram, HmRegs *r)
     r->x = y;
     uint32_t from = hm_dp_long(ram, r, PALETTE_TARGET, y);
     uint16_t now = hm_bus_rd16(ram, SHOWN + y);
-    uint16_t want = hm_bus_rd16(ram, from);
+    uint16_t want = room_colour(ram,from,bed,y);
     step(ram, r, now & 0x001F, want & 0x001F, RED);
     step(ram, r, (now & 0x03E0) >> 5, (want & 0x03E0) >> 5, GREEN);
     step(ram, r, (now & 0x7C00) >> 10, (want & 0x7C00) >> 10, BLUE);
@@ -295,9 +320,10 @@ void hm_SetPaletteColourNoFade(uint8_t *ram, HmRegs *r)
 static void copy_half(uint8_t *ram, HmRegs *r, uint32_t to, uint16_t x, bool also_shown)
 {
   set16(ram, r, COPY_END, 0x0100);
+  uint32_t bed=x ? 0 : cottage_bed_palette(ram);
   uint16_t y = 0;
   do {
-    r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, PALETTE_PTR, y));
+    r->a = room_colour(ram,hm_dp_long(ram,r,PALETTE_PTR,y),bed,y);
     hm_bus_wr16(ram, to + x, r->a);
     if (also_shown) hm_bus_wr16(ram, SHOWN + x, r->a);
     y = (uint16_t)(y + 2);

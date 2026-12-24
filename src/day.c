@@ -270,6 +270,21 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
   if (g_hm_night_cows) g_hm_night_cows(ram, false);        /* host: before and after */
   jsl(ram, r, 0x83A0, 0x83, hm_CowFeedingAndStatus);
   if (g_hm_night_cows) g_hm_night_cows(ram, true);
+  /* Arm the visit before the diary is saved, even across season changes. */
+  if (ram[HM_HELPER_STATUS] == HM_HELPER_TOMORROW ||
+      (g_hm_cottage_on && !ram[HM_HELPER_STATUS] && hm_farm_day(ram)==HM_HELPER_FIRST_DAY))
+    ram[HM_HELPER_STATUS] = HM_HELPER_PENDING;
+  /* The first night brings the crew in. The next three close out their work days. */
+  if (ram[HM_LIVESTOCK_STATUS] == HM_LIVESTOCK_BUILDING &&
+      ++ram[HM_LIVESTOCK_NIGHTS] > HM_LIVESTOCK_WORK_DAYS) {
+    ram[HM_LIVESTOCK_STATUS] = HM_LIVESTOCK_EXPANDED;
+    ram[HM_LIVESTOCK_NOTICE] = 1;
+  }
+  if (ram[HM_FENCE_UPGRADE] == HM_FENCE_ORDERED) ram[HM_FENCE_UPGRADE] = HM_FENCE_WORKING;
+  else if (ram[HM_FENCE_UPGRADE] == HM_FENCE_WORKING) {
+    ram[HM_FENCE_UPGRADE] = HM_FENCE_FINISHED;
+    ram[HM_FENCE_NOTICE] = 1;
+  }
   jsl(ram, r, 0x83A4, 0x82, hm_WeatherTomorrow);
   jsl(ram, r, 0x83A8, 0x82, hm_FindMostLovedName);
   if (g_hm_night_wife) g_hm_night_wife(ram, false);        /* host: before and after */
@@ -282,6 +297,7 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
   uint8_t max = rd8(ram, r, HM_MAX_STAMINA);               /* SEP #$20 */
   set_a8(r, max);
   wr8(ram, r, HM_CURRENT_STAMINA, max);
+  if (g_hm_endurance) ram[HM_STAMINA_FRACTION]=0;
   wr8(ram, r, HM_IDLE_TIMER, 0);
   r->a = (uint16_t)(hm_dp_r16(ram, r, HM_GAME_STATE) | 0x0001); /* REP #$30 */
   hm_dp_w16(ram, r, HM_GAME_STATE, r->a);
@@ -302,6 +318,10 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
   wr8(ram, r, HM_CHICKENS_FED, 0);
   wr16(ram, r, HM_COW_TROUGHS, 0);
   wr16(ram, r, HM_CHICKEN_TROUGHS, 0);
+  if (hm_livestock_expanded(ram)) {
+    hm_wr16(ram, HM_EXTRA_FEED, 0);
+    hm_wr16(ram, HM_EXTRA_FEED + 2, 0);
+  }
   static const uint32_t days_flags[] = {
     WRAM_LONG(HM_FLAGS_5A), WRAM_LONG(HM_FLAGS_5C), WRAM_LONG(HM_FLAGS_5E), WRAM_LONG(HM_FLAGS_60),
     WRAM_LONG(HM_FLAGS_62), WRAM_LONG(HM_FLAGS_74), WRAM_LONG(HM_FLAGS_76), WRAM_LONG(HM_FLAGS_78) };
@@ -361,6 +381,30 @@ void hm_NightReset(uint8_t *ram, HmRegs *r)
  * Leftovers: those of the routines called, or of the tests.
  * ───────────────────────────────────────────────────────────────────────── */
 int g_hm_freeze_clock;
+bool g_hm_workroom_clock;
+unsigned g_hm_clock_rate=HM_CLOCK_UNIT, g_hm_workroom_divisor=1;
+
+static bool workroom_clock_running(const uint8_t *ram)
+{
+  if (!g_hm_workroom_clock || !hm_diary_loaded(ram)) return false;
+  unsigned map=ram[HM_MAP_ID];
+  if (map!=HM_BARN_MAP && map!=HM_COOP_MAP &&
+      !(map==HM_COTTAGE_ROOM && ram[HM_COTTAGE_INSIDE])) return false;
+  return ram[HM_INPUT_STATE]==1 && !ram[HM_TEXT_BOX_STATE] && !ram[HM_TIME_RUNNING] &&
+      !(hm_rd16(ram,HM_FLAGS_5C)&1) && !(hm_rd16(ram,HM_GAME_STATE)&0xc0) &&
+      !(hm_rd16(ram,HM_WEATHER_FLAGS)&0x4000);
+}
+
+/* Count only frames when the game actually advances time. Keeping the
+ * fractional tick in WRAM also preserves it across map changes and loads. */
+static bool clock_tick_due(uint8_t *ram, bool workroom)
+{
+  unsigned rate=g_hm_clock_rate/(workroom ? g_hm_workroom_divisor : 1);
+  if (rate==HM_CLOCK_UNIT || !hm_diary_loaded(ram)) return true;
+  unsigned fraction=hm_rd16(ram,HM_CLOCK_FRACTION)%HM_CLOCK_UNIT+rate;
+  hm_wr16(ram,HM_CLOCK_FRACTION,(uint16_t)(fraction%HM_CLOCK_UNIT));
+  return fraction>=HM_CLOCK_UNIT;
+}
 
 void hm_UpdateTime(uint8_t *ram, HmRegs *r)
 {
@@ -369,10 +413,14 @@ void hm_UpdateTime(uint8_t *ram, HmRegs *r)
   set_a8(r, clock & 0x02);
   if (clock & 0x02) { hm_NightReset(ram, r); return; }     /* JMP */
   set_a8(r, clock & 0x01);
-  if (!(clock & 0x01)) return;
+  bool workroom=!(clock & 0x01);
+  if (workroom && !workroom_clock_running(ram)) return;
   r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_5A)) & 0x0400); /* REP #$20 */
   if (r->a) { hm_ShippingSceneDialogue(ram, r); return; }  /* JMP */
-  if (!g_hm_freeze_clock && count8(ram, r, WRAM_LONG(HM_SECONDS), 60)) {
+  if (!g_hm_freeze_clock &&
+      !(ram[HM_MAP_ID]<4 && (ram[HM_FENCE_MORNING] || ram[HM_MORNING_QUEUE])) &&
+      clock_tick_due(ram,workroom) &&
+      count8(ram, r, WRAM_LONG(HM_SECONDS), 60)) {
     set_a8(r, 0);
     hm_bus_wr8(ram, WRAM_LONG(HM_SECONDS), 0);
     if (count8(ram, r, WRAM_LONG(HM_MINUTES), 15)) {
@@ -493,6 +541,7 @@ void hm_FirstNightReset(uint8_t *ram, HmRegs *r)
   uint8_t max = rd8(ram, r, HM_MAX_STAMINA);               /* SEP #$20 */
   set_a8(r, max);
   wr8(ram, r, HM_CURRENT_STAMINA, max);
+  if (g_hm_endurance) ram[HM_STAMINA_FRACTION]=0;
 
   static const uint16_t b3[] = { HM_STEP_SOUND_TIMER, HM_TOOL_FRAMES, HM_IDLE_TIMER, HM_TV_FORECAST,
                                  HM_ITEM_ON_HAND, HM_SHOWN_ITEM, HM_PICKED_TILE_BYTE, HM_CARRIED_SLOT,

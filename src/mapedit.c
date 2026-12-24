@@ -14,10 +14,12 @@
  *   +2 byte  rows (of 16x16 tiles)      +3 byte  columns
  *   +4 word  the tile type to write in $09B6 (0 = leave it)
  */
+#include <string.h>
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
 #include "hm_regs.h"
+#include "farm_extension.h"
 
 /* ── Names of the memory locations used here ────────────────────────────── */
 /* ROM tables */
@@ -139,9 +141,609 @@ void hm_ReadTileChange(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 #define RET_83A_CHANGES 0xA88A   /* JSL ReadTileChange at $81:A887 */
 
+bool hm_livestock_interior(const uint8_t *ram, unsigned map)
+{
+  return hm_livestock_expanded(ram) && (map == HM_BARN_MAP || map == HM_COOP_MAP);
+}
+
+/* The east wall and its fixtures move as a unit. Pen end caps move up
+ * with the shortened rows, so removing a trough never cuts through a pen. */
+static bool new_barn_floor(unsigned x, unsigned y)
+{
+  if (y < 4 || y > 22) return false;
+  if (x >= 27 && x <= 28 && y >= 20) return true;
+  if (x >= 3 && x < 5) return y <= 20;
+  if (x >= 5 && x <= 12) return y >= 17 && (x >= 11 || y <= 20);
+  if (x >= HM_BARN_LEFT_MATERNITY_COLUMN - 2 && x <= HM_BARN_LEFT_MATERNITY_COLUMN && y >= 21)
+    return false;
+  return x >= 13 && x < 25 && !(x >= 17 && y <= 16);
+}
+static unsigned coop_east_fixtures(unsigned y)
+{
+  return ((y >= HM_COOP_INCUBATOR_UPPER - 1 && y <= HM_COOP_INCUBATOR_UPPER + 1) ||
+          (y >= HM_COOP_INCUBATOR_LOWER - 1 && y <= HM_COOP_INCUBATOR_LOWER + 1)) ? 3 : 2;
+}
+
+static bool new_coop_floor(unsigned x, unsigned y)
+{
+  if ((y == 11 && x == 4) || (y == 12 && x == 12)) return true;
+  return y >= 4 && y < HM_COOP_EXIT_ROW && x >= 13 && x < HM_COOP_ROOM_TILES - coop_east_fixtures(y);
+}
+static bool barn_left_dispenser(unsigned x, unsigned y)
+{
+  return (x == 1 && y >= 9 && y <= 12) || (x == 0 && (y == 10 || y == 11));
+}
+
+static void livestock_room_source(bool cow, unsigned x, unsigned y, unsigned *sx, unsigned *sy)
+{
+  *sx = x;
+  *sy = y;
+  if (cow) {
+    if (barn_left_dispenser(x, y)) *sx = 15 - x;
+    else if (x >= 25) *sx = x - (HM_BARN_ROOM_TILES - 16);
+    else if (x >= 5 && x <= 12 && y >= 3 && y <= 16) *sx = x - HM_BARN_LEFT_PEN_SHIFT;
+    else if (x >= 17 && y >= 3 && y <= 16) *sx = x - (HM_BARN_ROOM_TILES - 16);
+    else if (x >= 3 && x < 5 && y == 3) *sx = 10;
+    else if (x >= HM_BARN_LEFT_MATERNITY_COLUMN - 2 && x <= HM_BARN_LEFT_MATERNITY_COLUMN &&
+             (y == 21 || y == 22))
+      *sx = x - HM_BARN_LEFT_MATERNITY_COLUMN + 12;
+    else if (x >= 11) *sx = y == 3 ? 12 : 10;
+    if (x == 29 && y >= 20 && y <= 22) *sy = 19;
+    if (y == 16 && ((x >= 5 && x <= 12) || (x >= 17 && x <= 24))) *sy = 18;
+  } else if (x >= 14) {
+    if (y >= HM_COOP_FEED_ROW - 1 && y <= HM_COOP_FEED_ROW + 1) {
+      /* Extend the middle of the original rack before its last slot and end cap. */
+      *sx = x < HM_COOP_ROOM_TILES - 3 ? 3 : x - (HM_COOP_ROOM_TILES - 16);
+    } else {
+      if (x >= HM_COOP_ROOM_TILES - coop_east_fixtures(y)) {
+        *sx = x - (HM_COOP_ROOM_TILES - 16);
+        if (y >= HM_COOP_INCUBATOR_UPPER - 1 && y <= HM_COOP_INCUBATOR_UPPER + 1)
+          *sy += HM_COOP_INCUBATOR_LOWER - HM_COOP_INCUBATOR_UPPER;
+      } else {
+        *sx = 10;
+      }
+    }
+  }
+}
+/* Collision for a worker in the other room. Read the original tile
+ * through the same room expansion mapping without changing the live map. */
+uint8_t hm_livestock_room_tile(uint8_t *ram, unsigned map, unsigned x, unsigned y)
+{
+  bool cow=map==HM_BARN_MAP;
+  unsigned sx=x, sy=y;
+  if (hm_livestock_expanded(ram)) {
+    if (cow) {
+      for (unsigned i=0;i<HM_LIVESTOCK_LIMIT+HM_BARN_MATERNITY_STALLS;i++) {
+        int tx,ty;
+        hm_trough_position(true,true,i,&tx,&ty);
+        if (x==(unsigned)tx/16 && y==(unsigned)ty/16) return 0xE2+i%12;
+      }
+    } else if (y==HM_COOP_FEED_ROW && x>=HM_COOP_FEED_FIRST && x<HM_COOP_FEED_FIRST+HM_LIVESTOCK_LIMIT)
+      return 0xE2+(x-HM_COOP_FEED_FIRST)%12;
+    if (cow ? new_barn_floor(x,y) : new_coop_floor(x,y)) return 0xA0;
+    livestock_room_source(cow,x,y,&sx,&sy);
+  }
+  uint32_t entry=hm_rom_at(0x82B174)+map*3;
+  uint32_t source=hm_bus_rd16(ram,entry) | (uint32_t)hm_bus_rd8(ram,entry+2)<<16;
+  return hm_bus_rd8(ram,source+sy*16+sx);
+}
+
+void hm_livestock_widen_map(uint8_t *ram, unsigned map)
+{
+  bool cow = map == HM_BARN_MAP;
+  enum { TILE_ROWS = 32, SOURCE_WIDTH = 16, STREAM_WIDTH = 64 };
+  unsigned width = cow ? HM_BARN_ROOM_TILES : HM_COOP_ROOM_TILES;
+  uint8_t *picture = ram + BG1_TILEMAP;
+  uint8_t original_picture[TILE_ROWS * SOURCE_WIDTH * 8], original_tiles[TILE_ROWS * SOURCE_WIDTH];
+  unsigned height = cow ? TILE_ROWS : 16;
+  uint8_t *tiles = ram + HM_MAP_TILES;
+  memcpy(original_picture, picture, height * SOURCE_WIDTH * 8);
+  memcpy(original_tiles, tiles, height * SOURCE_WIDTH);
+  memset(picture, 0, 0x8000);
+  memset(tiles, 0xA1, 0x1000);
+
+  static const uint8_t floor_at[2][3][2] = {
+    { {3, 6}, {6, 12}, {11, 11} }, { {12, 4}, {2, 5}, {13, 5} }
+  };
+  for (unsigned y = 0; y < height; y++) {
+    for (unsigned x = 0; x < width; x++) {
+      unsigned sx, sy;
+      livestock_room_source(cow, x, y, &sx, &sy);
+      bool floor = cow ? new_barn_floor(x, y) : new_coop_floor(x, y);
+      bool left_dispenser = cow && barn_left_dispenser(x, y);
+      uint8_t type = floor ? 0xA0 : original_tiles[sy * SOURCE_WIDTH + sx];
+      if (left_dispenser && type == 0xA3) type = 0xA2;
+      tiles[y * STREAM_WIDTH + x] = type;
+      if (floor) {
+        unsigned pattern = ((x * 17 + y * 11) ^ (x * y * 13)) % 13;
+        const uint8_t *sample = floor_at[cow][pattern < 2 ? pattern + 1 : 0];
+        sx = sample[0];
+        sy = sample[1];
+      }
+      for (unsigned half = 0; half < 2; half++) {
+        size_t to = ((y * 2 + half) * STREAM_WIDTH + x) * 4;
+        size_t from = ((sy * 2 + half) * SOURCE_WIDTH + sx) * 4;
+        if (left_dispenser) {
+          hm_wr16(picture, to, hm_rd16(original_picture, from + 2) ^ 0x4000);
+          hm_wr16(picture, to + 2, hm_rd16(original_picture, from) ^ 0x4000);
+        } else {
+          memcpy(picture + to, original_picture + from, 4);
+        }
+        if (left_dispenser && x == 1 && y == 9 && half == 0) {
+          size_t ground = (9 * 2 * SOURCE_WIDTH + 1) * 4;
+          memcpy(picture + to, original_picture + ground, 4);
+        }
+        /* Use the room's floor palette for exposed ground beside the east fixtures. */
+        if (cow && x >= 27 && x < 29) {
+          for (unsigned part = 0; part < 4; part += 2) {
+            uint16_t tile = hm_rd16(picture, to + part), art = tile & 0x3FF;
+            if ((tile & 0x1C00) == 0x1000 &&
+                ((art >= 4 && art <= 7) || (art >= 0x14 && art <= 0x17)))
+              hm_wr16(picture, to + part, (tile & ~0x1C00) | 0x0800);
+          }
+        }
+      }
+    }
+  }
+  for (unsigned n = 0; n < HM_LIVESTOCK_LIMIT + (cow ? HM_BARN_MATERNITY_STALLS : 0); n++) {
+    int x, y;
+    hm_trough_position(cow, true, n, &x, &y);
+    tiles[(y / 16) * STREAM_WIDTH + x / 16] = (uint8_t)(0xE2 + n % 12);
+  }
+}
+
+/* Work with complete 16px farm tiles, including both rows of the BG1
+ * picture. The loft and coop wings repeat a plain section of their roof
+ * and siding, while the silo and the coop entrance move intact. */
+static unsigned farm_front_source(unsigned x, unsigned y)
+{
+  if (x < 25) {
+    if (y <= 16) return 20;
+    return y >= 22 ? 19 : 21;
+  }
+  if (x < 33) return x - 4;               /* silo and the coop door */
+  if (x < 35) return y >= 22 ? 27 : 29;   /* new wing past the coop door */
+  if (x < 38) return x - 6;               /* coop corner and its ground border */
+  return x == HM_LIVESTOCK_EAST_FENCE ? 32 : x - 5;
+}
+static void copy_farm_picture_tile(uint8_t *picture, unsigned x, unsigned y, unsigned sx, unsigned sy)
+{
+  if (x == sx && y == sy) return;
+  for (unsigned part = 0; part < 2; part++) {
+    size_t to = ((y * 2 + part) * 64 + x) * 4;
+    size_t from = ((sy * 2 + part) * 64 + sx) * 4;
+    memcpy(picture + to, picture + from, 4);
+  }
+}
+static void draw_livestock_siding(uint8_t *picture)
+{
+  for (unsigned row = 40; row <= 43; row++) {
+    uint8_t *line = picture + row * 256;
+    uint16_t barn = hm_rd16(line, 21 * 4 + 2);
+    uint16_t coop = row == 40 ? hm_rd16(line, 35 * 4 + 2) : barn;
+    for (unsigned x = 21; x <= 25; x++) {
+      if (x != 21) hm_wr16(line, x * 4, barn);
+      hm_wr16(line, x * 4 + 2, barn);
+    }
+    for (unsigned x = 33; x <= 35; x++) {
+      if (x != 33) hm_wr16(line, x * 4, coop);
+      hm_wr16(line, x * 4 + 2, coop);
+    }
+  }
+}
+
+static uint32_t original_farm_tiles(void)
+{
+  uint32_t pointer = HM_ROM(0x82B174);
+  return hm_bus_rd16(NULL, pointer) | (uint32_t)hm_bus_rd8(NULL, pointer + 2) << 16;
+}
+
+static void repair_livestock_footprint(uint8_t *current)
+{
+  uint32_t original = original_farm_tiles();
+  for (unsigned y = 15; y <= 23; y++) {
+    unsigned offset = y * 64;
+    for (unsigned x = 21; x <= 39; x++) {
+      unsigned previous = x < 26 ? 21 : x < 33 ? x - 4 :
+                          y == 23 ? 31 : x < 37 ? (y >= 22 ? 30 : 29) : x - 8;
+      unsigned updated = farm_front_source(x, y);
+      if (previous != updated && current[offset + x] == hm_bus_rd8(NULL, original + offset + previous))
+        current[offset + x] = hm_bus_rd8(NULL, original + offset + updated);
+    }
+  }
+}
+
+static bool livestock_debris(uint8_t tile)
+{
+  return tile == 0x03 || tile == 0x04 || (tile >= 0x09 && tile <= 0x10);
+}
+
+/* A bare tile (1) leaves the seasonal background untouched. Older building
+ * moves left bare tiles on top of baked-in weeds, stumps, rocks and posts.
+ * Use explicit soil (2) there, keeping anything the player placed since.
+ * Follow the same source columns as the expanded barn and coop picture. */
+bool hm_repair_farm_ground(uint8_t *ram)
+{
+  if (ram[HM_MAP_ID] >= 4) return false;
+  uint32_t original = original_farm_tiles();
+  bool expanded = hm_livestock_expanded(ram);
+  bool prepared = ram[HM_LIVESTOCK_FARM_BUILT] == HM_LIVESTOCK_PLOT_READY;
+  bool changed = false;
+  for (unsigned y = 3; y < HM_FARM_SOUTH; ++y) {
+    for (unsigned x = 2; x < HM_FARM_EAST; ++x) {
+      unsigned at = y * 64 + x;
+      if (ram[HM_MAP_TILES + at] != 1) continue;
+      unsigned sx = x;
+      if (expanded && y >= 15 && y <= 23 && x >= 21 && x <= 39)
+        sx = farm_front_source(x, y);
+      else if (x == 32 && ((expanded && y >= 24 && y <= 30) || (prepared && y >= 15 && y < 30)))
+        sx = 33;
+      uint8_t tile = hm_bus_rd8(NULL, original + y * 64 + sx);
+      if (!livestock_debris(tile) && tile != HM_WOOD_FENCE_TILE && tile != 6) continue;
+      ram[HM_MAP_TILES + at] = 2;
+      if (ram[HM_FARM_TILES + at] == 1) ram[HM_FARM_TILES + at] = 2;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+static void clear_livestock_debris(uint8_t *tiles)
+{
+  for (unsigned y = 14; y <= 30; y++) {
+    unsigned left = y >= 15 && y <= 23 ? 21 : 33;
+    for (unsigned x = left; x <= HM_LIVESTOCK_EAST_FENCE; x++) {
+      unsigned index = y * 64 + x;
+      uint8_t tile = tiles[index];
+      if (!livestock_debris(tile)) continue;
+      if (tile < 0x09) {
+        tiles[index] = 0x02;
+      } else {
+        /* Clear all four parts of a stump or boulder that crosses the lot boundary. */
+        unsigned part = (tile - 0x09) & 3;
+        unsigned corner = index - (part & 1) - (part >> 1) * 64;
+        uint8_t first = tile - part;
+        for (unsigned i = 0; i < 4; i++) {
+          unsigned at = corner + (i & 1) + (i >> 1) * 64;
+          if (tiles[at] == first + i) tiles[at] = 0x02;
+        }
+      }
+    }
+  }
+}
+
+static void prepare_livestock_plot(uint8_t *tiles)
+{
+  enum { OLD_FENCE = 32, TOP = 14, BOTTOM = 30, FENCE = 0x05, SOIL = 0x02 };
+  for (unsigned y = TOP; y <= BOTTOM; y++) {
+    uint8_t *line = tiles + y * 64;
+    if (y == TOP || y == BOTTOM)
+      memset(line + OLD_FENCE + 1, FENCE, HM_LIVESTOCK_EAST_FENCE - OLD_FENCE);
+    else {
+      line[OLD_FENCE] = SOIL;
+      line[HM_LIVESTOCK_EAST_FENCE] = FENCE;
+    }
+  }
+}
+
+/* Old diaries used the east side of the shed. Remove only the building
+ * and its step, never adjacent field edits or the original farm fence. */
+static void remove_east_cottage(uint8_t *field)
+{
+  if (field[HM_SHED_SIDE_DOOR]==0xC6) {
+    for (unsigned row=25;row<=30;row++)
+      for (unsigned col=18;col<=22;col++) {
+        unsigned at=row*64+col;
+        if (at==HM_SHED_SIDE_DOOR || field[at]==(row==25 ? 0xA0 : row==30 ? 0xA8 : 0xA1))
+          field[at]=1;
+      }
+  }
+  bool large = field[HM_OLD_COTTAGE_DOOR] == 0xC6;
+  if (!large && (field[25*64+30] != 0xA0 || field[28*64+32] != 0xA1)) return;
+  unsigned top = large ? 24 : 25, width = large ? 5 : 3;
+  for (unsigned y = top; y <= 28; ++y)
+    for (unsigned x = 30; x < 30 + width; ++x) {
+      unsigned at = y*64+x;
+      if (field[at] == (y == top ? 0xA0 : 0xA1) || (large && at == HM_OLD_COTTAGE_DOOR))
+        field[at] = x < 32 ? 1 : 2;
+    }
+  unsigned step = 29*64 + (large ? 32 : 31);
+  if (field[step] == 0xA8) field[step] = large ? 2 : 1;
+}
+
+/* On the first visit after moving the cottage, clear animals from the new
+ * walls and doorway before the game spawns them from their saved positions. */
+static void clear_cottage_site(uint8_t *ram)
+{
+  unsigned positions[HM_LIVESTOCK_LIMIT + HM_EXPANDED_HEN_SLOTS + 1], count = 0;
+  for (unsigned i = 0; i < hm_livestock_limit(ram); ++i) {
+    unsigned cow = hm_cow_record(i);
+    if ((ram[cow] & 1) && ram[cow+COW_MAP] < 4) positions[count++] = cow+COW_X;
+  }
+  for (unsigned i = 0; i < hm_chicken_slots(ram); ++i) {
+    unsigned hen = hm_chicken_record(i);
+    if ((ram[hen] & 1) && ram[hen+CHICKEN_MAP] < 4) positions[count++] = hen+CHICKEN_X;
+  }
+  if ((hm_rd16(ram, HM_FLAGS_68) & 0x80) && ram[HM_DOG_MAP] < 4) positions[count++] = HM_DOG_X;
+
+  for (unsigned i = 0; i < count; ++i) {
+    unsigned pos = positions[i];
+    int x = hm_rd16(ram,pos), y = hm_rd16(ram,pos+2);
+    bool on_lot=x>=HM_COTTAGE_COL*16 && x<(HM_COTTAGE_COL+HM_COTTAGE_W)*16 &&
+                y>=HM_COTTAGE_ROW*16 && y<HM_COTTAGE_Y+8;
+    if (!on_lot && !hm_cottage_approach(x,y)) continue;
+    int best = 0x7fffffff, bx = x, by = y;
+    for (int row = 3; row <= 12; ++row) {
+      for (int col = 2; col < HM_LIVESTOCK_EAST_FENCE; ++col) {
+        uint8_t tile = ram[HM_MAP_TILES + row*64 + col];
+        if (tile != 1 && tile != 2 && tile != 0xA8) continue;
+        if (hm_cottage_approach(col*16+8,row*16+8) ||
+            (row==HM_COTTAGE_Y/16 && col>=HM_COTTAGE_COL-1 && col<=HM_COTTAGE_COL+HM_COTTAGE_W)) continue;
+        int px = col*16+8, py = row*16+8;
+        int dist = (x-px)*(x-px) + (y-py)*(y-py);
+        if (dist >= best) continue;
+        bool occupied = false;
+        for (unsigned j = 0; j < count; ++j) {
+          int dx = px-hm_rd16(ram,positions[j]), dy = py-hm_rd16(ram,positions[j]+2);
+          if (dx > -24 && dx < 24 && dy > -16 && dy < 16) { occupied = true; break; }
+        }
+        if (!occupied) { best = dist; bx = px; by = py; }
+      }
+    }
+    hm_wr16(ram,pos,bx);
+    hm_wr16(ram,pos+2,by);
+  }
+}
+
+/* Keep the front walk and the gap in the north fence open. Relocate
+ * existing crops and placed objects to the nearest free patch on upgrade. */
+static bool cottage_plot(int x,int y)
+{
+  return (x>=HM_COTTAGE_COL && x<HM_COTTAGE_COL+HM_COTTAGE_W &&
+          y>=HM_COTTAGE_ROW && y<=HM_COTTAGE_Y/16) ||
+         (x==HM_COTTAGE_LANE && y>=10 && y<=24) ||
+         (y==24 && x>=HM_COTTAGE_LANE && x<=8) ||
+         (y==10 && x>=HM_COTTAGE_LANE && x<=8) || (x==8 && y==9);
+}
+
+/* Type 1 keeps the background baked into the original map, including
+ * weeds and fence posts. Type 2 explicitly draws cleared soil. Repair
+ * old yards as well, without removing anything planted or built since. */
+bool hm_repair_cottage_path(uint8_t *ram)
+{
+  if (ram[HM_MAP_ID]>=4 || ram[HM_MAP_TILES+HM_COTTAGE_DOOR]!=0xC6) return false;
+  bool changed=false;
+  /* Older installations cut a single post out of this run. Restore it
+   * once, matching the neighbors, then respect subsequent player edits. */
+  if (!(ram[HM_HELPER_TOOLS]&HM_COTTAGE_FENCE_CHECKED)) {
+    int at=HM_COTTAGE_FENCE_ROW*64+HM_COTTAGE_LANE;
+    uint8_t *p=ram+HM_MAP_TILES+at;
+    if ((*p==1 || *p==2) && p[-1]==p[1] &&
+        (p[-1]==HM_WOOD_FENCE_TILE || p[-1]==HM_REINFORCED_FENCE_TILE)) {
+      *p=ram[HM_FARM_TILES+at]=p[-1];
+      changed=true;
+    }
+    ram[HM_HELPER_TOOLS]|=HM_COTTAGE_FENCE_CHECKED;
+  }
+  for (int y=HM_COTTAGE_ROW; y<=25; ++y)
+    for (int x=HM_COTTAGE_LANE-1; x<=HM_COTTAGE_COL+HM_COTTAGE_W; ++x) {
+      int at=y*64+x;
+      if (ram[HM_MAP_TILES+at]!=1) continue;
+      if (!cottage_plot(x,y) && !cottage_plot(x+1,y) && !cottage_plot(x-1,y) &&
+          !cottage_plot(x,y-1) && !cottage_plot(x,y+1)) continue;
+      ram[HM_MAP_TILES+at]=ram[HM_FARM_TILES+at]=2;
+      changed=true;
+    }
+  return changed;
+}
+
+static void prepare_cottage(uint8_t *field)
+{
+  for (int y=HM_COTTAGE_ROW;y<=24;y++)
+    for (int x=HM_COTTAGE_LANE;x<HM_COTTAGE_COL+HM_COTTAGE_W;x++) {
+      if (!cottage_plot(x,y)) continue;
+      int at=y*64+x;
+      uint8_t t=field[at];
+      if (t>=9 && t<=16) {
+        int part=(t-9)&3, base=at-(part&1)-(part>>1)*64;
+        for (int i=0;i<4;i++) {
+          int p=base+(i&1)+(i>>1)*64;
+          if (field[p]==t-part+i) field[p]=2;
+        }
+      } else if (t<0xA0 || t==HM_REINFORCED_FENCE_TILE) {
+        if (x==HM_COTTAGE_LANE && y==HM_COTTAGE_FENCE_ROW &&
+            (t==HM_WOOD_FENCE_TILE || t==HM_REINFORCED_FENCE_TILE)) continue;
+        if (t>4) {
+          int best=9999, dest=-1;
+          for (int j=3;j<=12;j++) for (int i=2;i<40;i++) {
+            int d=(i-x)*(i-x)+(j-y)*(j-y);
+            if (d>=best || cottage_plot(i,j) || field[j*64+i]!=1) continue;
+            best=d; dest=j*64+i;
+          }
+          if (dest>=0) field[dest]=t;
+        }
+        field[at]=2;
+      }
+    }
+}
+
+/* The guest house faces south, aligned with the farmhouse door.
+ * Use the starter house's 8px tiles independently of the player's upgrades. */
+static void draw_cottage(uint8_t *ram)
+{
+  static const uint16_t face[HM_COTTAGE_H*2][HM_COTTAGE_W*2] = {
+    {0x3610,0x3611,0x3611,0x3611,0x3611,0x3611,0x3611,0x3611,0x3611,0x7610},
+    {0x3620,0x3620,0x3620,0x3620,0x3620,0x3620,0x3620,0x3620,0x3620,0x3621},
+    {0x1630,0x1630,0x1630,0x1630,0x1630,0x1630,0x1630,0x1630,0x3642,0x3631},
+    {0x1630,0x1640,0x1630,0x1630,0x1630,0x1630,0x1630,0x1630,0x3640,0x3631},
+    {0x1640,0x1642,0x1640,0x1642,0x1640,0x1642,0x1640,0x1642,0x3642,0x3641},
+    {0x1650,0x1650,0x1650,0x1650,0x1650,0x1650,0x1650,0x1650,0x3652,0x3651},
+    {0x1660,0x1643,0x5644,0x5644,0x5643,0x1661,0x1482,0x1430,0x5482,0x5660},
+    {0x1670,0x1653,0x1654,0x1655,0x5653,0x1662,0x1492,0x1440,0x5492,0x5670},
+    {0x1670,0x1663,0x1664,0x1665,0x5663,0x1656,0x14a2,0x1450,0x14b5,0x5670},
+    {0x1671,0x1673,0x1674,0x1675,0x5673,0x1672,0x1672,0x1672,0x1672,0x5671},
+  };
+  remove_east_cottage(ram + HM_MAP_TILES);
+  remove_east_cottage(ram + HM_FARM_TILES);
+  if (!g_hm_cottage_on && ram[HM_HELPER_STATUS]!=HM_HELPER_HIRED) {
+    if (ram[HM_MAP_TILES+HM_COTTAGE_DOOR]==0xC6) {
+      uint32_t original=original_farm_tiles();
+      for (unsigned y=0;y<=HM_COTTAGE_H;y++) for (unsigned x=0;x<HM_COTTAGE_W;x++) {
+        int at=HM_COTTAGE_START+y*64+x;
+        if (y==HM_COTTAGE_H && at!=HM_COTTAGE_SIGN && ram[HM_MAP_TILES+at]!=0xA8) continue;
+        ram[HM_MAP_TILES+at]=ram[HM_FARM_TILES+at]=hm_bus_rd8(NULL,original+at);
+      }
+    }
+    return;
+  }
+  bool installing = ram[HM_MAP_TILES + HM_COTTAGE_DOOR] != 0xC6;
+  if (installing) {
+    prepare_cottage(ram+HM_MAP_TILES);
+    prepare_cottage(ram+HM_FARM_TILES);
+  }
+  for (unsigned y = 0; y < HM_COTTAGE_H; ++y)
+    for (unsigned x = 0; x < HM_COTTAGE_W; ++x) {
+      unsigned at = HM_COTTAGE_START + y*64 + x;
+      uint8_t tile = ram[HM_MAP_TILES + at];
+      if (at == HM_COTTAGE_DOOR && tile == 0xC6) continue;
+      if (tile != 1 && tile != 2 && tile != 0xA8 && !livestock_debris(tile) &&
+          tile != (y ? 0xA1 : 0xA0)) return;
+    }
+  for (unsigned y = 0; y < HM_COTTAGE_H; ++y) {
+    unsigned at = HM_COTTAGE_START + y*64;
+    memset(ram + HM_MAP_TILES + at, y ? 0xA1 : 0xA0, HM_COTTAGE_W);
+    memset(ram + HM_FARM_TILES + at, y ? 0xA1 : 0xA0, HM_COTTAGE_W);
+  }
+  ram[HM_MAP_TILES + HM_COTTAGE_DOOR] = ram[HM_FARM_TILES + HM_COTTAGE_DOOR] = 0xC6;
+  hm_repair_cottage_path(ram);
+  if (installing) clear_cottage_site(ram);
+  /* Match the stone step in front of the shed. */
+  for (unsigned x = 0; x < HM_COTTAGE_W; ++x) {
+    unsigned at = HM_COTTAGE_START + HM_COTTAGE_H*64 + x;
+    uint8_t tile = ram[HM_MAP_TILES + at];
+    if (tile != 0xA8 && (tile < 1 || tile > 4)) continue;
+    ram[HM_MAP_TILES + at] = ram[HM_FARM_TILES + at] = 0xA8;
+    copy_farm_picture_tile(ram + BG1_TILEMAP, HM_COTTAGE_COL+x,
+                           HM_COTTAGE_ROW+HM_COTTAGE_H, x == HM_COTTAGE_ENTRY ? 26 : 24, 30);
+  }
+  /* Use the farm sign by the north wall. Its original interaction
+     belongs to a different location, so only copy the artwork. */
+  if (ram[HM_MAP_TILES+HM_COTTAGE_SIGN]==0xA8 || ram[HM_MAP_TILES+HM_COTTAGE_SIGN]==0xA1) {
+    ram[HM_MAP_TILES+HM_COTTAGE_SIGN]=ram[HM_FARM_TILES+HM_COTTAGE_SIGN]=0xA1;
+    copy_farm_picture_tile(ram+BG1_TILEMAP,HM_COTTAGE_SIGN%64,HM_COTTAGE_SIGN/64,24,8);
+  }
+  for (unsigned y = 0; y < HM_COTTAGE_H*2; ++y)
+    for (unsigned x = 0; x < HM_COTTAGE_W*2; ++x)
+      hm_wr16(ram, BG1_TILEMAP + (HM_COTTAGE_ROW*2+y)*256 + HM_COTTAGE_COL*4+x*2, face[y][x]);
+}
+
+enum {
+  COTTAGE_LEFT = HM_COTTAGE_X - 8, COTTAGE_TOP = HM_COTTAGE_Y - 40,
+  HOME_CLOSED = 1, HOME_OPEN = 2
+};
+
+/* The helper can use the door while another map animation is running.
+ * Only queue changes on an actual edge, without taking over that animation. */
+void hm_cottage_door(uint8_t *ram, const HmRegs *regs, bool open)
+{
+  unsigned at = BG1_TILEMAP + (COTTAGE_TOP/8+2)*256 + COTTAGE_LEFT/4;
+  if (hm_rd16(ram, at) != (open ? 0x1664 : 0x1614)) return;
+  HmRegs r = *regs;
+  r.d = 0;
+  r.x = COTTAGE_LEFT;
+  r.y = COTTAGE_TOP;
+  r.a = open ? HOME_OPEN : HOME_CLOSED;
+  hm_ChangeMapTile(ram, &r);
+}
+
+void hm_livestock_farm_front(uint8_t *ram)
+{
+  uint8_t *picture = ram + BG1_TILEMAP, *current = ram + HM_MAP_TILES;
+  uint8_t layout = ram[HM_LIVESTOCK_FARM_BUILT];
+  bool expanded = hm_livestock_expanded(ram);
+  if (layout == HM_LIVESTOCK_PLOT_PENDING || layout == HM_LIVESTOCK_PLOT_LEGACY || (!layout && expanded)) {
+    clear_livestock_debris(current);
+    if (layout != HM_LIVESTOCK_PLOT_LEGACY) prepare_livestock_plot(current);
+    layout = ram[HM_LIVESTOCK_FARM_BUILT] = HM_LIVESTOCK_PLOT_READY;
+    memcpy(ram + HM_FARM_TILES, current, 0x1000);
+  }
+  bool prepared = layout == HM_LIVESTOCK_PLOT_READY;
+  if (!expanded) {
+    if (prepared)
+      for (unsigned y = 15; y < 30; y++) copy_farm_picture_tile(picture, 32, y, 33, y);
+    if (prepared) draw_cottage(ram);
+    return;
+  }
+  for (unsigned y = 15; y <= 23; y++)
+    for (unsigned x = 39; x >= 21; x--)
+      copy_farm_picture_tile(picture, x, y, farm_front_source(x, y), y);
+  draw_livestock_siding(picture);
+  for (unsigned y = 24; y <= 30; y++)
+    copy_farm_picture_tile(picture, 32, y, 33, y);
+  draw_cottage(ram);
+  /* Keep the entry on the door tile and clear the old trigger from saved yards. */
+  if (!prepared) {
+    if (layout == 1) {
+      repair_livestock_footprint(current);
+      memcpy(ram + HM_FARM_TILES, current, 0x1000);
+      ram[HM_LIVESTOCK_FARM_BUILT] = 2;
+    }
+    if (current[HM_LIVESTOCK_COOP_PORCH] == 0xC5) {
+      current[HM_LIVESTOCK_COOP_PORCH] = 0xA8;
+      ram[HM_FARM_TILES + HM_LIVESTOCK_COOP_PORCH] = 0xA8;
+    }
+    return;
+  }
+
+  /* Commit the footprint once. Later loads draw the farm's current
+   * fences and retain field edits, rather than reinstalling the fence. */
+  clear_livestock_debris(current);
+  for (unsigned y = 15; y <= 23; y++) {
+    uint8_t *line = current + y * 64;
+    for (unsigned x = 39; x >= 21; x--) {
+      uint8_t tile = line[farm_front_source(x, y)];
+      line[x] = livestock_debris(tile) ? 0x02 : tile;
+    }
+  }
+  memcpy(ram + HM_FARM_TILES, current, 0x1000);
+  ram[HM_LIVESTOCK_FARM_BUILT] = 2;
+}
+
+void hm_restore_livestock_footprint(uint8_t *ram)
+{
+  uint8_t layout = ram[HM_LIVESTOCK_FARM_BUILT];
+  if (!layout || layout == HM_LIVESTOCK_PLOT_PENDING) return;
+  uint32_t original = original_farm_tiles();
+  uint8_t *field = ram + HM_FARM_TILES;
+  remove_east_cottage(field);
+  if (field[HM_COTTAGE_DOOR] == 0xC6) {
+    for (unsigned y = 0; y <= HM_COTTAGE_H; ++y)
+      for (unsigned x = 0; x < HM_COTTAGE_W; ++x) {
+        unsigned at = HM_COTTAGE_START + y*64+x;
+        if (y == HM_COTTAGE_H && at!=HM_COTTAGE_SIGN && field[at] != 0xA8) continue;
+        field[at] = hm_bus_rd8(NULL, original + at);
+      }
+  }
+  for (unsigned y = 14; y <= 30; y++) {
+    for (unsigned x = 21; x <= HM_LIVESTOCK_EAST_FENCE; x++) {
+      bool changed = y >= 15 && y <= 23;
+      if (y == 14 || y == 30) changed = x > 32;
+      if (y >= 24 && y < 30) changed = x == 32 || x == HM_LIVESTOCK_EAST_FENCE;
+      if (layout == HM_LIVESTOCK_PLOT_READY || layout == HM_LIVESTOCK_PLOT_LEGACY)
+        changed = x == 32 || (x > 32 && (y == 14 || y == 30 || x == HM_LIVESTOCK_EAST_FENCE));
+      if (changed) {
+        unsigned index = y * 64 + x;
+        ram[HM_FARM_TILES + index] = hm_bus_rd8(NULL, original + index);
+      }
+    }
+  }
+}
+
 void hm_DrawTileChange(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81A83A);
+  unsigned start_x = r->x / 16, start_y = r->y / 16;
+  unsigned extended = hm_farm_extension_active(ram);
   uint16_t change = r->a;
   push16(ram, r, change);                                /* PHA */
   hm_dp_w16(ram, r, DRAW_COL, (uint16_t)((r->x >> 4) << 2));
@@ -184,7 +786,11 @@ void hm_DrawTileChange(uint8_t *ram, HmRegs *r)
       do {
         uint16_t v = hm_bus_rd16(ram, hm_dp_long(ram, r, SOURCE_PTR, sy));
         push16(ram, r, sy);                              /* PHY; TXY */
-        hm_bus_wr16(ram, hm_dp_long(ram, r, TILEMAP_PTR, dx), v);
+        unsigned gx = start_x * 2 + dx / 2, gy = (start_y + y) * 2 + pass;
+        int cell = hm_farm_extension_index(extended, gx / 2, gy / 2);
+        if (cell >= 0) hm_wr16(ram, hm_farm_extension_picture_offset(cell, gx, gy), v);
+        else if (!extended || hm_farm_extension_bounds(extended, gx / 2, gy / 2))
+          hm_bus_wr16(ram, hm_dp_long(ram, r, TILEMAP_PTR, dx), v);
         sy = (uint16_t)(pull16(ram, r) + 2);             /* PLY; INY; INY */
         dx = (uint16_t)(dx + 2);
         pull16(ram, r); push16(ram, r, pass);            /* PLA; PHA */
@@ -225,6 +831,22 @@ void hm_DrawTileChange(uint8_t *ram, HmRegs *r)
  * ───────────────────────────────────────────────────────────────────────── */
 #define RET_B060_INDEX 0xB090   /* JSR GetTileIndex at $82:B08E */
 
+static void write_field_tile(uint8_t *ram, unsigned x, unsigned y, uint32_t legacy,
+                             bool saved, uint8_t type)
+{
+  unsigned extended = hm_farm_extension_active(ram);
+  if (extended) {
+    int cell = hm_farm_extension_index(extended, x, y);
+    if (cell >= 0) {
+      ram[hm_farm_saved_offset(extended) + cell] = type;
+      if (!saved) ram[hm_farm_live_offset(extended) + cell] = type;
+      return;
+    }
+    if (!hm_farm_extension_bounds(extended, x, y)) return;
+  }
+  hm_bus_wr8(ram, legacy & 0xFFFFFF, type);
+}
+
 void hm_SetTileTypeBlock(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82B060);
@@ -242,12 +864,13 @@ void hm_SetTileTypeBlock(uint8_t *ram, HmRegs *r)
       *hm_dp(ram, r, BLOCK_COL16) = (uint8_t)(col << 4);
       r->x = (uint16_t)(hm_dp_r16(ram, r, TILE_X) + hm_dp_r16(ram, r, BLOCK_ROW16));
       r->y = (uint16_t)(hm_dp_r16(ram, r, TILE_Y) + hm_dp_r16(ram, r, BLOCK_COL16));
+      unsigned x = r->x / 16, y = r->y / 16;
       hm_push8(ram, r, (uint8_t)(RET_B060_INDEX >> 8));
       hm_push8(ram, r, (uint8_t)RET_B060_INDEX);
       hm_GetTileIndex(ram, r);
       hm_pull8(ram, r); hm_pull8(ram, r);
       r->a = (uint16_t)((r->a & 0xFF00) | type);
-      hm_bus_wr8(ram, (((uint32_t)r->db << 16) + HM_MAP_TILES + r->x) & 0xFFFFFF, type);
+      write_field_tile(ram, x, y, ((uint32_t)r->db << 16) + HM_MAP_TILES + r->x, false, type);
       col = (uint16_t)(pull16(ram, r) + 1);              /* PLX; INX */
     } while (col != hm_dp_r16(ram, r, BLOCK_COLS));
     row = (uint16_t)(pull16(ram, r) + 1);                /* PLY; INY */
@@ -293,6 +916,7 @@ static void queue_half(uint8_t *ram, HmRegs *r, uint8_t channel, uint16_t row_x,
 void hm_QueueTileGraphicsDMA(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81A6C1);
+  if (hm_farm_extension_active(ram)) return;
   push16(ram, r, r->a);                                  /* PHA */
   uint16_t col = (uint16_t)(r->x >> 4), row = (uint16_t)(r->y >> 4);
   hm_dp_w16(ram, r, QUEUE_COL, col);
@@ -432,17 +1056,19 @@ void hm_EditTileOnMap(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82B03A);
   uint8_t type = (uint8_t)r->a;
-  uint16_t x = tile_index_keeping(ram, r, type, RET_03A_INDEX);
-  hm_bus_wr8(ram, (((uint32_t)r->db << 16) + HM_MAP_TILES + x) & 0xFFFFFF, type);
+  unsigned x = r->x / 16, y = r->y / 16;
+  uint16_t tile = tile_index_keeping(ram, r, type, RET_03A_INDEX);
+  write_field_tile(ram, x, y, ((uint32_t)r->db << 16) + HM_MAP_TILES + tile, false, type);
 }
 
 void hm_EditFarmTile(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82B049);
   uint8_t type = (uint8_t)r->a;
+  unsigned x = r->x / 16, y = r->y / 16;
   hm_bus_wr8(ram, ((uint32_t)r->db << 16) + HM_MAP_WIDTH, 4);
-  uint16_t x = tile_index_keeping(ram, r, type, RET_049_INDEX);
-  hm_bus_wr8(ram, (WRAM_LONG(HM_FARM_TILES) + x) & 0xFFFFFF, type);
+  uint16_t tile = tile_index_keeping(ram, r, type, RET_049_INDEX);
+  write_field_tile(ram, x, y, WRAM_LONG(HM_FARM_TILES) + tile, true, type);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -470,8 +1096,11 @@ static bool joins(HmRegs *r, uint8_t t)                    /* CMP #$73; CMP #$7A
 void hm_DrawWholeMap(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82AF00);
-  for (uint16_t y = 0; y != 0x0400; ) {
-    for (uint16_t x = 0; x != 0x0400; ) {
+  unsigned extended = hm_farm_extension_active(ram);
+  unsigned width = hm_farm_cols(extended) * 16;
+  unsigned height = hm_farm_rows(extended) * 16;
+  for (uint16_t y = 0; y < height; ) {
+    for (uint16_t x = 0; x < width; ) {
       push16(ram, r, y);                                   /* PHY; PHX */
       push16(ram, r, x);
       hm_dp_w16(ram, r, TILE_X, x);
@@ -481,7 +1110,8 @@ void hm_DrawWholeMap(uint8_t *ram, HmRegs *r)
       hm_GetTileIndex(ram, r);
       pull16(ram, r);
       uint16_t at = r->x;
-      uint8_t t = tile_at(ram, r, at);
+      uint8_t t = extended ? hm_farm_current_tile(ram, x / 16, y / 16) : tile_at(ram, r, at);
+      if (ram[HM_MAP_ID] < 4 && t == HM_REINFORCED_FENCE_TILE) t = HM_WOOD_FENCE_TILE;
       r->a = (uint16_t)((r->a & 0xFF00) | t);
       bool draw = false;
       uint8_t pic = 0;
@@ -491,15 +1121,16 @@ void hm_DrawWholeMap(uint8_t *ram, HmRegs *r)
           bool fence = joins(r, t);
           if (fence) {
             uint16_t mask = 0;
-            static const struct { int16_t d; uint16_t bit; } N[4] = {
-              { -1, 8 }, { 1, 2 }, { -0x40, 4 }, { 0x40, 1 } };
+            static const struct { int16_t d; uint16_t bit; int dx, dy; } N[4] = {
+              { -1, 8, -1, 0 }, { 1, 2, 1, 0 }, { -0x40, 4, 0, -1 }, { 0x40, 1, 0, 1 } };
             hm_dp_w16(ram, r, JOIN_MASK, 0);
             for (unsigned k = 0; k < 4; k++) {
               push16(ram, r, at);                          /* PHX ... PLX */
               uint16_t nx = (uint16_t)(at + N[k].d);
               r->c = N[k].d < 0 ? at >= (uint16_t)-N[k].d : (uint32_t)at + N[k].d > 0xFFFF;
               r->x = nx;
-              uint8_t nt = tile_at(ram, r, nx);
+              uint8_t nt = extended ? hm_farm_current_tile(ram, x / 16 + N[k].dx, y / 16 + N[k].dy) :
+                                      tile_at(ram, r, nx);
               r->a = (uint16_t)((nx & 0xFF00) | nt);
               pull16(ram, r);
               r->x = at;
@@ -545,14 +1176,24 @@ void hm_DrawWholeMap(uint8_t *ram, HmRegs *r)
       y = pull16(ram, r);
       x = (uint16_t)(x + 0x10);
       r->a = x;
-      r->c = x >= 0x0400;
+      r->c = x >= width;
       r->x = x;
       r->y = y;
     }
     y = (uint16_t)(y + 0x10);
     r->a = y;
-    r->c = y >= 0x0400;
+    r->c = y >= height;
     r->y = y;
+  }
+  /* Cast the same narrow shadow as the tool shed onto clear ground. */
+  if (ram[HM_MAP_ID] < 4 && ram[HM_MAP_TILES + HM_COTTAGE_START] == 0xA0 &&
+      ram[HM_MAP_TILES + HM_COTTAGE_START + 64] == 0xA1) {
+    for (unsigned row = 2; row < HM_COTTAGE_H * 2; ++row) {
+      unsigned tile = ram[HM_MAP_TILES + HM_COTTAGE_START - 1 + row/2*64];
+      if (tile == 1 || tile == 2)
+        hm_wr16(ram, BG1_TILEMAP + (HM_COTTAGE_ROW*2+row)*256 + HM_COTTAGE_COL*4-2,
+                row == HM_COTTAGE_H*2-1 ? 0x0676 : 0x0666);
+    }
   }
 }
 
@@ -601,7 +1242,8 @@ void hm_SnowFootprints(uint8_t *ram, HmRegs *r)
   r->x = hm_bus_rd16(ram, db | HM_FOOTPRINT_X);
   r->y = hm_bus_rd16(ram, db | HM_FOOTPRINT_Y);
   hm_jsl(ram, r, 0xA5DF, 0x81);
-  hm_QueueTileGraphicsDMA(ram, r);
+  if (hm_farm_extension_active(ram)) hm_DrawTileChange(ram, r);
+  else hm_QueueTileGraphicsDMA(ram, r);
   hm_rtl(ram, r);
 }
 
@@ -655,6 +1297,14 @@ void hm_RunMapAnimation(uint8_t *ram, HmRegs *r)
   uint8_t frames = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_MAP_ANIM, STEP_FRAMES));
   hm_bus_wr8(ram, wait, frames);
   r->y = pull16(ram, r); r->x = pull16(ram, r); r->a = pull16(ram, r);
+  if (ram[HM_MAP_ID] < 4 && ram[HM_COTTAGE_INSIDE] == 1 &&
+      ram[HM_DOOR_STEP] && change == HOME_OPEN) {
+    r->x = COTTAGE_LEFT;
+    r->y = COTTAGE_TOP;
+  }
+  if (ram[HM_MAP_ID] < 4 && hm_livestock_expanded(ram) &&
+      r->x >= 27 * 16 && r->x <= 29 * 16 && r->y >= 19 * 16 && r->y <= 22 * 16)
+    r->x += HM_LIVESTOCK_COOP_SHIFT;
   hm_jsl(ram, r, 0xA64C, 0x81);
   hm_ChangeMapTile(ram, r);
   hm_rtl(ram, r);

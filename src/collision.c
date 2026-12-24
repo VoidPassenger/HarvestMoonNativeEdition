@@ -20,6 +20,7 @@
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* ── Names of the memory locations used here ────────────────────────────── */
 
@@ -82,6 +83,10 @@ static bool crop_for_player(uint8_t *ram, const HmRegs *r)
   if (ram[HM_MAP_ID] > 3) return false;
   if (dp16(ram, r, HM_COLLIDE_X) != dp16(ram, r, HM_PLAYER_X) || dp16(ram, r, HM_COLLIDE_Y) != dp16(ram, r, HM_PLAYER_Y)) return false;
   uint16_t x = dp16(ram, r, POINT_X), y = dp16(ram, r, POINT_Y);
+  if (hm_farm_extension_active(ram)) {
+    uint8_t tile = hm_farm_current_tile(ram, x / 16, y / 16);
+    return tile >= 0x1E && tile <= 0x6F;
+  }
   if (x >= 0x400 || y >= 0x400) return false;
   uint8_t t = hm_bus_rd8(ram, ((uint32_t)r->db << 16) + HM_MAP_TILES + (uint16_t)((y >> 4) * 64 + (x >> 4)));
   return t >= 0x1E && t <= 0x6F;
@@ -116,6 +121,48 @@ void hm_CollideTileCorner(uint8_t *ram, HmRegs *r)
   hm_GetTileProperty(ram, r);
   hm_rtl(ram, r);
   uint8_t prop = (uint8_t)r->a;
+  if (*hm_dp(ram, r, HM_MAP_ID) < 4 && hm_livestock_expanded(ram)) {
+    unsigned row = dp16(ram, r, POINT_Y) / 16;
+    unsigned at = row * 64 + dp16(ram, r, POINT_X) / 16;
+    bool entering = dp16(ram, r, HM_PLAYER_DIRECTION) == 1 && !(dp16(ram, r, HM_GAME_STATE) & 0x0010);
+    /* The door is part of the wall when approached from the side or carrying a cow. */
+    if (at == HM_LIVESTOCK_COOP_DOOR && r->x == 0xC5 && !entering) {
+      r->x = 0xA1;
+      prop = 1;
+    } else if (entering && r->x == 0xA1 && row == HM_LIVESTOCK_COOP_DOOR / 64 &&
+               dp16(ram, r, HM_COLLIDE_X) == dp16(ram, r, HM_PLAYER_X) &&
+               dp16(ram, r, HM_COLLIDE_Y) == dp16(ram, r, HM_PLAYER_Y) &&
+               dp16(ram, r, HM_PLAYER_X) / 16 == HM_LIVESTOCK_COOP_DOOR % 64 &&
+               ram[HM_MAP_TILES + HM_LIVESTOCK_COOP_DOOR] == 0xC5) {
+      /* Use the full doorway width even when one collision corner touches its frame. */
+      r->x = 0xC5;
+      prop = 0;
+    }
+  }
+  /* Only the posts are solid under the eaves. Preserve existing obstacles on
+     the adjoining plot and measure horizontal penetration from the new edge. */
+  /* The original six-pixel foot box leaves the sides of the hat
+     under these posts. Keep the outer tools reachable at x=40,215. */
+  if (g_hm_big_shed && *hm_dp(ram,r,HM_MAP_ID)==0x26 &&
+      dp16(ram,r,HM_COLLIDE_STEP_Y)==0 && !(prop&31)) {
+    unsigned px=dp16(ram,r,POINT_X);
+    if ((px>=32 && px<34) || (px>=222 && px<224)) {
+      set16(ram,r,px<128 ? SOLID_TO : SOLID_FROM,px<128 ? 2 : 14);
+      r->x=0xA1;
+      prop=1;
+    }
+  }
+  bool shed = g_hm_big_shed && *hm_dp(ram,r,HM_MAP_ID) < 4 &&
+              hm_shed_side(dp16(ram,r,POINT_X), dp16(ram,r,POINT_Y)) &&
+              ram[HM_MAP_TILES + HM_SHED_DOOR] == 0xC6;
+  if (shed && (!(prop & 31) || (g_hm_crops_passable && crop_for_player(ram,r)))) {
+    if (dp16(ram,r,HM_COLLIDE_STEP_Y) == 0) {
+      if (dp16(ram,r,POINT_X) < HM_SHED_LEFT) set16(ram,r,SOLID_FROM,16 - HM_SHED_WALL_EXTRA);
+      else set16(ram,r,SOLID_TO,HM_SHED_WALL_EXTRA);
+    }
+    r->x = 0xA1;
+    prop = 1;
+  }
   *hm_dp(ram, r, TILE_PROPERTY) = prop;
   r->a = pull16(ram, r);
   r->c = r->a >= 1;                                        /* CMP #1 */
@@ -152,7 +199,7 @@ void hm_CollideTileCorner(uint8_t *ram, HmRegs *r)
     if (dp16(ram,r,POINT_X)<width && dp16(ram,r,POINT_Y)<(unsigned)hm_rd16(ram,0x00f3)+224)
       blocked=false;
   }
-  if (blocked && g_hm_crops_passable && crop_for_player(ram, r)) blocked = false;
+  if (blocked && !shed && g_hm_crops_passable && crop_for_player(ram, r)) blocked = false;
   r->a = blocked ? 1 : 0;
 }
 
@@ -294,7 +341,11 @@ void hm_CollideEventObjects(uint8_t *ram, HmRegs *r)
     set16(ram, r, HM_EVENT_SLOT, SLOTS);
     *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = 0x7E;
     set16(ram, r, OBJECT_FOUND, 0);
-    for (uint16_t i = 0; i < 0x31; i++) {
+    for (uint16_t i = 0; i < hm_event_count(ram); i++) {
+      if (i >= HM_BASE_EVENT_SLOTS) {
+        set16(ram, r, HM_EVENT_SLOT, (uint16_t)hm_event_address(i));
+        *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = 0x7F;
+      }
       hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_PRESSED), 0);
       uint8_t used = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_IN_USE));
       if (used) {
@@ -311,7 +362,7 @@ void hm_CollideEventObjects(uint8_t *ram, HmRegs *r)
         }
       }
       set16(ram, r, HM_EVENT_SLOT, add(r, dp16(ram, r, HM_EVENT_SLOT), 0x40));
-      r->c = (uint16_t)(i + 1) >= 0x31;                    /* INX; CPX #$31 */
+      r->c = (uint16_t)(i + 1) >= hm_event_count(ram);
     }
     bool hit = dp16(ram, r, OBJECT_FOUND) != 0;
     *hm_dp(ram, r, HM_EVENT_SLOT_BANK) = hm_pull8(ram, r);

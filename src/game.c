@@ -10,6 +10,7 @@
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* ── Names of the memory locations used here ──────────────────────────────
  * The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
@@ -87,6 +88,38 @@ void hm_SpawnAfterLoad(uint8_t *ram, HmRegs *r)
   /* on into GameLoop: the check stops here (HM_TOLOOP) */
 }
 
+bool g_hm_skip_introductions;
+
+bool hm_is_first_day(const uint8_t *ram)
+{
+  return hm_diary_loaded(ram) && ram[HM_YEAR] == 0 && ram[HM_SEASON] == 0 &&
+         ram[HM_DAY] == 1 && !(hm_rd16(ram, HM_FLAGS_68) & 1);
+}
+
+bool hm_skip_intro_to_morning(uint8_t *ram)
+{
+  if (!g_hm_skip_introductions) return false;
+  g_hm_skip_introductions = false;
+  if (!hm_is_first_day(ram)) return false;
+
+  /* The first night opens the town and queues the regular dog visit. */
+  g_hm_wake_day = 0;
+  ram[HM_TIME_RUNNING] = 0x02;
+  return true;
+}
+
+static void skip_introductions(uint8_t *ram, HmRegs *r)
+{
+  if (!g_hm_skip_introductions || ram[HM_INPUT_STATE] != 1 ||
+      (hm_rd16(ram, HM_FLAGS_5A) & 0x4000) || (hm_rd16(ram, HM_WEATHER_FLAGS) & 0x4000) ||
+      (ram[HM_TIME_RUNNING] & 0x02) || ram[HM_ITEM_ON_HAND] ||
+      (hm_rd16(ram, HM_PLAYER_NAME) == 0xB1B1 && hm_rd16(ram, HM_PLAYER_NAME + 2) == 0xB1B1) ||
+      !hm_skip_intro_to_morning(ram))
+    return;
+
+  if (ram[HM_MAP_ID] < 4) jsl(ram, r, 0x80A3, 0x82, hm_CopyCurrentMapToFarmMap);
+}
+
 /* The frame's work, as GameLoop (and the demos, with the same calls) do
  * it: the fifteen JSLs, one every 4 bytes from `at` (hm_decomp.h) */
 void hm_game_frame(uint8_t *ram, HmRegs *r, uint16_t at)
@@ -135,7 +168,12 @@ void hm_GameLoop(uint8_t *ram, HmRegs *r)
     g_hm_next = 0x82E80C;
     return;                                                /* JML NamesScreen: the check stops */
   }
+  /* An NMI also runs inside fades and map loading. Only request a reload
+   * here, where the regular transition handler can consume it immediately. */
+  hm_farm_extension_check_reload(ram);
+  skip_introductions(ram, r);
   hm_game_frame(ram, r, 0x809B);
+  hm_livestock_farm_events(ram, r);
   *hm_dp(ram, r, NMI_STATUS) = 0;                          /* SEP #$20; STZ $00 */
   g_hm_next = 0x808083;
   /* JMP GameLoop: one frame done, the check stops here (HM_TOLOOP) */

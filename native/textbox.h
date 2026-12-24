@@ -10,14 +10,13 @@
 enum { TEXTBOX_LINES = 3, TEXTBOX_COLUMNS = 27 };   /* what fits in the box */
 enum { TEXTBOX_BYTES = 64 };                         /* a line's room: its 27 letters, or 13 in Japanese */
 
-/* The words to show for `english`: themselves, or their Japanese with the
- * Japanese ROM (japanese.c), when there is one. */
+/* Prefer the Japanese ROM's text, then the selected language, then English. */
 const char *textbox_words(const char *english);
 /* The same for English written over `n` lines (looked up joined by single
- * spaces): shown[i], the lines themselves, or their Japanese wrapped into
+ * spaces): shown[i], the lines themselves, or their translation wrapped into
  * `room` ("" a line it leaves empty). */
 void textbox_lines(const char *const *english, int n, const char **shown, char (*room)[TEXTBOX_BYTES]);
-const char *textbox_japanese_lines(const char *const *english, int n);   /* NULL: none */
+const char *textbox_translated_lines(const char *const *english, int n);   /* NULL: none */
 /* `text` wrapped into lines of the box's width, at most `most`: English at
  * its spaces; Japanese between any two of its letters, but no line starts
  * with 、。！？ー… or a small kana, nor ends with 『, a sentence starts a
@@ -32,6 +31,8 @@ int textbox_choice_x(const char *const *english, int i);
 
 /* the box, 240 x 64 at (8, 151) of the 256 columns that start at `ox` */
 void textbox_frame(int ox);
+void textbox_frame_at(int ox,int top);
+void textbox_frame_sized(int ox, int top, int height);
 /* text at (x, y), at most *left letters of it (*left goes down by those drawn) */
 void textbox_text(int x, int y, const char *s, int *left);
 /* one of the box's three lines (0-2) */
@@ -55,6 +56,14 @@ typedef struct {
   TextboxPrinter printer;
   unsigned frame;
 } TextboxTalk;
+bool textbox_offer(const char *intro, const char *question, void (*answered)(int));
+enum { TEXTBOX_SWATCHES = 6, TEXTBOX_MAX_COLORS = 36 };
+bool textbox_three_choices(const char *first, const char *second, const char *third, void (*answered)(int));
+bool textbox_choice(const char *title, const char *first, const char *second, void (*answered)(int));
+bool textbox_medicine(unsigned price,unsigned owned,void (*answered)(int));
+bool textbox_colors(const char *title, const char *const *names, const uint32_t *colors, int count,
+                    const char *confirmation, void (*answered)(int));
+void textbox_reply(const char *words);
 void textbox_talk_open(TextboxTalk *t);
 bool textbox_talk_update(TextboxTalk *t, const UiInput *in);   /* true: over */
 void textbox_talk_draw(TextboxTalk *t, uint32_t *dst, int w);

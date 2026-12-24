@@ -33,6 +33,7 @@
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 #define SLOT_1        0x700000    /* SRAM: the first slot */
 #define SEEDS_MARK_AT 0x20        /* the native build's seeds: +20 = $5E, +21-+25 */
@@ -163,6 +164,230 @@ static uint16_t sram16(uint8_t *ram, HmRegs *r, uint16_t y) { return hm_bus_rd16
 static void sram_w8(uint8_t *ram, HmRegs *r, uint16_t y, uint8_t v) { hm_bus_wr8(ram, hm_dp_long(ram, r, SLOT_PTR, y), v); }
 static void sram_w16(uint8_t *ram, HmRegs *r, uint16_t y, uint16_t v) { hm_bus_wr16(ram, hm_dp_long(ram, r, SLOT_PTR, y), v); }
 
+/* Each native annex is tied to the original diary checksum, so moving a
+ * legacy diary into a slot cannot attach another farm's expanded herd. */
+enum { TEST_HEN_NAME_DIARY_OFFSET = 4 + HM_LIVESTOCK_DIARY_BYTES + 8 };
+_Static_assert(TEST_HEN_NAME_DIARY_OFFSET + HM_EXPANDED_HEN_SLOTS + HM_HELPER_PLAN_SIZE < HM_LIVESTOCK_DIARY_STRIDE-1,
+               "Hen names and helper schedule must fit inside the livestock diary annex");
+
+static uint8_t *livestock_annex(bool second)
+{
+  unsigned at = HM_LIVESTOCK_DIARY_BASE + (second ? HM_LIVESTOCK_DIARY_STRIDE : 0);
+  return g_hm_sram && g_hm_sram_size >= at + HM_LIVESTOCK_DIARY_STRIDE ? g_hm_sram + at : NULL;
+}
+static void save_livestock(uint8_t *ram, bool second, uint16_t checksum)
+{
+  uint8_t *annex = livestock_annex(second);
+  if (!annex) return;
+  memset(annex, 0, HM_LIVESTOCK_DIARY_STRIDE);
+  if (!ram[HM_MEDICINE_EXTRA] && !ram[HM_HELPER_STATUS] && !ram[HM_LIVESTOCK_STATUS] && ram[HM_LIVESTOCK_FARM_BUILT] < HM_LIVESTOCK_PLOT_LEGACY) {
+    static const uint8_t none[HM_BASE_HENS] = {0};
+    if (!memcmp(ram + HM_TEST_HEN_NAMES, none, sizeof none)) return;
+  }
+  hm_wr16(annex, 0, HM_LIVESTOCK_DIARY_MARK);
+  hm_wr16(annex, 2, checksum);
+  memcpy(annex + 4, ram + HM_LIVESTOCK_DATA, HM_LIVESTOCK_DIARY_BYTES);
+  memcpy(annex + 4 + HM_LIVESTOCK_DIARY_BYTES, ram + HM_EXTRA_INCUBATOR_HEN, 8);
+  memcpy(annex + TEST_HEN_NAME_DIARY_OFFSET, ram + HM_TEST_HEN_NAMES, HM_EXPANDED_HEN_SLOTS);
+  memcpy(annex + TEST_HEN_NAME_DIARY_OFFSET + HM_EXPANDED_HEN_SLOTS,
+         ram + HM_HELPER_PLAN, HM_HELPER_PLAN_SIZE);
+  annex[HM_LIVESTOCK_DIARY_STRIDE - 2] = ram[HM_MEDICINE_EXTRA];
+  annex[HM_LIVESTOCK_DIARY_STRIDE - 1] = ram[HM_HELPER_STATUS];
+}
+static void load_livestock(uint8_t *ram, bool second, uint16_t checksum)
+{
+  memset(ram+HM_WORKSHOP,0,HM_MORNING_END-HM_WORKSHOP);
+  hm_reset_livestock(ram);
+  memset(ram + HM_HELPER_STATUS, 0, HM_HELPER_JOB - HM_HELPER_STATUS + 1);
+  const uint8_t *annex = livestock_annex(second);
+  if (!annex || hm_rd16(annex, 0) != HM_LIVESTOCK_DIARY_MARK || hm_rd16(annex, 2) != checksum) return;
+  uint8_t extra=annex[HM_LIVESTOCK_DIARY_STRIDE - 2];
+  ram[HM_MEDICINE_EXTRA]=extra<=98 ? extra : 0;
+  uint8_t helper = annex[HM_LIVESTOCK_DIARY_STRIDE - 1];
+  if (helper <= HM_HELPER_TOMORROW) ram[HM_HELPER_STATUS] = helper;
+  if (ram[HM_HELPER_STATUS])
+    memcpy(ram + HM_HELPER_PLAN, annex + TEST_HEN_NAME_DIARY_OFFSET + HM_EXPANDED_HEN_SLOTS,
+           HM_HELPER_PLAN_SIZE);
+  if (!annex[4]) memcpy(ram + HM_TEST_HEN_NAMES, annex + TEST_HEN_NAME_DIARY_OFFSET, HM_BASE_HENS);
+  if (annex[4] == HM_LIVESTOCK_EXPANDED || annex[4] == HM_LIVESTOCK_BUILDING ||
+      (annex[4] == 0 && (annex[5] == HM_LIVESTOCK_PLOT_READY || annex[5] == HM_LIVESTOCK_PLOT_PENDING ||
+                         annex[5] == HM_LIVESTOCK_PLOT_LEGACY))) {
+    memcpy(ram + HM_LIVESTOCK_DATA, annex + 4, HM_LIVESTOCK_DIARY_BYTES);
+    memcpy(ram + HM_EXTRA_INCUBATOR_HEN, annex + 4 + HM_LIVESTOCK_DIARY_BYTES, 8);
+    memcpy(ram + HM_TEST_HEN_NAMES, annex + TEST_HEN_NAME_DIARY_OFFSET, HM_EXPANDED_HEN_SLOTS);
+  }
+}
+
+enum {
+  EXTENSION_DIARY_BASE = 0x2200, EXTENSION_DIARY_STRIDE = 0x400, EXTENSION_DIARY_MARK = 0x4645,
+  WIDE_FARM_DIARY_BASE = 0x2A00, WIDE_FARM_DIARY_STRIDE = 0x800, WIDE_FARM_DIARY_MARK = 0x5746,
+  WIDE_FARM_LAST = 4 + HM_FARM_EXTENSION_MAX_SIZE,
+};
+_Static_assert(WIDE_FARM_LAST < WIDE_FARM_DIARY_STRIDE, "Wide farm must fit in the diary annex");
+
+static uint8_t *extension_annex(bool second, bool wide)
+{
+  size_t size = wide ? WIDE_FARM_DIARY_STRIDE : EXTENSION_DIARY_STRIDE;
+  size_t at = (wide ? WIDE_FARM_DIARY_BASE : EXTENSION_DIARY_BASE) + (second ? size : 0);
+  return g_hm_sram && g_hm_sram_size >= at + size ? g_hm_sram + at : NULL;
+}
+
+static void save_extension(const uint8_t *ram, bool second, uint16_t checksum)
+{
+  for (unsigned level = 1; level <= 2; level++) {
+    bool wide = level == 2;
+    uint8_t *annex = extension_annex(second, wide);
+    if (!annex) continue;
+    memset(annex, 0, wide ? WIDE_FARM_DIARY_STRIDE : EXTENSION_DIARY_STRIDE);
+    if (!ram[wide ? HM_FARM_EXTENSION_WIDE_READY : HM_FARM_EXTENSION_READY]) continue;
+    hm_wr16(annex, 0, wide ? WIDE_FARM_DIARY_MARK : EXTENSION_DIARY_MARK);
+    hm_wr16(annex, 2, checksum);
+    memcpy(annex + 4, ram + hm_farm_saved_offset(level), hm_farm_extension_size(level));
+    if (wide) annex[WIDE_FARM_LAST] = ram[HM_FARM_EXTENSION_LAST];
+  }
+}
+
+static void load_extension(uint8_t *ram, bool second, uint16_t checksum)
+{
+  ram[HM_FARM_EXTENSION_ACTIVE] = 0;
+  ram[HM_FARM_EXTENSION_LAST] = 0;
+  for (unsigned level = 1; level <= 2; level++) {
+    bool wide = level == 2;
+    const uint8_t *annex = extension_annex(second, wide);
+    bool ready = annex && hm_rd16(annex, 0) == (wide ? WIDE_FARM_DIARY_MARK : EXTENSION_DIARY_MARK) &&
+                 hm_rd16(annex, 2) == checksum;
+    ram[wide ? HM_FARM_EXTENSION_WIDE_READY : HM_FARM_EXTENSION_READY] = ready;
+    if (!ready) continue;
+    memcpy(ram + hm_farm_saved_offset(level), annex + 4, hm_farm_extension_size(level));
+    ram[HM_FARM_EXTENSION_LAST] = wide && (annex[WIDE_FARM_LAST] == 2 || !ram[HM_FARM_EXTENSION_READY]) ? 2 : 1;
+  }
+}
+
+_Static_assert(4 + HM_PAINT_END - HM_PAINT_CAN <= HM_PAINT_DIARY_STRIDE,
+               "Paint colors must fit in the diary annex");
+_Static_assert(HM_PAINT_COLORS <= 8 * (HM_PAINT_OWNED_BYTES + 2), "Owned paint colors must fit in the diary bitset");
+
+enum { WORKSHOP_FIFTH = 4 + HM_WORKSHOP_END - HM_WORKSHOP };
+_Static_assert(WORKSHOP_FIFTH + 2 < HM_WORKSHOP_STRIDE,"Workshop annex size");
+_Static_assert(HM_FENCE_DIARY_BASE+2*HM_FENCE_DIARY_STRIDE+16<=HM_WORKSHOP_DIARY,"Workshop overlaps paint");
+
+static void workshop_diary(uint8_t *ram,bool second,uint16_t checksum,bool save)
+{
+  unsigned at=HM_WORKSHOP_DIARY+second*HM_WORKSHOP_STRIDE;
+  if (!g_hm_sram || g_hm_sram_size<at+HM_WORKSHOP_STRIDE) return;
+  uint8_t *data=g_hm_sram+at;
+  if (save) {
+    memset(data,0,HM_WORKSHOP_STRIDE);
+    unsigned milo=g_hm_suitors_on ? (g_hm_suitor[HM_MILO]&0x3ff) : 0;
+    if (!ram[HM_SACK_STAGE] && !ram[HM_SHELF] && !hm_rd16(ram,HM_SACK_DATE) && !milo) return;
+    hm_wr16(data,0,0x574b);
+    hm_wr16(data,2,checksum);
+    memcpy(data+4,ram+HM_WORKSHOP,HM_WORKSHOP_END-HM_WORKSHOP);
+    /* Keep native ids out of the original diary fields. Value 1 was
+       the old, independent equipped flag. Values 2 and 3 identify slots. */
+    data[4+HM_SACK_WORN-HM_WORKSHOP]=ram[HM_TOOL_SELECTED]==HM_TOOL_HAY_BAG ? SACK_HAND :
+                                   ram[HM_TOOL_BACKPACK]==HM_TOOL_HAY_BAG ? SACK_PACK : 0;
+    data[WORKSHOP_FIFTH]=ram[HM_SHELF_FIFTH];
+    hm_wr16(data,WORKSHOP_FIFTH+1,milo);
+  } else if (hm_rd16(data,0)==0x574b && hm_rd16(data,2)==checksum &&
+             data[4+HM_SACK_STAGE-HM_WORKSHOP]<=HM_SACK_GIFTED &&
+             data[4+HM_SACK_HAY-HM_WORKSHOP]<=HM_SACK_CAPACITY) {
+    memcpy(ram+HM_WORKSHOP,data+4,HM_WORKSHOP_END-HM_WORKSHOP);
+    hm_restore_sack_slot(ram);
+    unsigned milo=hm_rd16(data,WORKSHOP_FIFTH+1);
+    if (g_hm_suitors_on && milo<=1000) g_hm_suitor[HM_MILO]=milo;
+    /* Four-can diaries have zero padding in this position. */
+    if (data[WORKSHOP_FIFTH]<=HM_PAINT_COLORS) ram[HM_SHELF_FIFTH]=data[WORKSHOP_FIFTH];
+  }
+}
+
+static uint8_t *paint_annex(bool second, bool old)
+{
+  unsigned stride = old ? HM_PAINT_OLD_DIARY_STRIDE : HM_PAINT_DIARY_STRIDE;
+  unsigned at = (old ? HM_PAINT_OLD_DIARY_BASE : HM_PAINT_DIARY_BASE) + (second ? stride : 0);
+  return g_hm_sram && g_hm_sram_size >= at + stride ? g_hm_sram + at : NULL;
+}
+
+/* Two new coop strips and the high color bits live after both fence records. */
+static uint8_t *extra_paint_annex(bool second)
+{
+  unsigned at = HM_FENCE_DIARY_BASE + 2 * HM_FENCE_DIARY_STRIDE + 8 * second;
+  return g_hm_sram && g_hm_sram_size >= at + 8 ? g_hm_sram + at : NULL;
+}
+
+static void save_paint(const uint8_t *ram, bool second, uint16_t checksum)
+{
+  uint8_t *annex = paint_annex(second, false);
+  if (!annex) return;
+  memset(annex, 0, HM_PAINT_DIARY_STRIDE);
+  uint8_t *extra = extra_paint_annex(second);
+  if (extra) memset(extra, 0, 8);
+  uint8_t *old = paint_annex(second, true);
+  if (old) memset(old, 0, HM_PAINT_OLD_DIARY_STRIDE);
+  static const uint8_t none[HM_PAINT_END - HM_PAINT_CAN] = {0};
+  if (!memcmp(ram + HM_PAINT_CAN, none, sizeof none)) return;
+  hm_wr16(annex, 0, HM_PAINT_DIARY_MARK);
+  hm_wr16(annex, 2, checksum);
+  memcpy(annex + 4, ram + HM_PAINT_CAN, sizeof none);
+  annex[4 + HM_PAINT_PENDING - HM_PAINT_CAN] = 0;
+  if (extra) {
+    memcpy(extra, annex, 4);
+    memcpy(extra + 4, ram + HM_PAINT_EXTRA, 4);
+  }
+}
+
+static void load_paint(uint8_t *ram, bool second, uint16_t checksum)
+{
+  memset(ram + HM_PAINT_EXTRA, 0, HM_PAINT_END - HM_PAINT_EXTRA);
+  const uint8_t *annex = paint_annex(second, false);
+  bool current = annex && hm_rd16(annex, 0) == HM_PAINT_DIARY_MARK && hm_rd16(annex, 2) == checksum;
+  unsigned count = HM_PAINT_OWNED - HM_PAINT_CAN;
+  if (!current) {
+    annex = paint_annex(second, true);
+    count = HM_PAINT_SECTIONS - HM_PAINT_CAN;
+  }
+  if (!annex || hm_rd16(annex, 0) != HM_PAINT_DIARY_MARK || hm_rd16(annex, 2) != checksum) return;
+  for (unsigned i = 0; i < count; i++) {
+    uint8_t color = annex[4 + i];
+    if (color <= HM_PAINT_COLORS && HM_PAINT_CAN + i != HM_PAINT_PENDING) ram[HM_PAINT_CAN + i] = color;
+  }
+  if (current) {
+    const uint8_t *extra = extra_paint_annex(second);
+    if (extra && !memcmp(extra, annex, 4)) memcpy(ram + HM_PAINT_EXTRA, extra + 4, 4);
+    memcpy(ram + HM_PAINT_OWNED, annex + 4 + count, HM_PAINT_OWNED_BYTES);
+    for (unsigned at = HM_PAINT_WING; at < HM_PAINT_END; at++) {
+      uint8_t color = annex[4 + at - HM_PAINT_CAN];
+      if (color <= HM_PAINT_COLORS || color == HM_PAINT_BARE_WOOD) ram[at] = color;
+    }
+  }
+}
+
+static uint8_t *fence_annex(bool second)
+{
+  unsigned at = HM_FENCE_DIARY_BASE + HM_FENCE_DIARY_STRIDE * second;
+  return g_hm_sram && g_hm_sram_size >= at + HM_FENCE_DIARY_STRIDE ? g_hm_sram + at : NULL;
+}
+
+static void save_fence_upgrade(const uint8_t *ram, bool second, uint16_t checksum)
+{
+  uint8_t *annex = fence_annex(second);
+  if (!annex) return;
+  memset(annex, 0, HM_FENCE_DIARY_STRIDE);
+  if (!ram[HM_FENCE_UPGRADE] && !hm_rd16(ram, HM_STORED_STONE)) return;
+  hm_wr16(annex, 0, HM_FENCE_DIARY_MARK);
+  hm_wr16(annex, 2, checksum);
+  memcpy(annex + 4, ram + HM_FENCE_UPGRADE, 4);
+}
+
+static void load_fence_upgrade(uint8_t *ram, bool second, uint16_t checksum)
+{
+  memset(ram + HM_FENCE_UPGRADE, 0, 5);
+  const uint8_t *annex = fence_annex(second);
+  if (annex && hm_rd16(annex, 0) == HM_FENCE_DIARY_MARK && hm_rd16(annex, 2) == checksum &&
+      annex[4] <= HM_FENCE_FINISHED && hm_rd16(annex, 6) <= HM_STOCK_MAX)
+    memcpy(ram + HM_FENCE_UPGRADE, annex + 4, 4);
+}
+
 /* What goes where: offset in the slot, the variable, its size, and whether
  * the code reads it with the data bank (LDA.W) or a long address (LDA.L). */
 typedef struct { uint16_t at; uint32_t from; uint8_t size, data_bank; } Field;
@@ -282,6 +507,8 @@ static const Field FIELDS[] = {
  * Leftovers: A = (high byte of the slot number : the last +2E written),
  * X = $0F00, Y = $2E, C = 1; $72-$74 = slot 2, $7E = the slot number.
  * ───────────────────────────────────────────────────────────────────────── */
+void (*g_hm_diary_settings)(unsigned slot, bool writing);
+
 void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x83B68E);
@@ -291,7 +518,11 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
   for (unsigned i = 0; i < sizeof FIELDS / sizeof FIELDS[0]; i++) {
     const Field *f = &FIELDS[i];
     uint32_t from = f->data_bank ? db_addr(r, (uint16_t)f->from) : f->from;
-    if (f->size == 1) sram_w8(ram, r, f->at, hm_bus_rd8(ram, from));
+    if (f->size == 1) {
+      uint8_t v=hm_bus_rd8(ram,from);
+      if ((f->from==HM_TOOL_SELECTED || f->from==HM_TOOL_BACKPACK) && v==HM_TOOL_HAY_BAG) v=0;
+      sram_w8(ram,r,f->at,v);
+    }
     else              sram_w16(ram, r, f->at, hm_bus_rd16(ram, from));
   }
   if (g_hm_single_seed) {                             /* the native build's seeds */
@@ -314,7 +545,7 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
     sram_w8(ram, r, GODDESS_AT + 5, GODDESS_MARK);
   }
   if (g_hm_suitors_on) {                              /* the native build's suitors */
-    for (int i = 0; i < HM_SUITORS; i++)
+    for (int i = 0; i < HM_TOWN_SUITORS; i++)
       sram_w8(ram, r, (uint16_t)(SUITORS_LOVE_AT + i), (uint8_t)((g_hm_suitor[i] & 0x3FF) / 4));
     sram_w8(ram, r, SUITORS_EVENTS_AT, g_hm_suitor_events);
     sram_w8(ram, r, SUITORS_WED_AT, g_hm_suitor_wed);
@@ -337,6 +568,12 @@ void hm_SaveGameSlot(uint8_t *ram, HmRegs *r)
   for (uint16_t y = 0; y < 0x1000; y += 2) sum = (uint16_t)(sum + sram16(ram, r, y));
   hm_dp_w16(ram, r, WORK_SUM, sum);
   sram_w16(ram, r, SAVE_CHECKSUM, sum);
+  save_livestock(ram, slot != 0, sum);
+  save_extension(ram, slot != 0, sum);
+  save_paint(ram, slot != 0, sum);
+  workshop_diary(ram,slot!=0,sum,true);
+  save_fence_upgrade(ram, slot != 0, sum);
+  if (g_hm_diary_settings) g_hm_diary_settings(slot != 0, true);
   if (g_hm_bag_on) {                                  /* the bag's counts belong to this very save */
     g_hm_bag_diary[slot ? 1 : 0][18] = (uint8_t)sum;
     g_hm_bag_diary[slot ? 1 : 0][19] = (uint8_t)(sum >> 8);
@@ -496,6 +733,7 @@ void hm_LoadGameSlot(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x83B2B1);
   uint16_t slot = r->a;
+  if (g_hm_diary_settings) g_hm_diary_settings(slot != 0, false);
   push16(ram, r, slot); pull16(ram, r);               /* PHA ... PLA */
   r->a = point_at_slot(ram, r, slot);
   r->c = 1;                                           /* CMP #0 */
@@ -522,6 +760,13 @@ void hm_LoadGameSlot(uint8_t *ram, HmRegs *r)
       hm_bus_wr16(ram, to, r->a);
     }
   }
+  load_livestock(ram, slot != 0, sram16(ram, r, SAVE_CHECKSUM));
+  load_extension(ram, slot != 0, sram16(ram, r, SAVE_CHECKSUM));
+  load_paint(ram, slot != 0, sram16(ram, r, SAVE_CHECKSUM));
+  g_hm_suitor[HM_MILO]=0;
+  workshop_diary(ram,slot!=0,sram16(ram,r,SAVE_CHECKSUM),false);
+  if (g_hm_big_shed) hm_arrange_paints(ram);
+  load_fence_upgrade(ram, slot != 0, sram16(ram, r, SAVE_CHECKSUM));
   if (g_hm_single_seed) {                             /* the native build's seeds */
     bool marked = hm_bus_rd8(ram, hm_dp_long(ram, r, SLOT_PTR, SEEDS_MARK_AT)) == SEEDS_MARK;
     for (uint16_t i = 0; i < 5; i++) {
@@ -550,7 +795,7 @@ void hm_LoadGameSlot(uint8_t *ram, HmRegs *r)
   if (g_hm_suitors_on) {                              /* the native build's suitors */
 #define SB(at) hm_bus_rd8(ram, hm_dp_long(ram, r, SLOT_PTR, (uint16_t)(at)))
     bool marked = SB(SUITORS_MARK_AT) == SUITORS_MARK;
-    for (int i = 0; i < HM_SUITORS; i++) g_hm_suitor[i] = marked ? (uint16_t)(SB(SUITORS_LOVE_AT + i) * 4) : 0;
+    for (int i = 0; i < HM_TOWN_SUITORS; i++) g_hm_suitor[i] = marked ? (uint16_t)(SB(SUITORS_LOVE_AT + i) * 4) : 0;
     g_hm_suitor_events = marked ? SB(SUITORS_EVENTS_AT) : 0;
     g_hm_suitor_wed = marked ? SB(SUITORS_WED_AT) : 0;
 #undef SB
@@ -624,6 +869,13 @@ static uint16_t new_game_value(uint16_t at)
 void hm_NewGameSetup(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x83A9BE);
+  ram[HM_FARM_EXTENSION_READY] = ram[HM_FARM_EXTENSION_ACTIVE] = 0;
+  ram[HM_FARM_EXTENSION_WIDE_READY] = ram[HM_FARM_EXTENSION_LAST] = 0;
+  memset(ram + HM_PAINT_EXTRA, 0, HM_PAINT_END - HM_PAINT_EXTRA);
+  memset(ram + HM_FENCE_UPGRADE, 0, 5);
+  memset(ram+HM_WORKSHOP,0,HM_MORNING_END-HM_WORKSHOP);
+  hm_reset_livestock(ram);
+  memset(ram + HM_HELPER_STATUS, 0, HM_HELPER_JOB - HM_HELPER_STATUS + 1);
   memset(g_hm_seeds_used, 0, sizeof g_hm_seeds_used);  /* the native build's seeds */
   memset(g_hm_bag, 0, sizeof g_hm_bag);                 /* and crop bag */
   memset(g_hm_bag_n, 0, sizeof g_hm_bag_n);

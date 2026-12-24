@@ -12,6 +12,7 @@
 #include "hm_rom_pcs.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* ROM tables */
 #define ITEM_SPRITES  HM_ROM(0x8196AF)   /* DATA8_8196AF: per item, a pointer to its sprites */
@@ -72,7 +73,7 @@ static uint32_t db(const HmRegs *r, uint16_t a) { return hm_rom_at((uint32_t)r->
 void hm_GetItemSprite(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x8180B7);
-  uint16_t item = hm_bus_rd8(ram, db(r, HM_ITEM));
+  uint16_t item = hm_base_item(hm_bus_rd8(ram, db(r, HM_ITEM)));
   hm_dp_w16(ram, r, TEMP_7E, item);
   r->x = (uint16_t)(item * 3);                             /* ASL; CLC; ADC (no carry) */
   hm_dp_w16(ram, r, SPRITE_LIST, hm_bus_rd16(ram, ITEM_SPRITES + r->x));
@@ -136,11 +137,13 @@ void hm_PutItemDown(uint8_t *ram, HmRegs *r)
   hm_rtl(ram, r);
   if (g_hm_bag_take) { g_hm_bag_take = 0; return; }   /* the native build's bag: out of it */
 
-  uint16_t it = hm_bus_rd8(ram, db(r, HM_ITEM));
+  uint16_t it = hm_base_item(hm_bus_rd8(ram, db(r, HM_ITEM)));
   r->x = it;
   uint8_t change = hm_bus_rd8(ram, TILE_CHANGES + it);
   r->a = (uint16_t)((it & 0xFF00) | change);
-  if (change) {
+  /* Expanded paint cans are sprites over a permanent shelf. Do not
+   * erase the floor or shelf in front of the character during pickup. */
+  if (change && !(g_hm_big_shed && ram[HM_MAP_ID]==0x26 && it==0x36)) {
     r->c = (change >> 6) & 1;                              /* ASL; ASL (16 bits) */
     r->y = (uint16_t)(change << 2);
     r->a = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_TILE_PROPS, r->y)); /* LDA #0; XBA; LDA [$0D],Y */
@@ -150,7 +153,7 @@ void hm_PutItemDown(uint8_t *ram, HmRegs *r)
     hm_ChangeMapTile(ram, r);
     hm_rtl(ram, r);
   }
-  it = hm_bus_rd8(ram, db(r, HM_ITEM));
+  it = hm_base_item(hm_bus_rd8(ram, db(r, HM_ITEM)));
   r->x = it;
   uint8_t sound = hm_bus_rd8(ram, ITEM_SOUNDS + it);
   r->a = (uint16_t)((it & 0xFF00) | sound);
@@ -226,7 +229,7 @@ static uint16_t add16(HmRegs *r, uint16_t v, uint16_t k)
 /* "LDA #$00; XBA; LDA $0984" (8 bits): A = the item, high byte 0 */
 static uint16_t item_word(uint8_t *ram, HmRegs *r)
 {
-  r->a = rd8(ram, r, HM_ITEM);
+  r->a = hm_base_item(rd8(ram, r, HM_ITEM));
   return r->a;
 }
 
@@ -416,8 +419,36 @@ static uint16_t article_x12(uint8_t *ram, HmRegs *r)
   return v;
 }
 
+bool (*g_hm_choose_paint)(unsigned price);
+bool (*g_hm_buy_medicine)(unsigned price, unsigned owned);
+
+/* The original tool represents one dose, wherever the player keeps it. */
+unsigned hm_medicine_count(const uint8_t *ram)
+{
+  bool held=ram[HM_TOOL_SELECTED]==9 || ram[HM_TOOL_BACKPACK]==9 || (ram[HM_SHED_ITEMS+1]&1);
+  for (unsigned i=0;i<sizeof g_hm_bag;i++) if (g_hm_bag[i]==0x89) held=true;
+  return held ? 1u+ram[HM_MEDICINE_EXTRA] : 0;
+}
+
 static void shop_ask(uint8_t *ram, HmRegs *r)              /* CODE_81893F */
 {
+  unsigned item=rd8(ram,r,HM_ITEM);
+  if ((g_hm_choose_paint && item==0x4A) || (g_hm_buy_medicine && item==0x52)) {
+    uint32_t price = SHOP_TABLE + (item - 0x44) * 12 + SHOP_PRICE;
+    unsigned charge = (0x1000000u - (hm_bus_rd16(ram, price) |
+                       (uint32_t)hm_bus_rd8(ram, price + 2) << 16)) & 0xFFFFFFu;
+    if (item==0x52) {
+      if (!g_hm_buy_medicine(charge,hm_medicine_count(ram))) return;
+      ram[HM_MEDICINE_BUY]=0;
+    } else {
+      if (!g_hm_choose_paint(charge)) return;
+      ram[HM_PAINT_PENDING] = 0;
+    }
+    wr8(ram, r, HM_ANSWER, 1);
+    wait_for_input(ram, r);
+    set_state(ram, r, 1);
+    return;
+  }
   wait_for_input(ram, r);
   article(ram, r);
   r->x = article_x12(ram, r);
@@ -465,8 +496,31 @@ static void shop_answer(uint8_t *ram, HmRegs *r)           /* CODE_818989 */
   r->x = (uint16_t)(r->x + 2);
   set_a8(r, hm_bus_rd8(ram, SHOP_TABLE + r->x));
   *hm_dp(ram, r, MONEY_HIGH) = (uint8_t)r->a;
+  unsigned doses=rd8(ram,r,HM_ITEM)==0x52 && g_hm_buy_medicine ? ram[HM_MEDICINE_BUY] : 0;
+  if (doses) {
+    uint32_t total=(hm_dp_r16(ram,r,MONEY) | (uint32_t)*hm_dp(ram,r,MONEY_HIGH)<<16)*doses;
+    hm_dp_w16(ram,r,MONEY,(uint16_t)total);
+    *hm_dp(ram,r,MONEY_HIGH)=(uint8_t)(total>>16);
+  }
   jsl(ram, r, 0x89DA, 0x83, hm_AddMoney);
   uint16_t short_of = r->a ? 4 : 0;                        /* BEQ on AddMoney's A */
+  if (g_hm_choose_paint && rd8(ram, r, HM_ITEM) == 0x4A && ram[HM_PAINT_PENDING]) {
+    if (!short_of) {
+      uint8_t color = ram[HM_PAINT_PENDING];
+      uint64_t owned = hm_all_paint_owned(ram) | hm_paint_color_bit(color);
+      if (g_hm_big_shed) {
+        for (int i=0;i<HM_SHELF_SLOTS;i++) if (ram[hm_shelf_slot(i)]==ram[HM_PAINT_SWAP]) {
+          owned &= ~hm_paint_color_bit(ram[HM_PAINT_SWAP]);
+          ram[hm_shelf_slot(i)]=color;
+          break;
+        }
+      }
+      hm_set_paint_owned(ram,owned);
+      ram[HM_PAINT_CAN] = color;
+    }
+    ram[HM_PAINT_SWAP]=0;
+    ram[HM_PAINT_PENDING] = 0;
+  }
   if (short_of) r->a = 4;
   hm_dp_w16(ram, r, SHORT_OF, short_of);
   wait_for_input(ram, r);
@@ -492,6 +546,11 @@ static void shop_sold(uint8_t *ram, HmRegs *r)             /* CODE_818B19 */
 {
   if (text_open(ram, r)) return;
   uint8_t it = rd8(ram, r, HM_ITEM);
+  if ((g_hm_choose_paint && it == 0x4A) || (g_hm_buy_medicine && it==0x52)) {
+    shop_put_back(ram, r);
+    set_state(ram, r, 0xFF);
+    return;
+  }
   set_a8(r, it);
   static const uint8_t kept[] = { 0x49, 0x56, 0x1B, 0x1C, 0x1D };
   bool keep = false;
@@ -722,7 +781,14 @@ static void land_here(uint8_t *ram, HmRegs *r)
   set_a8(r, hm_bus_rd8(ram, PRICE_TABLE + r->x));
   r->x = rd16(ram, r, HM_TILE_IN_FRONT_X);
   r->y = rd16(ram, r, HM_TILE_IN_FRONT_Y);
+  uint16_t x = r->x, y = r->y;
   jsl(ram, r, 0x8DD2, 0x81, hm_ChangeMapTile);
+  if (ram[HM_MAP_ID] < 4 && hm_is_reinforced_fence_item(rd8(ram, r, HM_ITEM)) &&
+      hm_farm_current_tile(ram, x / 16, y / 16) == HM_WOOD_FENCE_TILE) {
+    r->a = HM_REINFORCED_FENCE_TILE;
+    r->x = x; r->y = y;
+    jsl(ram, r, 0x8DD2, 0x82, hm_EditTileOnMap);
+  }
   remove_object(ram, r, 0x8DDD, 0x8DE1);
   wr8(ram, r, HM_ITEM_ON_HAND, 0);
 }
@@ -827,6 +893,12 @@ void hm_FodderIntoFeedBox(uint8_t *ram, HmRegs *r)
     if (map != 0x28) { hm_ItemLands(ram, r); return; }
     flags = HM_CHICKEN_TROUGHS; count = HM_CHICKENS_FED;
   }
+  if (hm_livestock_expanded(ram)) {
+    int n = hm_trough_index(map, rd16(ram, r, HM_TILE_IN_FRONT_X), rd16(ram, r, HM_TILE_IN_FRONT_Y));
+    if (n >= 0 && hm_fill_trough(ram, map == HM_BARN_MAP, (unsigned)n)) land_here(ram, r);
+    else hm_ItemLands(ram, r);
+    return;
+  }
   if (r->x < 0xE2 || r->x >= 0xEF) {
     r->c = r->x >= 0xE2;
     hm_ItemLands(ram, r);
@@ -852,12 +924,19 @@ void hm_FodderIntoFeedBox(uint8_t *ram, HmRegs *r)
  * added; no, text $0303; both "no" and unsellable give it back to the
  * player (sprite in hand at his place $090B / $090D, state 2, holding).
  * ───────────────────────────────────────────────────────────────────────── */
+bool (*g_hm_sell_brown_egg)(unsigned price);
+
 void hm_ItemAskToSell(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x818F2A);
   wait_for_input(ram, r);
   item_word(ram, r);
   r->x = times3(ram, r, r->a);
+  if (rd8(ram, r, HM_ITEM) == HM_BROWN_EGG_ITEM && g_hm_sell_brown_egg &&
+      g_hm_sell_brown_egg(hm_bus_rd8(ram, SALE_TABLE + r->x + SALE_MONEY) + HM_BROWN_EGG_PREMIUM)) {
+    set_state(ram, r, 6);
+    return;
+  }
   r->a = hm_bus_rd16(ram, SALE_TABLE + r->x);
   r->x = r->a;
   say(ram, r, 0x8F4C);
@@ -900,6 +979,7 @@ void hm_ItemSellAnswer(uint8_t *ram, HmRegs *r)
   item_word(ram, r);
   r->x = (uint16_t)(times3(ram, r, r->a) + SALE_MONEY);
   r->a = hm_bus_rd8(ram, SALE_TABLE + r->x);
+  if (rd8(ram, r, HM_ITEM) == HM_BROWN_EGG_ITEM) r->a += HM_BROWN_EGG_PREMIUM;
   hm_dp_w16(ram, r, MONEY, r->a);
   *hm_dp(ram, r, MONEY_HIGH) = 0;
   jsl(ram, r, 0x8FCC, 0x83, hm_AddMoney);
@@ -927,6 +1007,7 @@ static uint8_t price_of(uint8_t *ram, HmRegs *r)
   r->c = 0;
   r->x = (uint16_t)(r->a + PRICE_VALUE);
   uint8_t p = hm_bus_rd8(ram, PRICE_TABLE + r->x);
+  if (p && rd8(ram, r, HM_ITEM) == HM_BROWN_EGG_ITEM) p += HM_BROWN_EGG_PREMIUM;
   set_a8(r, p);
   return p;
 }
@@ -1099,7 +1180,8 @@ static void not_hatching(uint8_t *ram, HmRegs *r)           /* .nothatchableegg 
 
 static void special_place(uint8_t *ram, HmRegs *r)          /* Droped_on_special_place */
 {
-  uint8_t h = rd8(ram, r, HM_ITEM_ON_HAND);
+  uint8_t egg = rd8(ram, r, HM_ITEM_ON_HAND);
+  uint8_t h = hm_base_item(egg);
   set_a8(r, h);
   r->c = h >= 0x14;
   if (h != 0x14) { not_hatching(ram, r); return; }
@@ -1110,18 +1192,37 @@ static void special_place(uint8_t *ram, HmRegs *r)          /* Droped_on_special
   tile_ahead(ram, r, 1, 0, 0, 0x94B9);
   tile_property(ram, r, 0, 0x94C8);
   if (!cpx(r, 0xF7)) { not_hatching(ram, r); return; }
-  r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_6E)) & 0x2000);
-  if (r->a) { not_hatching(ram, r); return; }
-  r->a = 0x0014; r->x = 0; r->y = 0;                       /* .alreadyhatchingegg */
+  bool expanded = hm_livestock_expanded(ram);
+  unsigned row = hm_coop_incubator_row(hm_rd16(ram, HM_TILE_IN_FRONT_Y));
+  uint16_t slot = 0x14;
+  if (expanded) {
+    if (hm_coop_incubators(ram) & (1u << row)) { not_hatching(ram, r); return; }
+    r->a = 0;
+    jsl(ram, r, 0x9501, 0x83, hm_AddNewChicken);
+    if (r->a) { not_hatching(ram, r); return; }
+    if (egg == HM_BROWN_EGG_ITEM) hm_set_new_chicken_breed(ram, r);
+    slot = (uint16_t)hm_livestock_event(false, r->x);
+    hm_wr16(ram, HM_TILE_IN_FRONT_X, HM_COOP_INCUBATOR_COLUMN * 16 + 8);
+    hm_wr16(ram, HM_TILE_IN_FRONT_Y, row * 16 + 8);
+  } else {
+    r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_6E)) & 0x2000);
+    if (r->a) { not_hatching(ram, r); return; }
+  }
+  r->a = slot; r->x = 0; r->y = 0;
   jsl(ram, r, 0x94ED, 0x84, hm_StartScriptAtTileInFront);
   r->y = 0;
   set_a8(r, 3);
   hm_bus_wr8(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, 0), 3);
-  r->a = 0;
-  jsl(ram, r, 0x9501, 0x83, hm_AddNewChicken);
+  if (!expanded) {
+    r->a = 0;
+    jsl(ram, r, 0x9501, 0x83, hm_AddNewChicken);
+    if (egg == HM_BROWN_EGG_ITEM) hm_set_new_chicken_breed(ram, r);
+  }
   r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_6E)) | 0x2000);
   hm_bus_wr16(ram, WRAM_LONG(HM_FLAGS_6E), r->a);
-  r->a = 0x00A1; r->x = 0x00E0; r->y = 0x00B0;
+  r->a = 0x00A1;
+  r->x = expanded ? HM_COOP_INCUBATOR_COLUMN * 16 : 0x00E0;
+  r->y = expanded ? row * 16 : 0x00B0;
   jsl(ram, r, 0x951B, 0x82, hm_EditTileOnMap);
   remove_object(ram, r, 0x9526, 0x952A);
   wr8(ram, r, HM_ITEM_ON_HAND, 0);
@@ -1343,7 +1444,17 @@ static void to_shed(uint8_t *ram, HmRegs *r, uint16_t at, uint32_t row, uint8_t 
 }
 void hm_ItemObject_4A_ShopPaint(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x8185DF);
-  to_shed(ram, r, 0x85DF, WRAM_LONG(HM_SHED_ITEMS) + 1, 0x10); }
+  if (g_hm_choose_paint) {
+    bool equipped = rd8(ram, r, HM_TOOL_SELECTED) == 0x0D ||
+                    rd8(ram, r, HM_TOOL_BACKPACK) == 0x0D;
+    for (unsigned i = 0; i < sizeof g_hm_bag; i++)
+      if (g_hm_bag[i] == (0x80 | 0x0D)) equipped = true;
+    if (equipped) {
+      bought(ram, r, 0x85DF);
+      return;
+    }
+  }
+  to_shed(ram, r, 0x85DF, WRAM_LONG(HM_SHED_ITEMS) + 1, HM_PAINT_SHELF_BIT); }
 void hm_ItemObject_4B_ShopMilker(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x8185F6);
   to_shed(ram, r, 0x85F6, WRAM_LONG(HM_SHED_ITEMS) + 1, 0x20); }
@@ -1352,7 +1463,15 @@ void hm_ItemObject_4C_ShopBrush(uint8_t *ram, HmRegs *r) {
   to_shed(ram, r, 0x860D, WRAM_LONG(HM_SHED_ITEMS) + 1, 0x40); }
 void hm_ItemObject_52_ShopCowMedicine(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x818737);
-  to_shed(ram, r, 0x8737, WRAM_LONG(HM_SHED_ITEMS) + 1, 0x01); }
+  if (!bought(ram,r,0x8737)) return;
+  unsigned owned=hm_medicine_count(ram);
+  if (g_hm_buy_medicine && ram[HM_MEDICINE_BUY]) {
+    ram[HM_MEDICINE_EXTRA]=(uint8_t)(owned+ram[HM_MEDICINE_BUY]-1);
+    ram[HM_MEDICINE_BUY]=0;
+    if (owned) return;
+  }
+  shed_add(r,ram,WRAM_LONG(HM_SHED_ITEMS)+1,1);
+}
 void hm_ItemObject_53_ShopMiraclePotion(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x81874E);
   to_shed(ram, r, 0x874E, WRAM_LONG(HM_SHED_ITEMS) + 1, 0x02); }
@@ -1477,10 +1596,19 @@ void hm_ItemObject_22_FestivalEgg5(uint8_t *ram, HmRegs *r) {
 void hm_PutToolOnShelf(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81A94A);
+  /* The expanded paint rack has a reserved spot for each colour.
+     Swapping at this counter returns the can even with a free pack. */
+  if (g_hm_big_shed && ram[HM_MAP_ID]==0x26 && ram[HM_TOOL_SELECTED]==0x0D) {
+    ram[HM_SHED_ITEMS+1]|=HM_PAINT_SHELF_BIT;
+    ram[HM_TOOL_SELECTED]=0;
+    return;
+  }
   set_a8(r, rd8(ram, r, HM_TOOL_BACKPACK));
   if (!rd8(ram, r, HM_TOOL_BACKPACK)) return;
   uint8_t tool = rd8(ram, r, HM_TOOL_SELECTED);
   set_a8(r, tool);
+  /* The bag reappears on its hook when it leaves both tool slots. */
+  if (tool == HM_TOOL_HAY_BAG) return;
   if (tool) {
     uint8_t shop = tool < 0x19 ? 0x26 : tool == 0x19 ? 0x28 : 0x27;
     uint8_t map = rd8(ram, r, HM_MAP_ID);                  /* LDA $0022 (absolute) */
@@ -1488,6 +1616,7 @@ void hm_PutToolOnShelf(uint8_t *ram, HmRegs *r)
     if (map == shop) {
       uint16_t x = (uint16_t)(tool * 8);
       uint16_t tx = hm_bus_rd16(ram, SHED_ITEM_TABLE + x), ty = hm_bus_rd16(ram, SHED_ITEM_TABLE + x + SHELF_Y);
+      if (g_hm_big_shed && map == 0x26) tx = hm_shed_slot_x(tool, tx);
       hm_push8(ram, r, (uint8_t)(tx >> 8)); hm_push8(ram, r, (uint8_t)tx);   /* PHA; PHA; PLY; PLX */
       hm_push8(ram, r, (uint8_t)(ty >> 8)); hm_push8(ram, r, (uint8_t)ty);
       hm_pull8(ram, r); hm_pull8(ram, r); hm_pull8(ram, r); hm_pull8(ram, r);
@@ -1614,7 +1743,7 @@ static Step *const ITEM_ROUTINES[0x5A] = {
 void hm_RunItemRoutine(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81809A);
-  uint8_t item = rd8(ram, r, HM_ITEM);
+  uint8_t item = hm_base_item(rd8(ram, r, HM_ITEM));
   r->a = (uint8_t)(item << 1);                               /* LDA #0; XBA; LDA; ASL */
   r->c = item >> 7;
   r->x = r->a;

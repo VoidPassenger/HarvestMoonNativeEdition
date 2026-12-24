@@ -25,6 +25,7 @@
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
 
@@ -106,6 +107,8 @@ bool hm_door_has_notice(uint8_t *ram, uint32_t tile_props)
   return rule_applies(ram, &regs, hm_bus_rd8(ram, DOOR_TABLE + 8u * entry + 3));
 }
 
+void (*g_hm_lumber_stock_notice)(void);
+
 void hm_PressAOnTile(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82AD0E);
@@ -128,6 +131,13 @@ void hm_PressAOnTile(uint8_t *ram, HmRegs *r)
   }
   if (!below(r, 0xE0)) return;
   if (!below(r, 0xD0)) {                                   /* a sign */
+    if (g_hm_lumber_stock_notice && ram[HM_MAP_ID] < 4 &&
+        (ram[HM_FENCE_UPGRADE] == HM_FENCE_FINISHED || hm_rd16(ram, HM_STORED_STONE)) &&
+        type == HM_LUMBER_SIGN_TILE && hm_rd16(ram, HM_TILE_IN_FRONT_X) / 16 == HM_LUMBER_SIGN_COL &&
+        hm_rd16(ram, HM_TILE_IN_FRONT_Y) / 16 == HM_LUMBER_SIGN_ROW) {
+      g_hm_lumber_stock_notice();
+      return;
+    }
     r->y = at;
     r->c = (type >> 14) & 1;
     uint16_t text = hm_bus_rd16(ram, hm_dp_long(ram, r, HM_TILE_PROPS, at));
@@ -177,7 +187,12 @@ void hm_PressAOnTile(uint8_t *ram, HmRegs *r)
     r->c = s > 0xFFFF;
     r->x = (uint16_t)s;
     r->a = (uint16_t)s;
-    hm_bus_wr8(ram, db_addr(r, HM_ITEM_ON_HAND), lda8(r, hm_bus_rd8(ram, PICK_UP_ITEMS + r->x)));
+    uint8_t item = hm_bus_rd8(ram, PICK_UP_ITEMS + r->x);
+    if (type == HM_WOOD_FENCE_TILE && ram[HM_MAP_ID] < 4 &&
+        hm_farm_current_tile(ram, hm_rd16(ram, HM_TILE_IN_FRONT_X) / 16,
+                            hm_rd16(ram, HM_TILE_IN_FRONT_Y) / 16) == HM_REINFORCED_FENCE_TILE)
+      item = HM_PICKED_REINFORCED_FENCE;
+    hm_bus_wr8(ram, db_addr(r, HM_ITEM_ON_HAND), lda8(r, item));
     r->a = 4;
     set16(ram, r, HM_PLAYER_ACTION, 4);
     return;
@@ -224,7 +239,13 @@ void hm_GetFenceFromStack(uint8_t *ram, HmRegs *r)
   hm_rtl(ram, r);
   r->c = r->a >= 1;                                         /* CMP #1 */
   if (r->a != 1) {                                          /* 1 = none left */
-    hm_bus_wr8(ram, (uint32_t)r->db << 16 | HM_ITEM_ON_HAND, 0x57);
+    uint8_t item = 0x57;
+    unsigned stone = hm_rd16(ram, HM_STORED_STONE);
+    if (ram[HM_MAP_ID] < 4 && ram[HM_FENCE_UPGRADE] == HM_FENCE_FINISHED && stone) {
+      hm_wr16(ram, HM_STORED_STONE, (uint16_t)(stone - 1));
+      item = HM_REINFORCED_FENCE_ITEM;
+    }
+    hm_bus_wr8(ram, (uint32_t)r->db << 16 | HM_ITEM_ON_HAND, item);
     hm_dp_w16(ram, r, HM_PLAYER_ACTION, 0x0004);
   }
   action_done(ram, r);

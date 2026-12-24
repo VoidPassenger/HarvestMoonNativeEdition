@@ -15,6 +15,10 @@
  * Sizes: 8b one byte, 16b a word, 24b a long pointer or number.
  */
 #pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "hm_ram.h"
+#include "hm_shed.h"
 
 #define WRAM_LONG(a)  (0x7E0000 + (a))   /* a ram[] offset as a bus address */
 
@@ -445,6 +449,7 @@
                                             each) map */
 #define CHICKEN_DAYS             0x02    /* 8b: a counter: nights as an egg, as a chick,
                                             hungry */
+#define CHICKEN_BREED            0x03    /* 8b: zero for white hens, including older diaries */
 #define CHICKEN_X                0x04    /* 16b: its position */
 #define CHICKEN_Y                0x06    /* 16b */
 #define MOBJ_FLAGS               0x00    /* 8b: a map object's (HM_MAP_OBJECTS, 16 bytes
@@ -459,6 +464,40 @@
 #define MOBJ_FLIP                0x0A    /* 16b: its flip */
 #define MOBJ_X                   0x0C    /* 16b: its position */
 #define MOBJ_Y                   0x0E    /* 16b */
+
+enum {
+  HM_EGG_ITEM = 0x14, HM_BROWN_EGG_ITEM = 0x5B, HM_REINFORCED_FENCE_ITEM = 0x5C,
+  HM_PICKED_REINFORCED_FENCE = 0x5D, HM_ISA_BROWN = 1,
+  HM_CHICKEN_PRICE = 100, HM_ISA_BROWN_PREMIUM = 10, HM_BROWN_EGG_PREMIUM = 2,
+};
+static inline uint8_t hm_base_item(uint8_t item)
+{
+  if (item == HM_BROWN_EGG_ITEM) return HM_EGG_ITEM;
+  if (item == HM_REINFORCED_FENCE_ITEM) return 0x57;
+  if (item == HM_PICKED_REINFORCED_FENCE) return 0x0F;
+  return item;
+}
+
+enum {
+  HM_FENCE_UPGRADE = 0x1FBE0, HM_FENCE_NOTICE = HM_FENCE_UPGRADE + 1,
+  HM_STORED_STONE = HM_FENCE_UPGRADE + 2, HM_FENCE_MORNING = HM_FENCE_UPGRADE + 4,
+  HM_FENCE_ORDERED = 1, HM_FENCE_WORKING, HM_FENCE_FINISHED,
+  HM_FENCE_COST = 50, /* 500 G */
+  HM_WOOD_FENCE_TILE = 0x05, HM_REINFORCED_FENCE_TILE = 0xA9,
+  HM_LUMBER_STACK_X = 13 * 16, HM_LUMBER_STACK_Y = 16 * 16,
+  HM_LUMBER_SIGN_COL = 15, HM_LUMBER_SIGN_ROW = 15, HM_LUMBER_SIGN_TILE = 0xD1,
+  HM_FENCE_WORKER_X = HM_LUMBER_STACK_X + 38, HM_FENCE_WORKER_Y = HM_LUMBER_STACK_Y + 10,
+  HM_FENCE_DIARY_BASE = 0x3A60, HM_FENCE_DIARY_STRIDE = 8, HM_FENCE_DIARY_MARK = 0x4653,
+};
+
+static inline bool hm_is_reinforced_fence_item(uint8_t item)
+{
+  return item == HM_REINFORCED_FENCE_ITEM || item == HM_PICKED_REINFORCED_FENCE;
+}
+static inline unsigned hm_chicken_price(bool brown)
+{
+  return HM_CHICKEN_PRICE + (brown ? HM_ISA_BROWN_PREMIUM : 0);
+}
 #define SLOT_IN_USE              0x00    /* 8b: an event slot's (CC slot, 64 bytes;
                                             events.c) first byte: bit 0 in use, bit 1
                                             passable */
@@ -503,6 +542,357 @@
 #define COW_SLOT0                0x18    /* the event slot of cow n is $18 + n, */
 #define CHICKEN_SLOT0            0x24    /* and chicken n's $24 + n (PlaceAnimalsOnMap,
                                             animals.c) */
+/* Native livestock expansion. The original records and slots keep their addresses. */
+enum {
+  HM_LIVESTOCK_LIMIT = 20, HM_LIVESTOCK_WOOD = 400,
+  HM_LIVESTOCK_COST = 500, /* money is stored in units of 10 G */
+  HM_BARN_MAP = 0x27, HM_COOP_MAP = 0x28,
+  HM_BARN_ROOM_TILES = 30, HM_COOP_ROOM_TILES = HM_LIVESTOCK_LIMIT + 4,
+  HM_COOP_FEED_ROW = 2, HM_COOP_FEED_FIRST = 2, HM_COOP_EXIT_ROW = 13,
+  HM_COOP_INCUBATOR_COLUMN = HM_COOP_ROOM_TILES - 2,
+  HM_COOP_INCUBATOR_UPPER = 7, HM_COOP_INCUBATOR_LOWER = 11,
+  HM_BARN_MATERNITY_STALLS = 2, HM_BARN_LEFT_MATERNITY_COLUMN = 17,
+  HM_COW_LEFT_MATERNITY = 0x40, /* in COW_DAILY */
+  HM_BARN_LEFT_PEN_SHIFT = 2,
+  HM_LIVESTOCK_COOP_SHIFT = 4 * 16, HM_LIVESTOCK_WING = 14 * 16,
+  HM_LIVESTOCK_EAST_FENCE = 40, HM_LIVESTOCK_COOP_PORCH = 23 * 64 + 32,
+  HM_LIVESTOCK_COOP_DOOR = 21 * 64 + 32,
+  HM_BASE_COWS = 12, HM_BASE_HENS = 13,
+  HM_BASE_EVENT_SLOTS = 0x31, HM_EXTRA_HEN_SLOT = 0x39, HM_EXPANDED_EVENT_SLOTS = 0x42,
+  HM_LIVESTOCK_DATA = 0x1E800, HM_LIVESTOCK_STATUS = HM_LIVESTOCK_DATA,
+  HM_LIVESTOCK_FARM_BUILT = HM_LIVESTOCK_DATA + 1,
+  HM_LIVESTOCK_NIGHTS = HM_LIVESTOCK_DATA + 2,
+  HM_LIVESTOCK_NOTICE = HM_LIVESTOCK_DATA + 3,
+  HM_EXTRA_COWS = HM_LIVESTOCK_DATA + 4, HM_EXTRA_HENS = HM_EXTRA_COWS + 8 * 16,
+  HM_EXTRA_EGGS = HM_EXTRA_HENS + 8 * 8, HM_EXTRA_FEED = HM_EXTRA_EGGS + 2,
+  HM_EXTRA_HAND_FEED = HM_EXTRA_FEED + 4,
+  HM_EXTRA_TIMERS = HM_EXTRA_HAND_FEED + 2,
+  HM_EXTRA_INCUBATOR_HEN = 0x1E8F0,
+  HM_LIVESTOCK_NOTICE_QUEUED = 0x1E8F8,
+  HM_TEST_HEN_NAMES = 0x1E900, HM_EXPANDED_HEN_SLOTS = HM_LIVESTOCK_LIMIT + 2,
+  HM_MEDICINE_EXTRA = 0x1E916, HM_MEDICINE_BUY,
+  HM_HELPER_FROZEN_DAY, HM_HELPER_FROZEN_PLAN = HM_HELPER_FROZEN_DAY+2,
+  HM_HELPER_SICK_NOTICE = HM_HELPER_FROZEN_PLAN+2, HM_CLOCK_FRACTION,
+  HM_EXTRA_EVENTS = 0x1E940, HM_EXTRA_INCUBATOR_EVENT = 0x1EFA0,
+  HM_LIVESTOCK_DIARY_BYTES = HM_EXTRA_FEED - HM_LIVESTOCK_DATA,
+  HM_LIVESTOCK_DIARY_BASE = 0x2000, HM_LIVESTOCK_DIARY_STRIDE = 0x100,
+  HM_LIVESTOCK_DIARY_MARK = 0x4C58, HM_LIVESTOCK_BUILDING = 0x58, HM_LIVESTOCK_EXPANDED = 0x59,
+  HM_LIVESTOCK_WORK_DAYS = 3
+};
+enum {
+  HM_PAINT_CAN = 0x1A3E0,
+  HM_PAINT_WALLS = HM_PAINT_CAN + 1, HM_PAINT_PARTS = 4,
+  HM_PAINT_PENDING = HM_PAINT_WALLS + HM_PAINT_PARTS,
+  HM_PAINT_LEGACY_CANS = HM_PAINT_PENDING + 1,
+  HM_PAINT_BUILDINGS = HM_PAINT_LEGACY_CANS + 2,
+  HM_PAINT_SECTIONS = HM_PAINT_BUILDINGS + 3,
+  HM_PAINT_BARN_LEFT = 0, HM_PAINT_BARN_DOOR, HM_PAINT_BARN_RIGHT,
+  HM_PAINT_COOP_LEFT, HM_PAINT_COOP_DOOR, HM_PAINT_COOP_RIGHT,
+  HM_PAINT_HORSE, HM_PAINT_SILO,
+  HM_PAINT_SHED_LEFT, HM_PAINT_SHED_DOOR, HM_PAINT_SHED_RIGHT,
+  HM_PAINT_BARN_WING_FIRST, HM_PAINT_BARN_WING_MIDDLE, HM_PAINT_BARN_WING_LAST,
+  HM_PAINT_COOP_MIDDLE, HM_PAINT_COOP_END, HM_PAINT_SECTION_COUNT,
+  HM_PAINT_OWNED = HM_PAINT_SECTIONS + HM_PAINT_BARN_WING_FIRST,
+  HM_PAINT_OWNED_BYTES = 3,
+  HM_PAINT_WING = HM_PAINT_OWNED + HM_PAINT_OWNED_BYTES,
+  HM_PAINT_END = HM_PAINT_WING + 3,
+  /* Preserve old state offsets and the adjacent farm extension flags. */
+  HM_PAINT_EXTRA = HM_PAINT_CAN - 4, HM_PAINT_OWNED_HIGH = HM_PAINT_EXTRA + 2,
+  HM_PAINT_BARE_WOOD = 0xFF,
+  HM_PAINT_COLORS = 36,
+  HM_PAINT_SHELF_X = 48, HM_PAINT_SHELF_Y = 144, HM_PAINT_SHELF_BIT = 0x10,
+  HM_PAINT_DIARY_BASE = 0x3A20, HM_PAINT_DIARY_STRIDE = 32, HM_PAINT_DIARY_MARK = 0x5043,
+  HM_PAINT_OLD_DIARY_BASE = 0x3A00, HM_PAINT_OLD_DIARY_STRIDE = 16,
+};
+static inline uint64_t hm_paint_color_bit(unsigned color)
+{
+  return color && color <= HM_PAINT_COLORS ? UINT64_C(1) << (color - 1) : 0;
+}
+
+/* Native workshop annex. Shelf order is independent of the selected tool.
+   Keep extra colors in older diaries accessible if the expansion is disabled. */
+extern bool g_hm_big_shed, g_hm_cottage_on;
+enum {
+  HM_WORKSHOP = 0x1F800, HM_SHELF = HM_WORKSHOP, HM_SHELF_SLOTS = 5,
+  HM_SACK_STAGE = HM_SHELF + 4, HM_SACK_DATE, HM_SACK_WORN = HM_SACK_DATE+2,
+  HM_SACK_HAY, HM_WORKSHOP_END, HM_VISIT_WAIT=HM_WORKSHOP_END, HM_PAINT_SWAP, HM_VISIT_TICK, HM_VISIT_X, HM_VISIT_Y=HM_VISIT_X+2,
+  HM_MORNING_QUEUE=HM_VISIT_Y+2, HM_MORNING_GRACE,
+  HM_NEXT_VISITOR, HM_NEXT_GROUP, HM_NEXT_INTERACTION=HM_NEXT_GROUP+6, HM_SHELF_FIFTH, HM_MORNING_WORK, HM_STAMINA_FRACTION, HM_STAMINA_RATE,
+  HM_SACK_POSE, HM_SACK_NOTICE, HM_MILO_STATE, HM_MORNING_END=HM_MILO_STATE+2,
+  SACK_FILL=2, SACK_SERVE, SACK_PICK, SACK_STORE, SACK_GUIDE, SACK_GUIDE_OPEN,
+  SACK_LEGACY=1, SACK_HAND, SACK_PACK,
+  HM_TOOL_HAY_BAG=0x1b, /* native tool, outside the 26 ROM table entries */
+  MORNING_CREW=1, MORNING_HIRE, MORNING_BAG, MORNING_ORIGINAL, MORNING_PORCH, MORNING_MESSENGER,
+  MORNING_WALK,
+  HM_SACK_ANNOUNCED=1, HM_SACK_BOUGHT=2, HM_SACK_GIFTED=3, HM_SACK_CAPACITY=12,
+  HM_WORKSHOP_DIARY=0x3A80, HM_WORKSHOP_STRIDE=16
+};
+/* Keep all original WRAM offsets, including the bag and visitors in quick
+ * states. The fifth can uses a spare byte at the end of the diary record. */
+static inline unsigned hm_shelf_slot(unsigned index)
+{
+  return index<4 ? HM_SHELF+index : HM_SHELF_FIFTH;
+}
+
+static inline void hm_set_paint_owned(uint8_t *ram, uint64_t owned)
+{
+  for (unsigned i=0;i<HM_PAINT_OWNED_BYTES;i++)
+    ram[HM_PAINT_OWNED+i]=(uint8_t)(owned>>(8*i));
+  hm_wr16(ram,HM_PAINT_OWNED_HIGH,(uint16_t)(owned>>24));
+}
+
+static inline uint64_t hm_all_paint_owned(const uint8_t *ram)
+{
+  uint64_t owned = ram[HM_PAINT_OWNED] | (uint32_t)ram[HM_PAINT_OWNED + 1] << 8 |
+                   (uint32_t)ram[HM_PAINT_OWNED + 2] << 16;
+  owned |= (uint64_t)ram[HM_PAINT_OWNED_HIGH] << 24 | (uint64_t)ram[HM_PAINT_OWNED_HIGH + 1] << 32;
+  owned &= (UINT64_C(1) << HM_PAINT_COLORS) - 1;
+  if (owned) return owned;
+
+  /* Migrate the active color, the two old cans and colors still on buildings. */
+  for (unsigned at = HM_PAINT_CAN; at < HM_PAINT_OWNED; at++)
+    if (at != HM_PAINT_PENDING) owned |= hm_paint_color_bit(ram[at]);
+  return owned;
+}
+
+static inline uint64_t hm_paint_owned(const uint8_t *ram)
+{
+  if (!g_hm_big_shed) return hm_all_paint_owned(ram);
+  uint64_t mask=0;
+  for (int i=0;i<HM_SHELF_SLOTS;i++) mask|=hm_paint_color_bit(ram[hm_shelf_slot(i)]);
+  return mask;
+}
+
+static inline bool hm_paint_shelf_full(const uint8_t *ram)
+{
+  for (unsigned i=0;i<HM_SHELF_SLOTS;i++)
+    if (!ram[hm_shelf_slot(i)]) return false;
+  return true;
+}
+
+static inline void hm_arrange_paints(uint8_t *ram)
+{
+  uint64_t all=hm_all_paint_owned(ram), shown=0;
+  for (int i=0;i<HM_SHELF_SLOTS;i++) {
+    uint64_t bit=hm_paint_color_bit(ram[hm_shelf_slot(i)]);
+    if (!(bit&all) || (shown&bit)) ram[hm_shelf_slot(i)]=0;
+    else shown|=bit;
+  }
+  unsigned active=ram[HM_PAINT_CAN];
+  for (int i=0;i<HM_SHELF_SLOTS;i++) {
+    if (ram[hm_shelf_slot(i)]) continue;
+    unsigned color=active;
+    if (!(hm_paint_color_bit(active)&all&~shown))
+      for (color=1;color<=HM_PAINT_COLORS && !(hm_paint_color_bit(color)&all&~shown);color++) {}
+    if (color>HM_PAINT_COLORS) break;
+    ram[hm_shelf_slot(i)]=color;
+    shown|=hm_paint_color_bit(color);
+  }
+  if (shown && !(hm_paint_color_bit(active)&shown)) ram[HM_PAINT_CAN]=ram[HM_SHELF];
+}
+
+typedef struct { unsigned x0, y0, x1, y1; } HmPaintRect;
+static inline unsigned hm_farm_paint_offset(unsigned section)
+{
+  if (section >= HM_PAINT_COOP_MIDDLE) return HM_PAINT_EXTRA + section - HM_PAINT_COOP_MIDDLE;
+  return section < HM_PAINT_BARN_WING_FIRST ? HM_PAINT_SECTIONS + section
+      : HM_PAINT_WING + section - HM_PAINT_BARN_WING_FIRST;
+}
+
+static inline unsigned hm_farm_paint_color(const uint8_t *ram, unsigned section)
+{
+  unsigned color = ram[hm_farm_paint_offset(section)];
+  if (section >= HM_PAINT_BARN_WING_FIRST) {
+    if (color) return color == HM_PAINT_BARE_WOOD ? 0 : color;
+    bool coop = section >= HM_PAINT_COOP_MIDDLE;
+    color = ram[hm_farm_paint_offset(coop ? HM_PAINT_COOP_RIGHT : HM_PAINT_BARN_RIGHT)];
+    return color ? color : ram[HM_PAINT_BUILDINGS + coop];
+  }
+  if (!color) {
+    if (section <= HM_PAINT_COOP_RIGHT)
+      return ram[HM_PAINT_BUILDINGS + (section >= HM_PAINT_COOP_LEFT)];
+    if (section >= HM_PAINT_SHED_LEFT)
+      return ram[HM_PAINT_BUILDINGS + 2];
+  }
+  return color;
+}
+
+static inline HmPaintRect hm_paint_building_rect(const uint8_t *ram, unsigned section)
+{
+  unsigned wing = ram[HM_LIVESTOCK_STATUS] == HM_LIVESTOCK_EXPANDED ? HM_LIVESTOCK_COOP_SHIFT : 0;
+  switch (section) {
+  case HM_PAINT_BARN_LEFT:  return (HmPaintRect){288, 314, 316, 352};
+  case HM_PAINT_BARN_DOOR:  return (HmPaintRect){316, 314, 340, 352};
+  case HM_PAINT_BARN_RIGHT: return (HmPaintRect){340, 313, 368, 352};
+  case HM_PAINT_BARN_WING_FIRST:  return wing ? (HmPaintRect){368, 313, 388, 352} : (HmPaintRect){0};
+  case HM_PAINT_BARN_WING_MIDDLE: return wing ? (HmPaintRect){388, 313, 408, 352} : (HmPaintRect){0};
+  case HM_PAINT_BARN_WING_LAST:   return wing ? (HmPaintRect){408, 313, 432, 352} : (HmPaintRect){0};
+  case HM_PAINT_COOP_LEFT:  return (HmPaintRect){432 + wing, 321, 444 + wing, 352};
+  case HM_PAINT_COOP_DOOR:  return (HmPaintRect){444 + wing, 321, 468 + wing, 352};
+  case HM_PAINT_COOP_RIGHT: return (HmPaintRect){468 + wing, 321, wing ? 552 : 496, 352};
+  case HM_PAINT_COOP_MIDDLE: return wing ? (HmPaintRect){552, 321, 572, 352} : (HmPaintRect){0};
+  case HM_PAINT_COOP_END: return wing ? (HmPaintRect){572, 321, 592, 352} : (HmPaintRect){0};
+  case HM_PAINT_SHED_LEFT:  return (HmPaintRect){384, 450, 412, 480};
+  case HM_PAINT_SHED_DOOR:  return (HmPaintRect){412, 450, 436, 480};
+  case HM_PAINT_SHED_RIGHT: return (HmPaintRect){436, 450, 464, 480};
+  case HM_PAINT_HORSE:      return (HmPaintRect){256, 312, 288, 336};
+  case HM_PAINT_SILO:       return (HmPaintRect){368 + wing, 302, 432 + wing, 365};
+  default:                 return (HmPaintRect){0};
+  }
+}
+enum {
+  HM_LIVESTOCK_PLOT_LEGACY = 3, HM_LIVESTOCK_PLOT_PENDING = 4,
+  HM_LIVESTOCK_PLOT_READY = 5,
+  HM_COTTAGE_COL = 7, HM_COTTAGE_ROW = 3, HM_COTTAGE_W = 5, HM_COTTAGE_H = 5,
+  HM_SHED_SIDE_DOOR = 29*64 + 19, HM_COTTAGE_LANE = 4, HM_COTTAGE_FENCE_ROW = 13, HM_COTTAGE_FENCE_CHECKED = 0x80, HM_COTTAGE_ENTRY = 1, HM_OLD_COTTAGE_DOOR = 28*64 + 32,
+  HM_COTTAGE_START = HM_COTTAGE_ROW * 64 + HM_COTTAGE_COL,
+  HM_COTTAGE_SIGN = HM_COTTAGE_START + HM_COTTAGE_H*64 + HM_COTTAGE_W-1,
+  HM_COTTAGE_DOOR = HM_COTTAGE_START + (HM_COTTAGE_H-1)*64 + HM_COTTAGE_ENTRY,
+  HM_COTTAGE_X = (HM_COTTAGE_COL + HM_COTTAGE_ENTRY)*16 + 8,
+  HM_COTTAGE_Y = (HM_COTTAGE_ROW + HM_COTTAGE_H)*16 + 8,
+  HM_COTTAGE_ROOM = 0x2B, HM_COTTAGE_INSIDE = 0x1FBE5,
+  HM_HELPER_STATUS = 0x1FBE6, HM_HELPER_STEP, HM_HELPER_TICK, HM_HELPER_JOB,
+  /* Seven ordered pairs, followed by the helper's earned upgrades. */
+  HM_HELPER_PLAN = 0x1E920, HM_HELPER_TOOLS = HM_HELPER_PLAN + 14, HM_HELPER_PLAN_SIZE = 15,
+  HM_HELPER_TODAY = HM_HELPER_TOOLS + 1, HM_HELPER_DONE = HM_HELPER_TODAY + 2,
+  HM_HELPER_FIRST_DAY = 10,
+  HM_HELPER_HIRED = 1, HM_HELPER_DECLINED = 2, HM_HELPER_PENDING = 3, HM_HELPER_TOMORROW = 4
+};
+enum {
+  HM_BARN_SAW_WORKER_X = 284, HM_BARN_SAW_WORKER_Y = 346,
+  HM_LUMBER_STACK_APPROACH_X = 232, HM_LUMBER_STACK_APPROACH_Y = 278,
+  HM_BARN_WORKER_DOOR_X = 328, HM_BARN_WORKER_DOOR_Y = 363, HM_BARN_WORKER_PATH_Y = 374
+};
+static inline int hm_farm_day(const uint8_t *ram)
+{
+  return ram[HM_YEAR]*120+ram[HM_SEASON]*30+ram[HM_DAY];
+}
+
+/* Before the visit, diaries encode hire day + 1. Keep that format for
+   pending visits in existing saves. After the visit this is the announcement day.
+   Older diaries with Milo already hired have no date and qualify immediately. */
+static inline bool hm_sack_visit_due(const uint8_t *ram)
+{
+  if (!g_hm_big_shed || !g_hm_cottage_on || ram[HM_HOUR]<6 || ram[HM_HOUR]>=12) return false;
+  if (ram[HM_SACK_STAGE]==HM_SACK_BOUGHT) return true;
+  int marker=hm_rd16(ram,HM_SACK_DATE);
+  return !ram[HM_SACK_STAGE] && ram[HM_HELPER_STATUS]==HM_HELPER_HIRED &&
+         (!marker || hm_farm_day(ram)>=(marker-1)+5);
+}
+
+static inline bool hm_inventor_scene(const uint8_t *ram)
+{
+  return ram[HM_MAP_ID]<4 && (ram[HM_VISIT_TICK] || ram[HM_MORNING_QUEUE]==MORNING_WALK);
+}
+
+/* Restore the extra item without changing a regular tool, including in
+   older saves where the player could wear a bag with both slots full. */
+static inline void hm_restore_sack_slot(uint8_t *ram)
+{
+  unsigned saved=ram[HM_SACK_WORN];
+  ram[HM_SACK_WORN]=0;
+  if (!g_hm_big_shed || ram[HM_SACK_STAGE]<HM_SACK_BOUGHT || !saved || saved>SACK_PACK ||
+      ram[HM_TOOL_SELECTED]==HM_TOOL_HAY_BAG || ram[HM_TOOL_BACKPACK]==HM_TOOL_HAY_BAG) return;
+  unsigned slot=(saved==SACK_PACK || (saved==SACK_LEGACY && ram[HM_TOOL_SELECTED])) ?
+                HM_TOOL_BACKPACK : HM_TOOL_SELECTED;
+  if (!ram[slot]) ram[slot]=HM_TOOL_HAY_BAG;
+}
+
+static inline bool hm_sack_guide(const uint8_t *ram)
+{
+  return g_hm_big_shed && ram[HM_MAP_ID]==0x26 && ram[HM_SACK_STAGE]>=HM_SACK_BOUGHT;
+}
+
+/* The inventor's second bag is a separate delivery. Disabling the annex
+   never grants a bag and does not erase the gift from the diary. */
+static inline bool hm_helper_has_sack(const uint8_t *ram)
+{
+  return g_hm_big_shed && ram[HM_SACK_STAGE]==HM_SACK_GIFTED;
+}
+
+static inline bool hm_sack_on_sale(const uint8_t *ram)
+{
+  return g_hm_big_shed && ram[HM_SACK_STAGE]==HM_SACK_ANNOUNCED &&
+         hm_farm_day(ram)-hm_rd16(ram,HM_SACK_DATE)>=3;
+}
+
+static inline bool hm_helper_visit_due(const uint8_t *ram)
+{
+  return g_hm_cottage_on && ram[HM_HOUR]>=6 && ram[HM_HOUR]<17 &&
+         (ram[HM_HELPER_STATUS]==HM_HELPER_PENDING ||
+          (!ram[HM_HELPER_STATUS] && hm_farm_day(ram)==HM_HELPER_FIRST_DAY));
+}
+
+static inline bool hm_livestock_working(const uint8_t *ram)
+{
+  return ram[HM_LIVESTOCK_STATUS] == HM_LIVESTOCK_BUILDING && ram[HM_LIVESTOCK_NIGHTS] != 0;
+}
+static inline bool hm_livestock_expanded(const uint8_t *ram)
+{
+  return ram[HM_LIVESTOCK_STATUS] == HM_LIVESTOCK_EXPANDED;
+}
+static inline unsigned hm_livestock_limit(const uint8_t *ram)
+{
+  return hm_livestock_expanded(ram) ? HM_LIVESTOCK_LIMIT : HM_BASE_COWS;
+}
+static inline unsigned hm_chicken_slots(const uint8_t *ram)
+{
+  return hm_livestock_expanded(ram) ? HM_EXPANDED_HEN_SLOTS : HM_BASE_HENS;
+}
+static inline unsigned hm_cow_record(unsigned n)
+{
+  return n < HM_BASE_COWS ? HM_COW_DATA + n * 16 : HM_EXTRA_COWS + (n - HM_BASE_COWS) * 16;
+}
+static inline unsigned hm_chicken_record(unsigned n)
+{
+  if (n == HM_LIVESTOCK_LIMIT + 1) return HM_EXTRA_INCUBATOR_HEN;
+  return n < HM_BASE_HENS ? HM_CHICKEN_DATA + n * 8 : HM_EXTRA_HENS + (n - HM_BASE_HENS) * 8;
+}
+static inline unsigned hm_livestock_event(bool cow, unsigned n)
+{
+  if (cow) return n < HM_BASE_COWS ? COW_SLOT0 + n : HM_BASE_EVENT_SLOTS + n - HM_BASE_COWS;
+  return n < HM_BASE_HENS ? CHICKEN_SLOT0 + n : HM_EXTRA_HEN_SLOT + n - HM_BASE_HENS;
+}
+static inline unsigned hm_livestock_index(bool cow, unsigned event)
+{
+  if (cow) return event < HM_BASE_EVENT_SLOTS ? event - COW_SLOT0 : HM_BASE_COWS + event - HM_BASE_EVENT_SLOTS;
+  return event < HM_EXTRA_HEN_SLOT ? event - CHICKEN_SLOT0 : HM_BASE_HENS + event - HM_EXTRA_HEN_SLOT;
+}
+static inline unsigned hm_event_count(const uint8_t *ram)
+{
+  return hm_livestock_expanded(ram) ? HM_EXPANDED_EVENT_SLOTS : HM_BASE_EVENT_SLOTS;
+}
+/* Keep the corners clear too: a bird can straddle two map cells. */
+static inline bool hm_cottage_approach(int x,int y)
+{
+  int lane=HM_COTTAGE_LANE*16+8;
+  return (x>lane-16 && x<lane+16 && y>152 && y<408) ||
+         (x>lane-32 && x<=lane-16 && y>296 && y<376) ||
+         (x>lane-16 && x<HM_COTTAGE_X+16 && y>152 && y<184) ||
+         (x>HM_COTTAGE_X-16 && x<HM_COTTAGE_X+16 && y>HM_COTTAGE_Y-16 && y<184) ||
+         (x>lane-16 && x<152 && y>376 && y<408);
+}
+
+static inline bool hm_cottage_picture(const uint8_t *ram)
+{
+  return ram[HM_MAP_WIDTH]==1 && (ram[HM_COTTAGE_INSIDE]==2 ||
+         (ram[HM_COTTAGE_INSIDE] && ram[HM_MAP_ID]==HM_COTTAGE_ROOM &&
+          !(ram[HM_WEATHER_FLAGS+1]&0x40)));
+}
+
+static inline unsigned hm_event_address(unsigned event)
+{
+  /* The second incubator was added after the 16 extra animal slots.
+   * Keep old object addresses and pending sprite uploads intact. */
+  if (event == HM_EXPANDED_EVENT_SLOTS - 1) return HM_EXTRA_INCUBATOR_EVENT;
+  return event < HM_BASE_EVENT_SLOTS ? 0xB586 + event * 64 : HM_EXTRA_EVENTS + (event - HM_BASE_EVENT_SLOTS) * 64;
+}
+static inline unsigned hm_livestock_timer(bool cow, unsigned n)
+{
+  if (cow) return n < HM_BASE_COWS ? HM_COW_TIMERS + n * 2 : HM_EXTRA_TIMERS + (n - HM_BASE_COWS) * 2;
+  return n < HM_BASE_HENS ? HM_CHICKEN_TIMERS + n * 2 : HM_EXTRA_TIMERS + 16 + (n - HM_BASE_HENS) * 2;
+}
+
 #define GOBJ_STATUS              0x00    /* 16b: a game object's (HM_GAME_OBJECTS)
                                             status: GOBJ_IN_USE, or 0 = free */
 #define GOBJ_SPRITE              0x02    /* its sprite number */
@@ -520,7 +910,9 @@
                                             ($FF = queued) */
 #define GOBJ_SIZE                0x24    /* the size of a game object's record (36 bytes) */
 #define GOBJ_MAX                 0x28    /* how many there are (40) */
+#define GOBJ_EXPANDED_MAX        56      /* both expanded herds can be outdoors */
 #define GOBJ_IN_USE              0x7777  /* GOBJ_STATUS's value for an object in use */
+#define HM_OBJ_PIECE_CACHE       0x10F00 /* graphics slot for each OBJ piece ($FF if unloaded) */
 
 /* ── Tables in the ROM ─────────────────────────────────────────────────────────────────
  * The bus addresses of ROM tables that several files read (not RAM, so no

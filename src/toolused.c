@@ -255,7 +255,12 @@ static void give_to_cow(uint8_t *ram, HmRegs *r, uint16_t flag, uint16_t ret)
 }
 void hm_ToolUsedCowMedicine(uint8_t *ram, HmRegs *r)   {
   HM_ROM_ENTRY(ram, r, 0x829B11);
-  give_to_cow(ram, r, 0x0080, 0x9B22); }
+  give_to_cow(ram, r, 0x0080, 0x9B22);
+  if (ram[HM_MEDICINE_EXTRA]) {
+    --ram[HM_MEDICINE_EXTRA];
+    ram[HM_TOOL_SELECTED]=9;
+  }
+}
 void hm_ToolUsedMiraclePotion(uint8_t *ram, HmRegs *r) {
   HM_ROM_ENTRY(ram, r, 0x829B31);
   give_to_cow(ram, r, 0x0100, 0x9B42); }
@@ -444,7 +449,7 @@ static void break_2x2(uint8_t *ram, HmRegs *r, uint16_t change, uint16_t fx,
 
 /* ─────────────────────────────────────────────────────────────────────────
  * Hammering (hammer and gold hammer).
- *   - Small stone (tile 06): change $0E.
+ *   - Broken fence (tile 06): change $0E.
  *   - Rock (tile 04): change $0E on the farm, $E3 in the caves (maps $29+),
  *     $DD elsewhere; effect $C8.
  *   - Big stone (the other tiles): the hammer breaks it on the 6th hit
@@ -462,6 +467,14 @@ typedef struct HammerRets {
 } HammerRets;
 static const uint16_t BIG_STONE[4][2] = {
   { 0x10, NONE }, { 0x0F, NONE }, { 0x0E, NONE }, { NONE, NONE } };
+
+static void store_stone(uint8_t *ram, unsigned amount)
+{
+  /* Outdoor rocks are collected like the wood from a stump. */
+  if (ram[HM_FENCE_UPGRADE] != HM_FENCE_FINISHED || ram[HM_MAP_ID] >= 0x14) return;
+  unsigned total = hm_rd16(ram, HM_STORED_STONE) + amount;
+  hm_wr16(ram, HM_STORED_STONE, total > HM_STOCK_MAX ? HM_STOCK_MAX : total);
+}
 
 static void hammer(uint8_t *ram, HmRegs *r, const HammerRets *ret, bool gold)
 {
@@ -482,7 +495,7 @@ static void hammer(uint8_t *ram, HmRegs *r, const HammerRets *ret, bool gold)
   }
 
   uint16_t tile = r->x;
-  if (is(r, tile, 0x06)) {                               /* small stone */
+  if (is(r, tile, 0x06)) {                               /* broken fence */
     change_tile_in_front(ram, r, 0x000E, ret->small_tile);
     goto done;
   }
@@ -492,6 +505,7 @@ static void hammer(uint8_t *ram, HmRegs *r, const HammerRets *ret, bool gold)
                     : !below(r, load8(r, map), 0x29) ? 0x00E3 : 0x00DD;
     change_tile_in_front(ram, r, change, ret->rock_tile);
     effect_in_front(ram, r, FX_STONE, ret->rock_fx);
+    store_stone(ram, 1);
     goto done;
   }
 
@@ -505,6 +519,7 @@ static void hammer(uint8_t *ram, HmRegs *r, const HammerRets *ret, bool gold)
   find_top_left(ram, r, tile, BIG_STONE);
   break_2x2(ram, r, below(r, load8(r, map_id(ram, r)), FARM_MAPS) ? 0x000D : 0x00DF,
             FX_BIG_STONE, ret->big_tile, ret->big_fx);
+  if (tile >= 0x0D && tile <= 0x10) store_stone(ram, 6);
 done:
   tool_finished(ram, r, gold ? 0xFC : 0xFE, ret->stamina);
 }
@@ -722,12 +737,31 @@ void hm_ToolUsedPaint(uint8_t *ram, HmRegs *r)
   };
   if (tool_works(ram, r, 0x9BCF, hm_PreCheckToolSuccess)) {
     uint16_t tile = r->x;
+    if (g_hm_choose_paint && tile >= 0x100 && tile < 0x100 + HM_PAINT_SECTION_COUNT) {
+      unsigned section = tile - 0x100;
+      if (section == HM_PAINT_BARN_RIGHT || (section == HM_PAINT_COOP_RIGHT && hm_livestock_expanded(ram))) {
+        unsigned old = hm_farm_paint_color(ram, section);
+        /* Keep the old color of saved wings before repainting the original wall. */
+        bool coop = section == HM_PAINT_COOP_RIGHT;
+        unsigned end = coop ? HM_PAINT_SECTION_COUNT : HM_PAINT_COOP_MIDDLE;
+        for (unsigned i = coop ? HM_PAINT_COOP_MIDDLE : HM_PAINT_BARN_WING_FIRST; i < end; i++) {
+          unsigned offset = hm_farm_paint_offset(i);
+          if (!ram[offset]) ram[offset] = old ? (uint8_t)old : HM_PAINT_BARE_WOOD;
+        }
+      }
+      ram[hm_farm_paint_offset(section)] = ram[HM_PAINT_CAN];
+      tool_finished(ram, r, 0xFE, 0x9CBE);
+      return;
+    }
     int part = is(r, tile, 0x00E2) ? 1 : is(r, tile, 0x00E3) ? 2 : is(r, tile, 0x00E4) ? 3 : 0;
+    uint8_t color = g_hm_choose_paint ? ram[HM_PAINT_CAN] : 0;
+    bool custom = color && color <= HM_PAINT_COLORS;
     if (!test(ram, r, HM_FLAGS_66, PART[part].flag)) {
       add(ram, r, hm_AddPlayerHappiness, 10, PART[part].ret_happy);
-      change_tile(ram, r, PART[part].change, PART[part].x, 0x0130, PART[part].ret_tile);
+      if (!custom) change_tile(ram, r, PART[part].change, PART[part].x, 0x0130, PART[part].ret_tile);
       set_flag(ram, r, HM_FLAGS_66, PART[part].flag);
     }
+    if (custom) ram[HM_PAINT_WALLS + part] = color;
   }
   tool_finished(ram, r, 0xFE, 0x9CBE);
 }
@@ -793,7 +827,18 @@ static void feed(uint8_t *ram, HmRegs *r, const Feeding *f)
     jsl(ram, r, f->ret_front, 0x81, hm_CalculateTileInFront);
     r->x = tile_x(ram); r->y = tile_y(ram); r->a = 0;
     jsl(ram, r, f->ret_property, 0x82, hm_GetTileProperty);
-    if (!below(r, r->x, 0x00E2) && below(r, r->x, 0x00EF)) {
+    if (hm_livestock_expanded(ram)) {
+      int n = hm_trough_index(f->map, tile_x(ram), tile_y(ram));
+      if (n >= 0) {
+        if (hm_fill_trough(ram, f->map == MAP_BARN, (unsigned)n))
+          change_tile_in_front(ram, r, 0x0099, f->ret_tile);
+        else {
+          idle(ram, r);
+          return;
+        }
+        goto portion;
+      }
+    } else if (!below(r, r->x, 0x00E2) && below(r, r->x, 0x00EF)) {
       uint16_t n = sub_c(r, r->x, 0x00E2);
       r->c = (n & 0x8000) != 0;                          /* ASL */
       r->x = (uint16_t)(n << 1);

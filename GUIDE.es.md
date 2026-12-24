@@ -1,6 +1,8 @@
 # Guía: Harvest Moon (SNES) por dentro
 
-[English](GUIDE.md) · **Español**
+[English](GUIDE.md) · **Español** · [Português do Brasil](GUIDE.pt-BR.md)
+
+**Para jugar** · [Primeros pasos](HOW_TO_PLAY.txt) · [Funciones y capturas](README.es.md) · [Cambios de Native Edition](#native-edition)
 
 Esta guía explica, sin dar nada por sabido, **cómo funciona el juego por
 dentro** según lo que vamos descubriendo al descompilarlo. Se actualiza con
@@ -2066,28 +2068,33 @@ Con todas las rutinas reescritas, el juego corre sin el código recompilado
   recompilación en los mismos puntos de la pantalla de título (el comienzo
   de cada etapa), toda la WRAM coincide salvo los números al azar, los
   bytes que deciden y la pila.
-- **Alrededor del juego.** `launcher.c` (Cambiar de ROM, Opciones, Controles,
-  Mejoras, Estados guardados) y `pause.c` (el menú de pausa) se dibujan en
-  un lienzo de 256x224 (`ui.c`) y corren dentro de `g_hm_frame_hook`: el
-  juego queda parado al final de un cuadro mientras el chip de sonido
-  sigue tocando. `mods.c` son las mejoras de la recompilación; tocan la
-  WRAM entre cuadros y solo con valores que el juego mismo pone, y tres
-  ganchos en el C (`g_hm_oam_right/left` en PrepareOAMData para la
-  pantalla ancha, `g_hm_no_ending` en MapEvent_PlayerHouse para el juego sin fin,
-  `g_hm_year_suffix` en DrawSaveFileLine para "4th", "5th"...) que por defecto
-  valen lo de la ROM, así que el comprobador no ve diferencia.
-- **El punto limpio.** Al empezar cada cuadro de GameLoop (`main` está por
-  llamar a `hm_GameLoop`) no hay ninguna rutina a medias, solo la WRAM, los
-  registros y los chips: ahí se guardan los estados (`hw.c`,
-  `native_state_save`) y se vuelve a ellos con un `longjmp` desde donde sea
-  (un cuadro dentro de una espera, el launcher). Un estado es la máquina,
-  luego la memoria propia de las mejoras (`mods_saveload`: los
-  pretendientes, la Diosa, los días de la esposa) y la de la mochila de
-  cosechas (`mods_bag_saveload`); uno guardado antes de que se guardara
-  una parte trae solo las primeras, y sigue cargando. El juego sin fin
-  usa lo mismo: guarda la máquina en la tarde del 29 de verano del año 3,
-  deja correr el final, y vuelve a ese punto con `$0973 = 2` (pasar al
-  día siguiente, como al dormir) y la fecha del final apagada una vez.
+- **Interfaz.** El lanzador y el menú de pausa comparten los elementos gráficos de `native/ui.c`. El inventario ocupa la zona central de 256 × 224 píxeles. El fondo se extiende hasta los bordes de la pantalla. En la segunda pantalla, el inventario se puede consultar mientras el juego sigue en marcha.
+- **Estados rápidos.** Al principio de `hm_GameLoop` no hay una rutina a medias. En ese punto `native/hw.c` puede guardar la máquina, la memoria de las mejoras, la bolsa, sus cantidades, la alimentación manual, los datos gráficos del ganado y el perfil de opciones. Se admiten formatos anteriores que terminan en el límite de una de esas secciones. El modo sin fin aprovecha este mecanismo para volver a la tarde anterior al final y continuar tras los créditos.
+
+<a id="native-edition"></a>
+
+### 5.35 Native Edition y los datos de cada granja
+
+Las secciones anteriores describen la lógica original. Para reproducir un resultado en esta edición, anota también la región de la ROM, el diario, las mejoras y los trucos activos. El idioma de la interfaz y la región de la ROM son independientes.
+
+| Pregunta | Dónde mirar | Cómo comprobarlo |
+|---|---|---|
+| ¿Por qué cambia el ritmo del día? | `native/config.c` y `src/stamina.c` | Compara la misma hora y herramienta en el modo original y el mejorado. Este último añade un 25 % de resistencia y da seis minutos de tiempo real de las 6 a las 18 h. |
+| ¿Qué se guarda en el diario? | `native/diary.c` y `src/save.c` | Guarda en dos diarios con distinto orden de herramientas. Alterna entre ellos tras reiniciar. Comprueba también un estado rápido de cada uno. |
+| ¿Cuándo llega el ayudante Milo? | `native/helper.c` y `src/mapevents.c` | Si lo activas al crear el diario, la casa ya está al norte y Milo llega el día 10 de la primera primavera. Si lo activas después, ambos aparecen a la mañana siguiente. Las obras y los eventos tienen prioridad. |
+| ¿Qué muestra el botón de acción? | `native/touch.c` y `native/main.c` | Acércate a la mesa desde la puerta. La agenda exige estar frente a ella. En TV, OK abre una lista solo si hay varias acciones. |
+| ¿Cómo se dibuja el menú M? | `native/pause.c` y `native/launcher.c` | Cambia de pestaña, prueba el botón Atrás y compara 4:3 con pantalla ancha. La cuadrícula y la detección del toque deben coincidir. |
+
+Cada diario tiene un bloque adicional de 128 bytes a partir de `0x3B00` en el archivo de guardado. El juego valida el formato, la ranura y la suma de control antes de aplicar opciones. Los estados rápidos nuevos llevan su propia copia. Al restaurar un estado, comprueba los ajustes que tenía al grabarlo. Exportar diarios en Android guarda el archivo `.srm`. Conserva los estados rápidos por separado.
+
+**Android y Android TV.** El APK admite ARMv7 (`armeabi-v7a`), ARM64 y x86_64. En un televisor sin mando de juego, pulsa OK para realizar la acción disponible o elegir entre varias. Atrás cancela la selección.
+
+**Prueba reproducible.** Usa una copia de tu ROM y un estado diurno en la granja. Ejecuta los comandos siguientes desde la raíz del código. Sustituye las rutas por las tuyas. El segundo comando trabaja con copias temporales y verifica, entre otros casos, los animales, las rutas de Milo, la pintura y el mando de TV.
+
+```text
+python native/tests/translations.py
+python native/tests/milo.py game.sfc game.st1 --exe ./HarvestMoonNative.exe
+```
 
 ---
 

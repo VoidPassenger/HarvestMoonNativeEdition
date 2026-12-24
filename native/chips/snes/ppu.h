@@ -385,10 +385,32 @@ struct Ppu {
   // -- END OF SNAPSHOT
 
   // Optional full BG1 map for tiles outside its streamed VRAM window.
+  const uint8_t *shedTiles;
+  bool expandedShedRoom;
   const uint8_t *worldMap;
   unsigned worldMapRowBytes;
+  unsigned worldMapRows; /* nonzero when BG1 is drawn entirely from the world map */
+  enum { kRestoredHouseWall = 1, kRestoredBarnWall = 2 } farmStoneWalls;
+  const uint8_t *farmFenceTiles;
+  unsigned farmFenceCols, farmFenceRows;
+  uint8_t farmFenceTile;
   bool roadEdgeTiles, introRoad, summitSlopes;
   int dialogueOffset;
+  struct PpuFarmPaint {
+    int x0, y0, x1, y1;
+    uint16_t tint;
+    enum { kPaintHouse, kPaintBarn, kPaintCoop, kPaintFacade, kPaintHorse, kPaintSilo, kPaintCan, kBrownEggNest, kCottageRoof } surface;
+  } farmPaint[23];
+  unsigned farmPaintCount;
+  bool expandedBarnPaint;
+  uint16_t paintCanObjTint;
+  uint16_t paintCanObjMasks[256]; /* palette indices to tint by OBJ tile number */
+  bool livestockLooks;
+  struct PpuLivestockLook {
+    uint8_t kind;
+    uint16_t graphic;
+    uint16_t sprite;
+  } livestockOam[128];
 
 
 };
@@ -403,9 +425,22 @@ void PpuSetExtraObjects(Ppu *ppu, const PpuExtraObject *objects, size_t count);
 bool PpuComposeExtraObjects(const PpuExtraObject *objects, size_t count,
     int y, int x0, size_t width, unsigned first_slot,
     uint16_t *depth, uint16_t *colors, uint64_t *order);
+static inline uint16_t PpuPaintCanColor(uint16_t original, uint16_t tint) {
+  unsigned shade = (3 * (original & 31) + 5 * ((original >> 5) & 31) +
+                    2 * ((original >> 10) & 31) + 5) / 10;
+  if (shade > 29) shade = 29;
+  unsigned r = ((tint & 31) * shade + 14) / 29;
+  unsigned g = (((tint >> 5) & 31) * shade + 14) / 29;
+  unsigned b = (((tint >> 10) & 31) * shade + 14) / 29;
+  return (uint16_t)(r | g << 5 | b << 10);
+}
+
+enum { kBrownHen = 1, kBrownEgg, kDarkCow, kCopperCow, kReinforcedFence };
+uint16_t PpuLivestockColor(struct PpuLivestockLook look, unsigned index, uint16_t color, int x, int y);
+
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
-  if (ppu->extraObjectCount && (layer==4 || layer==6) &&
+  if ((ppu->extraObjectCount || ppu->paintCanObjTint || ppu->livestockLooks) && (layer==4 || layer==6) &&
       (ppu->objectColors[x]&0x8000)) return ppu->objectColors[x]&0x7fff;
   return ppu->cgram[pixel&255];
 }

@@ -10,9 +10,8 @@
 # android/app/build.gradle.
 #
 # The Android app is signed with the key in the repository's secrets
-# HM_KEYSTORE (the .jks in base64) and HM_KEYSTORE_PASSWORD, so that each
-# new version installs over the last one; without them a new key is made
-# for this release (then a later version needs the app uninstalled first).
+# HM_KEYSTORE (base64) and HM_KEYSTORE_PASSWORD. Fail closed if the
+# backup certificate does not match the one in the signed APK.
 name: Release
 
 on:
@@ -20,10 +19,19 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      mac_only:
+        description: 'Retry the universal Mac package on a specific runner without publishing'
+        type: choice
+        options: [all-platforms, macos-15, macos-15-intel, macos-26, macos-26-intel]
+        default: all-platforms
+      build_only:
+        description: 'Build and verify the packages without publishing'
+        type: boolean
+        default: false
       version:
         description: 'Version, as in native/native.h (e.g. 1.0.0)'
         type: string
-        default: '2.3.2'
+        default: '2.3.3'
       prerelease:
         description: 'Mark it as a pre-release (beta)'
         type: boolean
@@ -39,6 +47,9 @@ env:
 
 jobs:
   check:
+    # Repointing an existing tag after a verified rebuild must not replace
+    # those exact binaries and checksums with a second build.
+    if: github.event_name != 'push' || github.event.created
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -48,13 +59,19 @@ jobs:
         run: |
           grep -q "HM_NATIVE_VERSION \"$V\"" native/native.h
           grep -q "versionName \"$V\"" android/app/build.gradle
-      - name: Nothing from the ROM in the tree
+      - name: Regression checks and private file guard
         run: |
-          if git ls-files | grep -Ei '\.(sfc|smc|srm|exe|dll|apk)$|^src/gen/|funcs\.h$'; then
+          python3 native/tests/translations.py
+          cc -std=c11 -O2 -Inative -Isrc native/tests/endurance.c src/stamina.c -o "$RUNNER_TEMP/endurance"
+          cc -std=c11 -O2 -Inative -Isrc native/tests/workshop.c -o "$RUNNER_TEMP/workshop"
+          "$RUNNER_TEMP/endurance"
+          "$RUNNER_TEMP/workshop"
+          if git ls-files | grep -Ei '\.(sfc|smc|srm|bag|st[0-9]+|exe|dll|apk|jks|keystore|dpapi)$|^src/gen/|funcs\.h$'; then
             echo "files that must not be published"; exit 1
           fi
 
   windows:
+    if: github.event_name == 'push' || inputs.mac_only == 'all-platforms'
     needs: check
     runs-on: ubuntu-24.04
     steps:
@@ -74,7 +91,7 @@ jobs:
         run: |
           N=HarvestMoon-$V-Windows
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative.exe HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative.exe HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md GUIDE.md GUIDE.es.md GUIDE.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           # Keep the RecompLauncher manifest and its start program at the archive root.
@@ -83,6 +100,7 @@ jobs:
         with: { name: windows, path: 'HarvestMoon-*-Windows.zip' }
 
   linux:
+    if: github.event_name == 'push' || inputs.mac_only == 'all-platforms'
     needs: check
     runs-on: ubuntu-22.04
     steps:
@@ -99,12 +117,13 @@ jobs:
         run: |
           cmake -S native -B b -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build b
+          HM_SDL3_SOURCE_DIR=b/_deps/sdl3-src sh native/tests/widescreen.sh
           strip b/HarvestMoonNative
       - name: Package
         run: |
           N=HarvestMoon-$V-Linux
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md GUIDE.md GUIDE.es.md GUIDE.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           tar -czf "$N.tar.gz" -C "$N" .
@@ -113,7 +132,7 @@ jobs:
 
   mac:
     needs: check
-    runs-on: macos-15-intel
+    runs-on: ${{ contains(fromJSON('["macos-15","macos-26","macos-26-intel"]'), inputs.mac_only) && inputs.mac_only || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - name: The version
@@ -128,7 +147,7 @@ jobs:
         run: |
           N=HarvestMoon-$V-Mac
           mkdir -p "$N/mods"
-          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
+          cp b/HarvestMoonNative HOW_TO_PLAY.txt LICENSE README.md README.es.md README.pt-BR.md GUIDE.md GUIDE.es.md GUIDE.pt-BR.md CHANGELOG.md recomplauncher.json "$N/"
           cp -R b/assets "$N/"
           cp docs/MODS.md docs/MODS.es.md "$N/mods/"
           printf '#!/bin/bash\n# Double-click to play / Doble clic para jugar.\ncd "$(dirname "$0")" && exec ./HarvestMoonNative "$@"\n' > "$N/Harvest Moon.command"
@@ -138,6 +157,7 @@ jobs:
         with: { name: mac, path: 'HarvestMoon-*-Mac.zip' }
 
   android:
+    if: github.event_name == 'push' || inputs.mac_only == 'all-platforms'
     needs: check
     runs-on: ubuntu-24.04
     steps:
@@ -164,25 +184,32 @@ jobs:
           KS: ${{ secrets.HM_KEYSTORE }}
           KS_PASS: ${{ secrets.HM_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KS" ] && [ -n "$KS_PASS" ]; then
-            echo "$KS" | base64 -d > "$RUNNER_TEMP/hm.jks"
-            echo "HM_PASS=$KS_PASS" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No HM_KEYSTORE secret: this APK is signed with a key made just for it"
-            P=$(openssl rand -hex 16)
-            keytool -genkeypair -keystore "$RUNNER_TEMP/hm.jks" -alias harvestmoon -keyalg RSA -keysize 2048 \
-              -validity 10000 -storepass "$P" -keypass "$P" -dname 'CN=Harvest Moon native build' > /dev/null
-            echo "::add-mask::$P"
-            echo "HM_PASS=$P" >> "$GITHUB_ENV"
-          fi
-      - name: Build the app (phones, tablets, the AYN Thor; emulators on a PC)
+          set -eu
+          test -n "$KS" && test -n "$KS_PASS" || { echo "::error::Android signing secrets missing"; exit 1; }
+          umask 077
+          printf '%s' "$KS" | base64 --decode > "$RUNNER_TEMP/hm.jks"
+          fingerprint=$(keytool -exportcert -alias harvestmoon -keystore "$RUNNER_TEMP/hm.jks" -storepass:env KS_PASS | sha256sum)
+          test "${fingerprint%% *}" = "fae268904eec1b300274ee2b65d105eacef4e44b27e7ace57032a610d9495546"
+      - name: Build and verify the signed APK
+        env:
+          ORG_GRADLE_PROJECT_hmPassword: ${{ secrets.HM_KEYSTORE_PASSWORD }}
         run: |
-          gradle -p android --no-daemon assembleRelease "-PhmKeystore=$RUNNER_TEMP/hm.jks" "-PhmPassword=$HM_PASS"
-          cp android/app/build/outputs/apk/release/app-release.apk "HarvestMoon-$V-Android.apk"
+          set -eu
+          trap 'rm -f "$RUNNER_TEMP/hm.jks"' EXIT
+          gradle -p android --no-daemon assembleRelease "-PhmKeystore=$RUNNER_TEMP/hm.jks"
+          apk="HarvestMoon-$V-Android.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
+          grep -Fxq "Signer #1 certificate SHA-256 digest: fae268904eec1b300274ee2b65d105eacef4e44b27e7ace57032a610d9495546" "$RUNNER_TEMP/apk-cert.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -tq "$apk" "lib/$abi/libmain.so" "lib/$abi/libSDL3.so"
+          done
       - uses: actions/upload-artifact@v4
         with: { name: android, path: 'HarvestMoon-*-Android.apk' }
 
   release:
+    if: ${{ !inputs.build_only && (github.event_name == 'push' || inputs.mac_only == 'all-platforms') }}
     needs: [windows, linux, mac, android]
     runs-on: ubuntu-24.04
     steps:
@@ -203,7 +230,7 @@ jobs:
             echo
             echo "### SHA-256"
             echo
-            echo "To check a download / Para comprobar una descarga: Windows \`certutil -hashfile <file> SHA256\`, Mac \`shasum -a 256 <file>\`, Linux \`sha256sum <file>\`."
+            echo "Verify files / Verificar archivos / Verificar arquivos · Windows \`certutil -hashfile <file> SHA256\`, Mac \`shasum -a 256 <file>\`, Linux \`sha256sum <file>\`."
             echo
             echo '```'
             cat out/SHA256SUMS.txt

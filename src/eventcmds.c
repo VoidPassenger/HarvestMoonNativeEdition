@@ -49,6 +49,7 @@
 
 /* WRAM of the data bank ($0100-$1FFF; ram[] offsets, or through dbw / abs_db) */
 #define JOY_A             0x0080
+#define JOY_DOWN          0x0400
 
 /* ROM tables */
 #define EVENT_FLAG_BITS   HM_ROM(0x8494D3)   /* dw 1 << n, Events_Flags_Table */
@@ -114,7 +115,7 @@ static uint16_t animal_number(uint8_t *ram, HmRegs *r, uint8_t base)
 {
   uint8_t slot = slot8(ram, r, SLOT_NUMBER);
   r->c = slot >= base;
-  r->a = (uint8_t)(slot - base);
+  r->a = (uint8_t)hm_livestock_index(base == COW_SLOT0, slot);
   return r->a;
 }
 
@@ -194,14 +195,14 @@ static void hen_timer(uint8_t *ram, HmRegs *r)
   uint16_t n = animal_number(ram, r, CHICKEN_SLOT0);
   r->c = (n >> 15) & 1;                                                /* ASL */
   r->a = r->x = (uint16_t)(n << 1);
-  uint16_t timer = r->a = hm_rd16(ram, HM_CHICKEN_TIMERS + r->x);
+  uint16_t timer = r->a = hm_rd16(ram, hm_livestock_timer(false, n));
   r->c = timer >= 0x0200;
   if (timer != 0x0200) {
     r->a = (uint16_t)(timer + 1);
-    hm_wr16(ram, HM_CHICKEN_TIMERS + r->x, r->a);
+    hm_wr16(ram, hm_livestock_timer(false, n), r->a);
     return;
   }
-  hm_wr16(ram, HM_CHICKEN_TIMERS + r->x, 0);
+  hm_wr16(ram, hm_livestock_timer(false, n), 0);
   uint8_t de = lda8(r, *hm_dp(ram, r, HM_RNG_LAST));
   r->c = de >= 0x55;
   uint16_t script = de >= 0x55 ? 0x005D : 0x005C;
@@ -1100,10 +1101,14 @@ static void start_walk(uint8_t *ram, HmRegs *r, uint8_t flags)
 void hm_Event_WanderInArea(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x84923F);
+  bool lumber_worker = ram[HM_MAP_ID] < 4 && hm_livestock_working(ram) &&
+                     hm_rom_usa(hm_dp_long(ram, r, HM_SCRIPT_POS, 0)) == 0xB39345;
+  /* Placement starts at the lumber stack. Map transitions reuse slots without clearing SLOT_STATE. */
+  if (lumber_worker) slot_w8(ram, r, SLOT_STATE, 0);
   advance(ram, r, 1);
-  slot_w8(ram, r, SLOT_RANGE_X, arg8(ram, r));
+  slot_w8(ram, r, SLOT_RANGE_X, lumber_worker ? HM_BARN_WORKER_DOOR_X - HM_LUMBER_STACK_APPROACH_X : arg8(ram, r));
   advance(ram, r, 1);
-  slot_w8(ram, r, SLOT_RANGE_Y, arg8(ram, r));
+  slot_w8(ram, r, SLOT_RANGE_Y, lumber_worker ? HM_BARN_WORKER_PATH_Y - HM_LUMBER_STACK_APPROACH_Y : arg8(ram, r));
   advance(ram, r, 1);
   uint8_t v = arg8(ram, r);
   slot_w8(ram, r, SLOT_WALK_DELAY, v);
@@ -1460,9 +1465,9 @@ static uint16_t cow_timer_x(uint8_t *ram, HmRegs *r)
 static bool cow_timer_done(uint8_t *ram, HmRegs *r)
 {
   uint16_t x = cow_timer_x(ram, r);
-  uint16_t t = hm_rd16(ram, HM_COW_TIMERS + x);
-  if (t != 0x0100) { hm_wr16(ram, HM_COW_TIMERS + x, (uint16_t)(t + 1)); return false; }
-  hm_wr16(ram, HM_COW_TIMERS + x, 0);
+  uint16_t t = hm_rd16(ram, hm_livestock_timer(true, x >> 1));
+  if (t != 0x0100) { hm_wr16(ram, hm_livestock_timer(true, x >> 1), (uint16_t)(t + 1)); return false; }
+  hm_wr16(ram, hm_livestock_timer(true, x >> 1), 0);
   return true;
 }
 /* adult cows: the script by how it feels */
@@ -1541,14 +1546,20 @@ static bool hit(uint8_t *ram, HmRegs *r)            /* a tool hits it */
 
 static bool breed(uint8_t *ram, HmRegs *r)          /* the miracle potion worked */
 {
-  if (hm_rd16(ram, HM_FLAGS_64) & 0x0004) return true;
-  if (ram[HM_COW_N] == 0x0C) return true;
+  int maternity = hm_cow_maternity_available(ram);
+  if (maternity < 0 || (record8(ram, r, ANIMAL_STATUS) & 0xC0) ||
+      (record8(ram, r, COW_DAILY) & 0x80)) return true;
+  if (ram[HM_COW_N] >= hm_livestock_limit(ram)) return true;
   hm_wr16(ram, HM_FLAGS_64, (uint16_t)(hm_rd16(ram, HM_FLAGS_64) | 0x0004));
   rec_and(ram, r, ANIMAL_STATUS, 0xCF);
   rec_or(ram, r, COW_DAILY, 0x80);
+  if (hm_livestock_expanded(ram)) {
+    if (maternity) rec_or(ram, r, COW_DAILY, HM_COW_LEFT_MATERNITY);
+    else rec_and(ram, r, COW_DAILY, (uint8_t)~HM_COW_LEFT_MATERNITY);
+  }
   cow_happier(ram, r, 10, 0x9E92);
   rec_w8(ram, r, COW_DAYS, 0x15);
-  ram[HM_PREGNANCY_DAYS] = 0x15;
+  if (!hm_livestock_expanded(ram)) ram[HM_PREGNANCY_DAYS] = 0x15;
   ram[HM_COW_N]++;
   cow_script4(ram, r, 0x0C, 0xA0B8);
   return true;
@@ -1630,7 +1641,7 @@ static void start_moving(uint8_t *ram, HmRegs *r, const uint16_t ret[3])
 {
   if (record8(ram, r, COW_DAILY) & 0x08) return;
   rec_or(ram, r, COW_DAILY, 0x08);
-  hm_wr16(ram, HM_COW_TIMERS + cow_timer_x(ram, r), 0);
+  hm_wr16(ram, hm_livestock_timer(true, cow_timer_x(ram, r) >> 1), 0);
   uint8_t st = record8(ram, r, ANIMAL_STATUS);
   uint16_t script, at;
   if (st & 0x08) {
@@ -1660,6 +1671,19 @@ static void face_player(uint8_t *ram, HmRegs *r)
   slot_w8(ram, r, SLOT_FORCED_DIR, lda8(r, direction));
 }
 
+/* A cow can reach the exit on its own. With a hired helper, only let
+ * the farmer move it outside. SLOT_PRESSED also fires for tools and
+ * disappears between steps, so check the actual walking input and the
+ * same 12-pixel contact range as CollideEventObjects, plus the stride. */
+static bool farmer_pushing_out(const uint8_t *ram, int x, int y)
+{
+  int dx = x - hm_rd16(ram, HM_PLAYER_X), dy = y - hm_rd16(ram, HM_PLAYER_Y);
+  unsigned action = hm_rd16(ram, HM_PLAYER_ACTION);
+  return ram[HM_INPUT_STATE] == 1 && action <= 2 && (hm_rd16(ram, HM_PAD1_HELD) & JOY_DOWN) &&
+         hm_rd16(ram, HM_PLAYER_DIRECTION) == 0 && dx >= -12 && dx <= 12 &&
+         dy > 0 && dy <= 12 + (action == 2 ? 2 : 1);
+}
+
 void hm_Event_CowFrame(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x849AD4);
@@ -1668,12 +1692,20 @@ void hm_Event_CowFrame(uint8_t *ram, HmRegs *r)
   hm_jsl(ram, r, 0x9AF5, 0x83);
   hm_GetCowPointer(ram, r);
   hm_rtl(ram, r);
-  rec_w16(ram, r, COW_X, slot16(ram, r, SLOT_X));    /* the record follows the slot */
-  rec_w16(ram, r, COW_Y, slot16(ram, r, SLOT_Y));
+  uint16_t x = slot16(ram, r, SLOT_X), y = slot16(ram, r, SLOT_Y);
+  rec_w16(ram, r, COW_X, x);    /* the record follows the slot */
+  rec_w16(ram, r, COW_Y, y);
 
   uint8_t map = *hm_dp(ram, r, HM_MAP_ID);
   uint8_t state = slot8(ram, r, SLOT_STATE);
-  if (map == MAP_BARN && state == 0xC2) {             /* 84A595: back in the barn */
+  if (map == MAP_BARN && state == 0xC2 && g_hm_cottage_on &&
+      ram[HM_HELPER_STATUS] == HM_HELPER_HIRED) {
+    /* Consume this attempt even if blocked. A later push must hit the
+     * doorway again, not reuse an old collision after a map change. */
+    slot_w8(ram, r, SLOT_STATE, 0);
+    if (!farmer_pushing_out(ram, x, y)) state = 0;
+  }
+  if (map == MAP_BARN && state == 0xC2) {             /* 84A595: out to the farm */
     slot_w8(ram, r, SLOT_IN_USE, 0);
     slot_w8(ram, r, SLOT_FLAGS, lda8(r, slot8(ram, r, SLOT_FLAGS) | 0x40));
     rec_w8(ram, r, COW_MAP, ram[HM_SEASON]);
@@ -1694,11 +1726,13 @@ void hm_Event_CowFrame(uint8_t *ram, HmRegs *r)
   } else if (map < 0x04 && state == 0xE1) {           /* 84A540: off the farm, to the barn */
     slot_w8(ram, r, SLOT_IN_USE, 0);
     slot_w8(ram, r, SLOT_FLAGS, lda8(r, slot8(ram, r, SLOT_FLAGS) | 0x40));
-    r->x = (uint16_t)(animal_number(ram, r, COW_SLOT0) << 2);
+    unsigned n = animal_number(ram, r, COW_SLOT0);
+    r->x = (uint16_t)(n << 2);
     rec_w8(ram, r, COW_MAP, MAP_BARN);
-    /* the same word for both coordinates (no INX in between) */
-    rec_w16(ram, r, COW_X, hm_bus_rd16(ram, COW_PLACES + r->x));
-    rec_w16(ram, r, COW_Y, hm_bus_rd16(ram, COW_PLACES + r->x));
+    uint16_t px, py;
+    hm_animal_home(ram, true, n, &px, &py);
+    rec_w16(ram, r, COW_X, px);
+    rec_w16(ram, r, COW_Y, hm_livestock_expanded(ram) ? py : px);
   } else if (interact(ram, r)) {
     wander(ram, r);
   }
@@ -1748,7 +1782,7 @@ static void stand(uint8_t *ram, HmRegs *r)
 static void chicken_home(uint8_t *ram, HmRegs *r, uint16_t ret)
 {
   uint8_t slot = hm_bus_rd8(ram, dbw(r, HM_CARRIED_SLOT));
-  uint16_t s = (uint16_t)(slot - CHICKEN_SLOT0);
+  uint16_t s = (uint16_t)hm_livestock_index(false, slot);
   r->c = slot >= CHICKEN_SLOT0;
   uint16_t n = (uint8_t)s;
   r->a = n;
@@ -1766,14 +1800,16 @@ static void chicken_home(uint8_t *ram, HmRegs *r, uint16_t ret)
   n = pull16b(ram, r);
   r->c = (n >> 14) & 1;                                    /* ASL; ASL */
   r->x = (uint16_t)(n << 2);
-  uint32_t x = (uint32_t)hm_bus_rd16(ram, CHICKEN_PLACES + r->x) + 0x10;
+  uint16_t px, py;
+  hm_animal_home(ram, false, n, &px, &py);
+  uint32_t x = (uint32_t)px + (hm_livestock_expanded(ram) ? 0 : 0x10);
   r->c = x > 0xFFFF;
   r->y = CHICKEN_X;
   r->a = (uint16_t)x;
   hm_bus_wr16(ram, hm_dp_long(ram, r, DP_POINTER, CHICKEN_X), r->a);
   r->x = (uint16_t)(r->x + 2);
   r->y = CHICKEN_Y;
-  r->a = hm_bus_rd16(ram, CHICKEN_PLACES + r->x);
+  r->a = py;
   hm_bus_wr16(ram, hm_dp_long(ram, r, DP_POINTER, CHICKEN_Y), r->a);
   lda8(r, (uint8_t)r->a);
   hm_bus_wr8(ram, dbw(r, HM_ITEM_ON_HAND & 0xFFFF), 0);
@@ -1905,7 +1941,8 @@ void hm_Event_Cmd56_UseToolInHand(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x84BF81);
   advance(ram, r, 1);
-  if (!lda8(r, hm_bus_rd8(ram, dbw(r, HM_TOOL_SELECTED & 0xFFFF)))) return;
+  if (!lda8(r, hm_bus_rd8(ram, dbw(r, HM_TOOL_SELECTED & 0xFFFF))) ||
+      ram[HM_TOOL_SELECTED]==HM_TOOL_HAY_BAG) return;
   r->a = 0x000A;
   hm_dp_w16(ram, r, HM_PLAYER_ACTION, 0x000A);
   hm_jsl(ram, r, 0xBF9E, 0x82);
@@ -2196,8 +2233,22 @@ void hm_Event_EditTileOnMap(uint8_t *ram, HmRegs *r)
  * (input mode 2). */
 static void start_text(uint8_t *ram, HmRegs *r, uint16_t ret)
 {
+  uint32_t script = hm_rom_usa(hm_dp_long(ram, r, HM_SCRIPT_POS, 0));
   advance(ram, r, 1);
   r->x = arg16(ram, r);
+  if (script == 0xB39321 && ram[HM_MAP_ID] < 4 && ram[HM_FENCE_UPGRADE] == HM_FENCE_WORKING && g_hm_fence_work_text) {
+    g_hm_fence_work_text(false);
+    advance(ram, r, 3);
+    count_frame(ram, r);
+    return;
+  }
+  if (ram[HM_MAP_ID] < 4 && hm_livestock_working(ram) && g_hm_livestock_work_text &&
+      (script == 0xB39321 || script == 0xB39336 || script == 0xB39352)) {
+    g_hm_livestock_work_text(false);
+    advance(ram, r, 3);
+    count_frame(ram, r);
+    return;
+  }
   if (g_hm_script_text && g_hm_script_text(ram, r->x)) {   /* the native build says it instead */
     advance(ram, r, 3);
     count_frame(ram, r);
@@ -2228,6 +2279,7 @@ static void to_shed(uint8_t *ram, HmRegs *r, uint16_t at)
   r->a = 0;                                                /* LDA #0; XBA */
   uint8_t item = lda8(r, hm_bus_rd8(ram, dbw(r, at)));
   if (!item) return;
+  if (item==HM_TOOL_HAY_BAG) { hm_bus_wr8(ram, dbw(r, at), 0); return; }
   uint16_t x = (uint16_t)((item << 3) + 6);                /* ASL x3; CLC; ADC #6 */
   r->c = 0;
   r->x = x;
@@ -2380,11 +2432,21 @@ void hm_Event_SetSlotAnimationPlayerDir(uint8_t *ram, HmRegs *r)
 void hm_Event_PlaceSlot(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x848F0A);
+  uint32_t script = hm_rom_usa(hm_dp_long(ram, r, HM_SCRIPT_POS, 0));
   static const uint8_t at[3] = { SLOT_X, SLOT_Y, SLOT_ANIM_TABLE };
   for (int i = 0; i < 3; i++) {
     advance(ram, r, (uint16_t)(i ? 2 : 1));
     r->y = at[i];
     hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, at[i]), arg16(ram, r));
+  }
+  /* Keep the original carpenters' tools, movement and animation at the two buildings. */
+  if (ram[HM_MAP_ID] < 4 && hm_livestock_working(ram) &&
+      (script == 0xB39313 || script == 0xB3933D)) {
+    bool sawing = script == 0xB39313;
+    hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_X),
+                sawing ? HM_BARN_SAW_WORKER_X : HM_LUMBER_STACK_APPROACH_X);
+    hm_bus_wr16(ram, hm_dp_long(ram, r, HM_EVENT_SLOT, SLOT_Y),
+                sawing ? HM_BARN_SAW_WORKER_Y : HM_LUMBER_STACK_APPROACH_Y);
   }
   advance(ram, r, 2);
   uint8_t entry = arg8(ram, r);
@@ -2523,7 +2585,7 @@ static void talk_to_slot(uint8_t *ram, HmRegs *r, unsigned addresses, uint16_t r
     if (r->a == 5) {
       uint8_t item = lda8(r, hm_bus_rd8(ram, abs_db(r, HM_ITEM_ON_HAND))); /* in hand */
       if (item) {
-        hm_bus_wr8(ram, abs_db(r, HM_SHOWN_ITEM), item);
+        hm_bus_wr8(ram, abs_db(r, HM_SHOWN_ITEM), hm_base_item(item));
         advance(ram, r, 2);
       }
     }

@@ -14,9 +14,8 @@
  *     sound (host_text_sound), at most every 4th letter when it runs fast;
  *   - the arrow in the bottom right corner, blinking, when there is more.
  *
- * Words are in English, as the game's: its font has no accents. With the
- * Japanese ROM they are in Japanese (japanese.c: its font has no lower
- * case), 13 letters a line (textbox_wrap).
+ * Use the Japanese script with its ROM when available, then the native
+ * language catalogue. Wrap translated lines to the game's text area.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +25,7 @@
 #include "ui.h"
 #include "gamefont.h"
 #include "japanese.h"
+#include "i18n.h"
 #include "textbox.h"
 
 #define BOX_LILAC UI_RGB(0x8484B5)
@@ -35,11 +35,21 @@ enum { BOX_X = 8, BOX_Y = 151, BOX_W = 240, BOX_H = 64, TEXT_X = 16, TEXT_Y = 15
 
 void textbox_frame(int ox)
 {
+  textbox_frame_at(ox,BOX_Y);
+}
+
+void textbox_frame_at(int ox,int top)
+{
+  textbox_frame_sized(ox, top, BOX_H);
+}
+
+void textbox_frame_sized(int ox, int top, int h)
+{
   static const char *corner[10] = {
     "......LLLL", "....LLLWWW", "...LLWWWWW", "..LLWWWWLL", ".LLWWWLL..",
     ".LWWWL....", "LLWWL.....", "LWWWL.....", "LWWL......", "LWWL......" };
   static const char edge[4] = { 'L', 'W', 'W', 'L' };
-  int x0 = ox + BOX_X, y0 = BOX_Y, w = BOX_W, h = BOX_H;
+  int x0 = ox + BOX_X, y0 = top, w = BOX_W;
   for (int y = y0 + 4; y < y0 + h - 4; y++)          /* the checks */
     for (int x = x0 + 4; x < x0 + w - 4; x++)
       if ((x + y) & 1) ui_px(x, y, BOX_DARK);
@@ -100,14 +110,15 @@ int textbox_letters(const char *s)
   return n;
 }
 
-/* ── The words: English, or Japanese ──────────────────────────────────── */
+/* ── Localized dialogue ──────────────────────────────────── */
 const char *textbox_words(const char *english)
 {
+  if (!english) return NULL;
   const char *ja = japanese(english);
-  return ja ? ja : english;
+  return ja ? ja : T(english);
 }
 
-const char *textbox_japanese_lines(const char *const *english, int n)
+const char *textbox_translated_lines(const char *const *english, int n)
 {
   char key[512];
   size_t k = 0;
@@ -120,14 +131,17 @@ const char *textbox_japanese_lines(const char *const *english, int n)
     k += len;
   }
   key[k] = 0;
-  return japanese(key);
+  const char *words = textbox_words(key);
+  /* An untranslated lookup returns its input. Keep the original line
+     breaks in that case and never hand out the local join buffer. */
+  return words == key ? NULL : words;
 }
 
 void textbox_lines(const char *const *english, int n, const char **shown, char (*room)[TEXTBOX_BYTES])
 {
-  const char *ja = textbox_japanese_lines(english, n);
-  int k = ja ? textbox_wrap(ja, room, n) : 0;
-  for (int i = 0; i < n; i++) shown[i] = !ja ? english[i] : i < k ? room[i] : "";
+  const char *words = textbox_translated_lines(english, n);
+  int k = words ? textbox_wrap(words, room, n) : 0;
+  for (int i = 0; i < n; i++) shown[i] = !words ? english[i] : i < k ? room[i] : "";
 }
 
 /* What a line is wrapped by: a letter of the Japanese version's font (16
@@ -254,6 +268,12 @@ int textbox_choice_x(const char *const *english, int i)
 bool textbox_print(TextboxPrinter *p, int total, const UiInput *in)
 {
   if (p->shown >= total) return true;
+  /* The first tap reveals the page. It must never also buy, hire or accept. */
+  if (in->touch && (in->click || in->accept)) {
+    p->shown=total;
+    p->tick=0;
+    return false;
+  }
   bool quick = g_cfg.fast_text || (in->held & B_A) || (in->held & B_B);
   if (quick || ++p->tick >= 4) {
     p->tick = 0;

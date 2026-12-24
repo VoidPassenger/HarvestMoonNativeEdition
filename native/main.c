@@ -34,14 +34,17 @@
 
 #include "hm_decomp.h"
 #include "hm_vars.h"
+#include "farm_extension.h"
 #include "hm_ram.h"
 #include "native.h"
 #include "achievements.h"
+#include "border.h"
 #include "config.h"
 #include "host.h"
 #include "romfile.h"
 #include "i18n.h"
 #include "launcher.h"
+#include "update.h"
 #include "modpack.h"
 #include "romcode.h"
 #include "mods.h"
@@ -50,17 +53,23 @@
 #include "touch.h"
 #include "ui.h"
 #include "wife.h"
+#include "helper.h"
+#include "workshop.h"
 #include "goddess.h"
 #include "suitors.h"
 
-enum { W = 256, W_MAX = 256 + 2 * WS_BUDGET, H = 224, SRAM_SIZE = 0x2000 };
+enum { W = 256, W_MAX = 256 + 2 * WS_BUDGET, H = 224, SRAM_ORIGINAL_SIZE = 0x2000, SRAM_SIZE = 0x4000 };
 
 static uint8_t s_pixels[W_MAX * H * 4];   /* the game's picture, s_fw wide */
 static uint32_t s_dialogue[W_MAX * H];
 static bool s_dialogue_visible;
 static uint32_t s_ui[W_MAX * H];          /* a menu, or the picture with a message over it */
 static uint32_t s_bg[W_MAX * H];          /* the game's last picture behind the launcher */
+static uint32_t s_pause_top[W_MAX * H];   /* the frozen gameplay view for a split pause */
 static int s_fw = W;                      /* the picture's width: 256, or wider for widescreen */
+static int s_pixels_w = W;                /* width of the frame already rendered into s_pixels */
+static size_t diary_file_size(const uint8_t *data);
+static bool replace_file(const char *path, const void *data, size_t size);
 static uint8_t s_sram[SRAM_SIZE], s_sram_saved[SRAM_SIZE];
 static char s_sram_path[1100], s_rom_path[1024];
 static char s_save_dir[1024];                /* --saves: the diaries and states there, not next to the ROM */
@@ -79,10 +88,28 @@ static SDL_Renderer *s_renderer;
 static SDL_Texture *s_texture; static int s_tex_w;
 static SDL_AudioStream *s_audio;
 static SDL_Gamepad *s_gamepad;
+static bool s_pad_pinned, s_south_accept;
+static int tv_flags;
+bool host_tv_remote(void) { return tv_flags==1; }
+static Uint64 remote_ok;
+static bool remote_run, s_in_menu;
+static void tv_controller_notice(void)
+{
+  if (!tv_flags) return;
+  remote_run=false;
+  remote_ok=0;
+  if (!s_gamepad) host_toast(T("No gamepad detected. Using the TV remote. Hold OK for shortcuts."));
+  else {
+    char msg[160];
+    snprintf(msg,sizeof msg,"%s %s",T("Gamepad connected:"),SDL_GetGamepadName(s_gamepad));
+    host_toast(msg);
+  }
+}
 static enum { INPUT_KEYS, INPUT_PAD, INPUT_TOUCH } hud_input;
+static bool s_touch_menu_device;
 bool host_gameplay_icons(void)
 {
-  if (hud_input==INPUT_TOUCH && g_cfg.touch!=TOUCH_OFF) return g_cfg.context_buttons || g_cfg.classic_touch_hud;
+  if (hud_input==INPUT_TOUCH && g_cfg.touch!=TOUCH_OFF) return g_cfg.classic_touch_hud;
   return hud_input==INPUT_PAD && s_gamepad ? g_cfg.gamepad_hud : g_cfg.keyboard_hud;
 }
 static uint64_t s_next_tick;
@@ -93,12 +120,15 @@ static bool s_screen60, s_vsync, s_cli_no_vsync, s_soft;
 static char s_log_path[1100];
 static uint64_t s_period_ns = 16639267;
 static uint64_t s_t0, s_last_wake, s_paced, s_last_present;
+#ifdef SDL_PLATFORM_ANDROID
+static bool s_smooth_valid, s_overlay_valid;
+#endif
 static uint64_t s_work_ns, s_work_max, s_present_ns, s_late;
 static uint64_t s_check_t; static int s_check_n;
 static const char *s_dump_dir = "";
 static FILE *s_wav;                       /* --wav: the sound, raw 32 kHz stereo 16-bit */
 static uint16_t s_swallow;                /* buttons held when a menu closed: hidden until let go */
-static char s_toast[160]; static uint64_t s_toast_until;
+static char s_toast[512]; static uint64_t s_toast_until;
 static bool s_fast_on;                    /* fast forward as last applied */
 
 /* what the frame's end asks for */
@@ -130,25 +160,23 @@ static void sram_save(void)
 {
   if (s_sram_path[0] && memcmp(g_hm_bag_diary, s_bag_saved, sizeof s_bag_saved)) {
     char path[1200]; bag_path(path, sizeof path);
-    FILE *f = fopen(path, "wb");
-    if (f) { fwrite(g_hm_bag_diary, 1, sizeof g_hm_bag_diary, f); fclose(f); memcpy(s_bag_saved, g_hm_bag_diary, sizeof s_bag_saved); }
+    if (replace_file(path, g_hm_bag_diary, sizeof g_hm_bag_diary))
+      memcpy(s_bag_saved, g_hm_bag_diary, sizeof s_bag_saved);
   }
-  if (!s_sram_path[0] || !memcmp(s_sram, s_sram_saved, SRAM_SIZE)) return;
-  FILE *f = fopen(s_sram_path, "wb");
-  if (!f) return;
-  fwrite(s_sram, 1, SRAM_SIZE, f);
-  fclose(f);
-  memcpy(s_sram_saved, s_sram, SRAM_SIZE);
+  if (s_sram_path[0] && memcmp(s_sram, s_sram_saved, SRAM_SIZE) &&
+      replace_file(s_sram_path, s_sram, diary_file_size(s_sram)))
+    memcpy(s_sram_saved, s_sram, SRAM_SIZE);
 }
 
 /* ── Scripted input (the same commands as the recompilation's --script):
  *   wait N, press <button[+button]> N, dump <tag>, poke <addr> <hex>,
  *   until <addr> ==|!= <value> [timeout], turbo on|off, quit,
- *   mouse <x> <y> [left|right|up]: the pointer on the field (mouse controls),
+ *   remote on|ok|hold|back: show TV prompts and drive the remote in headless tests,
+ *   mouse <x> <y> [left|right|up|tap]: the pointer on the field (mouse controls),
  *   bag [frames]: the crop bag's key ─────────── */
 static void state_save_file(int slot);
 typedef struct {
-  enum { S_PRESS, S_DUMP, S_POKE, S_UNTIL, S_QUIT, S_NOP, S_MOUSE, S_BAG, S_SAVE, S_LOAD, S_PAUSE, S_SUITOR, S_GOTO, S_TALK } kind;
+  enum { S_PRESS, S_DUMP, S_POKE, S_UNTIL, S_QUIT, S_NOP, S_MOUSE, S_BAG, S_SAVE, S_LOAD, S_PAUSE, S_SUITOR, S_GOTO, S_TALK, S_REMOTE } kind;
   uint16_t mask; int hold, wait;
   uint32_t addr; uint8_t bytes[64]; int nbytes;
   bool ne; uint16_t value; int width, timeout, waited;
@@ -190,6 +218,10 @@ static void script_load(const char *path)
     else if (!strcmp(cmd, "save")) { e->kind = S_SAVE; e->value = (uint16_t)atoi(a1); }
     else if (!strcmp(cmd, "load")) { e->kind = S_LOAD; e->value = (uint16_t)atoi(a1); }
     else if (!strcmp(cmd, "pause")) e->kind = S_PAUSE;
+    else if (!strcmp(cmd, "remote") && s_headless) {
+      e->kind=S_REMOTE;
+      e->value=!strcmp(a1,"ok") ? 1 : !strcmp(a1,"hold") ? 2 : !strcmp(a1,"back") ? 3 : 0;
+    }
     else if (!strcmp(cmd, "talk")) { e->kind = S_TALK; e->timeout = n >= 2 ? atoi(a1) : 3000; }   /* tests: A through every box until none is open */
     else if (!strcmp(cmd, "approach")) {           /* tests: approach <x> <y>: to a free side of someone there, facing him */
       e->kind = S_GOTO; e->addr = (uint32_t)atoi(a1); e->value = (uint16_t)atoi(a2); e->width = -1;
@@ -207,14 +239,14 @@ static void script_load(const char *path)
       e->kind = S_GOTO; e->addr = (uint32_t)atoi(a1); e->value = (uint16_t)atoi(a2);
       e->timeout = n >= 4 ? atoi(a3) : 1200;
     }
-    else if (!strcmp(cmd, "suitor")) {             /* tests: suitor <who 0-4> <love> | suitor events <hex> | suitor wed <hex> | suitor bag <item hex> | suitor bagshow | suitor goddess <flags hex> | suitor ghearts <n> | suitor gday <n> | suitor show */
+    else if (!strcmp(cmd, "suitor")) {             /* tests: suitor <who 0-5> <love> | suitor events <hex> | suitor wed <hex> | suitor bag <item hex> | suitor bagshow | suitor goddess <flags hex> | suitor ghearts <n> | suitor gday <n> | suitor show */
       e->kind = S_SUITOR;
       e->addr = !strcmp(a1, "events") ? 100 : !strcmp(a1, "wed") ? 101 : !strcmp(a1, "show") ? 102 : !strcmp(a1, "bag") ? 103 : !strcmp(a1, "goddess") ? 104 : !strcmp(a1, "ghearts") ? 105 : !strcmp(a1, "gday") ? 106 : !strcmp(a1, "bagshow") ? 107 : (uint32_t)atoi(a1);
       e->value = (uint16_t)strtoul(a2, NULL, e->addr >= 100 && e->addr < 105 ? 16 : 10);
     }          /* --script-menus: the pause menu, as M opens it */
     else if (!strcmp(cmd, "mouse")) {
       e->kind = S_MOUSE; e->addr = (uint32_t)atoi(a1); e->value = (uint16_t)atoi(a2);
-      e->width = !strcmp(a3, "left") ? 1 : !strcmp(a3, "right") ? 2 : !strcmp(a3, "up") ? -1 : 0;
+      e->width = !strcmp(a3, "tap") ? 3 : !strcmp(a3, "left") ? 1 : !strcmp(a3, "right") ? 2 : !strcmp(a3, "up") ? -1 : 0;
     }
     else if (!strcmp(cmd, "turbo")) e->kind = S_NOP;
     else if (!strcmp(cmd, "poke")) {
@@ -239,6 +271,11 @@ static void dump(const char *tag)
 {
   char path[1200];
   const uint8_t *px = s_script_menu_px ? s_script_menu_px : s_pixels;   /* a menu up (--script-menus): its picture */
+  if (s_headless && tv_flags && !s_script_menu_px) {
+    memcpy(s_ui,px,(size_t)s_fw*H*4);
+    touch_tv_hint(s_ui,s_fw);
+    px=(const uint8_t *)s_ui;
+  }
   snprintf(path, sizeof path, "%s%s%s.fb.bgrx", s_dump_dir, *s_dump_dir ? "/" : "", tag);
   FILE *f = fopen(path, "wb"); if (f) { fwrite(px, 1, (size_t)s_fw * H * 4, f); fclose(f); }
   snprintf(path, sizeof path, "%s%s%s.wram", s_dump_dir, *s_dump_dir ? "/" : "", tag);
@@ -264,8 +301,9 @@ static bool goto_free_point(int x, int y)
 {
   uint8_t c = g_ram[HM_MAP_WIDTH]; int w = c == 1 ? 16 : c == 2 ? 32 : 64;
   int tx = x >> 4, ty = y >> 4;
-  if (x < 8 || y < 8 || tx >= w || ty >= 64) return false;
-  uint8_t t = g_ram[HM_MAP_TILES + ty * w + tx];
+  unsigned expanded = hm_farm_extension_active(g_ram);
+  if (x < 8 || y < 8 || (expanded ? !hm_farm_extension_bounds(expanded, tx, ty) : tx >= w || ty >= 64)) return false;
+  uint8_t t = expanded ? hm_farm_current_tile(g_ram, tx, ty) : g_ram[HM_MAP_TILES + ty * w + tx];
   uint32_t props = (uint32_t)(g_ram[HM_TILE_PROPS] | g_ram[HM_TILE_PROPS + 1] << 8 | g_ram[HM_TILE_PROPS_BANK] << 16);
   return !(hm_bus_rd8(g_ram, props + 4u * t + 2) & 0x1F);
 }
@@ -281,7 +319,7 @@ static bool goto_free(int x, int y, int gx, int gy)
   }
   return true;
 }
-enum { GW = 128, GH = 128 };
+enum { GW = HM_FARM_MAX_COLS * 2, GH = HM_FARM_MAX_ROWS * 2 };
 static uint8_t s_goto_blocked[GW * GH]; static int s_goto_map = -1, s_goto_next = -1;   /* cells found blocked by walking into them */
 static uint16_t goto_pad(int px, int py, int gx, int gy)
 {
@@ -335,6 +373,14 @@ static uint16_t script_tick(void)
       if (s_count > 0) { s_count--; return 0; }
       s_phase = 0; s_count = e->hold;
     }
+    if (e->kind==S_REMOTE) {
+      tv_flags=1;
+      touch_tv_mode(tv_flags);
+      if (++s_step<s_nsteps) { s_phase=1; s_count=s_steps[s_step].wait; }
+      if (!e->value) continue;
+      if (e->value==3) return s_script_menu_px ? B_B : touch_back();
+      return s_script_menu_px ? B_A : touch_tv_select(e->value==2);
+    }
     if (e->kind == S_DUMP || e->kind == S_QUIT || e->kind == S_UNTIL || e->kind == S_NOP || e->kind == S_MOUSE || e->kind == S_BAG || e->kind == S_SAVE || e->kind == S_LOAD || e->kind == S_PAUSE || e->kind == S_SUITOR) {
       if (e->kind == S_UNTIL) {
         uint16_t v = g_ram[e->addr];
@@ -350,8 +396,8 @@ static uint16_t script_tick(void)
       if (e->kind == S_LOAD) s_load_slot = (int)e->value;   /* loaded at the frame's end, as the menu's Load */
       if (e->kind == S_PAUSE) s_script_pause = true;
       if (e->kind == S_SUITOR) {
-        if (e->addr == 102) fprintf(stderr, "script f=%llu suitors love %u %u %u %u %u events %02X wed %02X goddess %02X hearts %u day %u\n", (unsigned long long)s_frame,
-                                    g_hm_suitor[0] & 0x3FF, g_hm_suitor[1] & 0x3FF, g_hm_suitor[2] & 0x3FF, g_hm_suitor[3] & 0x3FF, g_hm_suitor[4] & 0x3FF, g_hm_suitor_events, g_hm_suitor_wed, g_hm_goddess_flags, g_hm_goddess_hearts, g_hm_goddess_day);
+        if (e->addr == 102) fprintf(stderr, "script f=%llu suitors love %u %u %u %u %u events %02X wed %02X goddess %02X hearts %u day %u milo %u\n", (unsigned long long)s_frame,
+                                    g_hm_suitor[0] & 0x3FF, g_hm_suitor[1] & 0x3FF, g_hm_suitor[2] & 0x3FF, g_hm_suitor[3] & 0x3FF, g_hm_suitor[4] & 0x3FF, g_hm_suitor_events, g_hm_suitor_wed, g_hm_goddess_flags, g_hm_goddess_hearts, g_hm_goddess_day, g_hm_suitor[HM_MILO]&0x3ff);
         else if (e->addr == 100) g_hm_suitor_events = (uint8_t)e->value;
         else if (e->addr == 101) g_hm_suitor_wed = (uint8_t)e->value;
         else if (e->addr == 104) { g_hm_goddess_flags = (uint8_t)e->value; g_hm_goddess_hearts = 1000; }   /* the Goddess: her flags, her ten hearts */
@@ -363,7 +409,8 @@ static uint16_t script_tick(void)
         else fprintf(stderr, "script f=%llu suitor %u = %u\n", (unsigned long long)s_frame, (unsigned)e->addr, (unsigned)e->value);
       }
       if (e->kind == S_MOUSE) {
-        if (e->width < 0) mods_mouse((int)e->addr, e->value, 1, false);
+        if (e->width==3) mods_walk_to((int)e->addr,e->value);
+        else if (e->width < 0) mods_mouse((int)e->addr, e->value, 1, false);
         else if (e->width != 1 || !s_mods || !title_pointer((int)e->addr, e->value))
           mods_mouse((int)e->addr, e->value, e->width, e->width != 0);
       }
@@ -456,34 +503,139 @@ void host_toast(const char *text)
   s_toast_until = SDL_GetTicks() + 2500;
   fprintf(stderr, "%s\n", text);
 }
+void host_request_inventory(void) { s_want_pause = true; }
 static bool toast_on(void) { return s_toast[0] && SDL_GetTicks() < s_toast_until; }
-static void draw_toast(uint32_t *px, int w)
+static SDL_FRect picture_viewport(int w, int ow, int oh);
+static void draw_toast(uint32_t *px, int w, bool playing)
 {
   ui_target(px, w, H);
-  int tw = ui_text_w(UI_BODY, s_toast) + 24;
-  if (tw > w - 8) tw = w - 8;
-  int x = (w - tw) / 2;
-  ui_frame(x, 4, tw, 24, C_PAPER);
-  ui_text(UI_BODY, x + 12, 20, s_toast, C_INK);
+  bool controls = playing && touch_visible();
+  int text_w = ui_text_w(UI_BODY, s_toast);
+  int max_width = controls ? SDL_min(w - 8, SDL_max(156, w * 3 / 5)) : w - 8;
+  int tw = SDL_min(text_w + 24, max_width);
+  int lines = SDL_max(1, ui_text_wrap_lines(UI_BODY, tw - 24, 7, s_toast));
+  int height = 24 + (lines - 1) * 13;
+  SDL_Point pos = {(w - tw) / 2, H - height - (playing ? 5 : 16)};
+  if (controls) {
+    int ow = w, oh = H;
+    SDL_GetCurrentRenderOutputSize(s_renderer, &ow, &oh);
+    pos = touch_notice_position(ow, oh, picture_viewport(w, ow, oh), w, tw, height);
+  }
+  ui_frame(pos.x, pos.y, tw, height, C_PAPER);
+  ui_text_wrap(UI_BODY, pos.x + 12, pos.y + 16, tw - 24, 13, 7, s_toast, C_INK);
 }
 
 /* ── The gamepads ─────────────────────────────────────────────────────── */
+static bool is_tv_remote(SDL_JoystickID id)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  return tv_flags && android_tv_remote_named(SDL_GetJoystickNameForID(id));
+#else
+  (void)id;
+  return false;
+#endif
+}
+static SDL_GamepadType pad_type(SDL_JoystickID id);
+static int pad_priority(SDL_GamepadType type)
+{
+  switch (type) {
+    case SDL_GAMEPAD_TYPE_PS5: return 5;
+    case SDL_GAMEPAD_TYPE_XBOXONE: case SDL_GAMEPAD_TYPE_PS4: return 4;
+    case SDL_GAMEPAD_TYPE_XBOX360: case SDL_GAMEPAD_TYPE_PS3: return 3;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: return 2;
+    default: return type==SDL_GAMEPAD_TYPE_STANDARD || type==SDL_GAMEPAD_TYPE_UNKNOWN ? 0 : 1;
+  }
+}
+static SDL_JoystickID *connected_gamepads(int *count)
+{
+  SDL_JoystickID *ids=SDL_GetGamepads(count);
+  if (!ids) return NULL;
+  int kept=0;
+  for (int i=0;i<*count;i++) {
+    SDL_JoystickID id=ids[i];
+    if (is_tv_remote(id)) continue;
+    int pos=kept++,rank=pad_priority(pad_type(id));
+    while (pos && pad_priority(pad_type(ids[pos-1]))<rank) {
+      ids[pos]=ids[pos-1];
+      pos--;
+    }
+    ids[pos]=id;
+  }
+  ids[kept]=0;
+  *count=kept;
+  return ids;
+}
+
 int host_gamepad_count(void)
 {
   int n = 0;
-  SDL_JoystickID *ids = SDL_GetGamepads(&n);
+  SDL_JoystickID *ids = connected_gamepads(&n);
   SDL_free(ids);
   return n;
 }
+static SDL_GamepadType pad_type(SDL_JoystickID id)
+{
+  SDL_GamepadType type=SDL_GetRealGamepadTypeForID(id);
+  if (type==SDL_GAMEPAD_TYPE_UNKNOWN || type==SDL_GAMEPAD_TYPE_STANDARD)
+    type=SDL_GetGamepadTypeForID(id);
+  const char *name=SDL_GetGamepadNameForID(id);
+  if (!name) name="";
+  unsigned vendor=SDL_GetGamepadVendorForID(id),product=SDL_GetGamepadProductForID(id);
+  if ((vendor==0x054c && (product==0x0ce6 || product==0x0df2)) ||
+      SDL_strcasestr(name,"DualSense") || SDL_strcasestr(name,"PS5")) return SDL_GAMEPAD_TYPE_PS5;
+  if ((vendor==0x054c && (product==0x05c4 || product==0x09cc || product==0x0ba0)) ||
+      SDL_strcasestr(name,"DualShock 4") || SDL_strcasestr(name,"PS4")) return SDL_GAMEPAD_TYPE_PS4;
+  if ((vendor==0x054c && product==0x0268) || SDL_strcasestr(name,"PLAYSTATION(R)3") ||
+      SDL_strcasestr(name,"DualShock 3") || SDL_strcasestr(name,"PS3")) return SDL_GAMEPAD_TYPE_PS3;
+  if (type==SDL_GAMEPAD_TYPE_XBOX360 || SDL_strcasestr(name,"Xbox 360")) return SDL_GAMEPAD_TYPE_XBOX360;
+  if (SDL_strcasestr(name,"Xbox")) return SDL_GAMEPAD_TYPE_XBOXONE;
+  return type;
+}
+
+static const char *pad_model(SDL_GamepadType type)
+{
+  switch (type) {
+    case SDL_GAMEPAD_TYPE_PS3: return "PS3";
+    case SDL_GAMEPAD_TYPE_PS4: return "PS4";
+    case SDL_GAMEPAD_TYPE_PS5: return "PS5";
+    case SDL_GAMEPAD_TYPE_XBOX360: return "Xbox 360";
+    case SDL_GAMEPAD_TYPE_XBOXONE: return "Xbox";
+    default: return NULL;
+  }
+}
+
+bool host_pad_active(void) { return s_gamepad && SDL_GamepadConnected(s_gamepad); }
+
+static int pad_style(void)
+{
+  if (!host_pad_active()) return 0;
+  if (g_cfg.pad_icons) return g_cfg.pad_icons;
+  SDL_GamepadType t=pad_type(SDL_GetGamepadID(s_gamepad));
+  if (t==SDL_GAMEPAD_TYPE_PS3 || t==SDL_GAMEPAD_TYPE_PS4 || t==SDL_GAMEPAD_TYPE_PS5) return 1;
+  if (t==SDL_GAMEPAD_TYPE_XBOX360 || t==SDL_GAMEPAD_TYPE_XBOXONE) return 2;
+  SDL_GamepadButtonLabel south=SDL_GetGamepadButtonLabel(s_gamepad,SDL_GAMEPAD_BUTTON_SOUTH);
+  return south==SDL_GAMEPAD_BUTTON_LABEL_CROSS ? 1 : south==SDL_GAMEPAD_BUTTON_LABEL_A ? 2 : 0;
+}
+
 const char *host_gamepad_name(int i)
 {
   static char names[8][96];
   int n = 0;
-  SDL_JoystickID *ids = SDL_GetGamepads(&n);
+  SDL_JoystickID *ids = connected_gamepads(&n);
   const char *r = "?";
   if (ids && i >= 0 && i < n && i < 8) {
     const char *nm = SDL_GetGamepadNameForID(ids[i]);
-    snprintf(names[i], sizeof names[i], "%s", nm ? nm : "?");
+    const char *model=pad_model(pad_type(ids[i]));
+    if (model) {
+      SDL_Gamepad *pad=SDL_GetGamepadFromID(ids[i]);
+      SDL_JoystickConnectionState state=pad ? SDL_GetGamepadConnectionState(pad) : SDL_JOYSTICK_CONNECTION_UNKNOWN;
+      snprintf(names[i],sizeof names[i],"%s%s",model,state==SDL_JOYSTICK_CONNECTION_WIRED ? " (USB)" :
+               state==SDL_JOYSTICK_CONNECTION_WIRELESS ? " (Wireless)" : "");
+    } else snprintf(names[i], sizeof names[i], "%s", nm ? nm : "?");
+    if (n>1) {
+      size_t len=SDL_strlen(names[i]);
+      snprintf(names[i]+len,sizeof names[i]-len," #%d",i+1);
+    }
     r = names[i];
   }
   SDL_free(ids);
@@ -493,21 +645,67 @@ int host_gamepad_current(void)
 {
   if (!s_gamepad) return -1;
   int n = 0, cur = -1;
-  SDL_JoystickID *ids = SDL_GetGamepads(&n);
+  SDL_JoystickID *ids = connected_gamepads(&n);
   for (int i = 0; ids && i < n; i++) if (ids[i] == SDL_GetGamepadID(s_gamepad)) cur = i;
   SDL_free(ids);
   return cur;
 }
+/* Some Android TV builds report the old Sony button layout even on
+ * DualSense Edge. Match SDL's legacy Android capability signature, never
+ * the name alone: the same pad can use the standard layout over USB. */
+#ifdef SDL_PLATFORM_ANDROID
+static bool sony_legacy_layout(SDL_GamepadType type,SDL_GUID guid,int buttons)
+{
+  return type==SDL_GAMEPAD_TYPE_PS5 && buttons>=19 &&
+         guid.data[12]==0xff && guid.data[13]==0xfe &&
+         guid.data[14]==0x3f && guid.data[15]==0x80;
+}
+#endif
+
+static bool use_gamepad(SDL_JoystickID id)
+{
+  if (host_pad_active() && SDL_GetGamepadID(s_gamepad)==id) return true;
+  SDL_Gamepad *pad=SDL_OpenGamepad(id);
+  if (!pad) return false;
+  SDL_GamepadType type=pad_type(id);
+#ifdef SDL_PLATFORM_ANDROID
+  if (sony_legacy_layout(type,SDL_GetJoystickGUIDForID(id),
+                         SDL_GetNumJoystickButtons(SDL_GetGamepadJoystick(pad)))) {
+    SDL_SetGamepadMapping(id,"*,DualSense,a:b0,b:b1,x:b2,y:b17,back:b15,start:b16,guide:b5,"
+        "leftshoulder:b3,rightshoulder:b18,leftstick:b4,rightstick:b6,"
+        "dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,"
+        "leftx:a0,lefty:a1,rightx:a4,righty:a5,lefttrigger:a2,righttrigger:a3,");
+  }
+#endif
+  if (s_gamepad) SDL_CloseGamepad(s_gamepad);
+  s_gamepad=pad;
+  s_south_accept=pad_priority(type)>=3;
+  return true;
+}
+
+static void best_gamepad(void)
+{
+  int n=0;
+  SDL_JoystickID *ids=connected_gamepads(&n);
+  for (int i=0;ids && i<n;i++) if (use_gamepad(ids[i])) break;
+  SDL_free(ids);
+}
 void host_gamepad_select(int i)
 {
   int n = 0;
-  SDL_JoystickID *ids = SDL_GetGamepads(&n);
-  if (ids && i >= 0 && i < n) {
-    if (s_gamepad) SDL_CloseGamepad(s_gamepad);
-    s_gamepad = SDL_OpenGamepad(ids[i]);
-  }
+  SDL_JoystickID *ids = connected_gamepads(&n);
+  if (ids && i>=0 && i<n && use_gamepad(ids[i])) s_pad_pinned=true;
   SDL_free(ids);
 }
+
+/* Keep the stored SNES defaults portable. Opening a pad or switching
+ * icon styles must not rewrite a user's bindings. */
+SDL_GamepadButton host_pad_binding(int i)
+{
+  if (s_south_accept && !g_cfg.pad_custom && i<2) i^=1;
+  return g_cfg.pad[i];
+}
+
 bool host_show_button_hints(void)
 {
 #ifdef SDL_PLATFORM_ANDROID
@@ -517,9 +715,36 @@ bool host_show_button_hints(void)
 #endif
 }
 
+bool host_touch_navigation(void)
+{
+  if (tv_flags==1 || (tv_flags && host_pad_active())) return false;
+  return hud_input == INPUT_TOUCH || ((MOBILE_MENU || s_touch_menu_device) && !host_pad_active());
+}
+
 bool host_gamepad_down(SDL_GamepadButton b) { return s_gamepad && SDL_GetGamepadButton(s_gamepad, b); }
 const char *host_gamepad_label(SDL_GamepadButton b)
 {
+  int style=pad_style();
+  if (b<0) return "-";
+  if (b<=SDL_GAMEPAD_BUTTON_NORTH) {
+    static const char *const xbox[]={"A","B","X","Y"}, *const snes[]={"B","A","Y","X"};
+    if (style==1) {
+      const char *ps[]={T("Cross"),T("Circle"),T("Square"),T("Triangle")};
+      return ps[b];
+    }
+    if (style==2) return xbox[b];
+    if (style==3) return snes[b];
+  }
+  if (b==SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) return style==1 ? "L1" : style==2 ? "LB" : "L";
+  if (b==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) return style==1 ? "R1" : style==2 ? "RB" : "R";
+  if (style==1 && b==SDL_GAMEPAD_BUTTON_START)
+    return pad_type(SDL_GetGamepadID(s_gamepad))==SDL_GAMEPAD_TYPE_PS3 ? "Start" : "Options";
+  if (style==1 && b==SDL_GAMEPAD_BUTTON_BACK) {
+    SDL_GamepadType type=pad_type(SDL_GetGamepadID(s_gamepad));
+    return type==SDL_GAMEPAD_TYPE_PS3 ? "Select" : type==SDL_GAMEPAD_TYPE_PS5 ? "Create" : "Share";
+  }
+  if (style==2 && b==SDL_GAMEPAD_BUTTON_START) return "Menu";
+  if (style==2 && b==SDL_GAMEPAD_BUTTON_BACK) return "View";
   if (b <= SDL_GAMEPAD_BUTTON_NORTH && s_gamepad) {
     switch (SDL_GetGamepadButtonLabel(s_gamepad, b)) {
     case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
@@ -543,8 +768,6 @@ const char *host_gamepad_label(SDL_GamepadButton b)
   case SDL_GAMEPAD_BUTTON_START: return "Start";
   case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "L3";
   case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "R3";
-  case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "LB / L1";
-  case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "RB / R1";
   case SDL_GAMEPAD_BUTTON_DPAD_UP: return T("D-pad up");
   case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return T("D-pad down");
   case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return T("D-pad left");
@@ -558,23 +781,76 @@ const char *host_gamepad_label(SDL_GamepadButton b)
   default: return "?";
   }
 }
+const char *host_pad_button(uint16_t mask)
+{
+  /* Private glyphs in ui.c, ordered by SDL physical position. */
+  static const char *const icons[]={"\uE000","\uE001","\uE002","\uE003","\uE004","\uE005","\uE006","\uE007"};
+  for (int i=0;i<NBUTTONS;i++) if (kButtons[i].mask==mask) {
+    SDL_GamepadButton b=host_pad_binding(i);
+    int style=pad_style();
+    if ((style==1 || style==2) && (unsigned)b<=SDL_GAMEPAD_BUTTON_NORTH)
+      return icons[(style-1)*4+b];
+    return host_gamepad_label(b);
+  }
+  return "-";
+}
+
+const char *host_pad_tabs(void)
+{
+  static char line[100];
+  if (tv_flags && !host_pad_active()) return T("CH- / CH+  tabs");
+  if (!host_pad_active()) return T("L / R  tabs");
+  snprintf(line,sizeof line,"%s / %s",host_pad_button(B_L),host_pad_button(B_R));
+  return line;
+}
+
 static bool pad_bound(SDL_GamepadButton b)
 {
   for (int i = 0; i < NBUTTONS; i++) if (g_cfg.pad[i] == b) return true;
   return false;
 }
 
+bool host_key_bound(SDL_Scancode key)
+{
+  for (int i = 0; i < NBUTTONS; i++) if (g_cfg.keys[i] == key) return true;
+  return false;
+}
+
 /* ── The pads ─────────────────────────────────────────────────────────── */
+static uint16_t remote_direction(SDL_Keycode key)
+{
+  if (!tv_flags) return 0;
+  switch (key) {
+  case SDLK_PAGEUP: return B_L;
+  case SDLK_PAGEDOWN: return B_R;
+  case SDLK_UP: return B_UP;
+  case SDLK_DOWN: return B_DOWN;
+  case SDLK_LEFT: return B_LEFT;
+  case SDLK_RIGHT: return B_RIGHT;
+  default: return 0;
+  }
+}
+
 static uint16_t read_pad(void)
 {
   const bool *k = SDL_GetKeyboardState(NULL);
   uint16_t m = 0;
   for (int i = 0; i < NBUTTONS; i++)
-    if (g_cfg.keys[i] != SDL_SCANCODE_UNKNOWN && k[g_cfg.keys[i]]) m |= kButtons[i].mask;
+    if (g_cfg.keys[i] != SDL_SCANCODE_UNKNOWN && k[g_cfg.keys[i]] &&
+        !(tv_flags && g_cfg.keys[i]==SDL_SCANCODE_RETURN)) m |= kButtons[i].mask;
+  if (tv_flags) {
+    if (k[SDL_SCANCODE_LEFT]) m|=B_LEFT;
+    if (k[SDL_SCANCODE_RIGHT]) m|=B_RIGHT;
+    if (k[SDL_SCANCODE_UP]) m|=B_UP;
+    if (k[SDL_SCANCODE_DOWN]) m|=B_DOWN;
+    if (remote_run && !s_in_menu && (m&(B_UP|B_DOWN|B_LEFT|B_RIGHT))) m|=B_B;
+  }
   bool fast = k[SDL_SCANCODE_TAB];
   if (s_gamepad) {
-    for (int i = 0; i < NBUTTONS; i++)
-      if (g_cfg.pad[i] != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(s_gamepad, g_cfg.pad[i])) m |= kButtons[i].mask;
+    for (int i = 0; i < NBUTTONS; i++) {
+      SDL_GamepadButton b=host_pad_binding(i);
+      if (b!=SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(s_gamepad,b)) m|=kButtons[i].mask;
+    }
     int16_t lx = SDL_GetGamepadAxis(s_gamepad, SDL_GAMEPAD_AXIS_LEFTX);
     int16_t ly = SDL_GetGamepadAxis(s_gamepad, SDL_GAMEPAD_AXIS_LEFTY);
     if (lx < -16000) m |= B_LEFT;
@@ -600,10 +876,17 @@ static uint16_t read_pad(void)
 static void gamepad_event(const SDL_Event *ev)
 {
   if (ev->type == SDL_EVENT_GAMEPAD_ADDED) {
-    if (!s_gamepad) {
-      s_gamepad = SDL_OpenGamepad(ev->gdevice.which);
-      if (s_gamepad) {
-        char t[160]; snprintf(t, sizeof t, "%s %s", T("Gamepad connected:"), SDL_GetGamepadName(s_gamepad));
+    SDL_JoystickID id=ev->gdevice.which;
+    if (!is_tv_remote(id) && (!host_pad_active() || (!s_pad_pinned &&
+        pad_priority(pad_type(id))>pad_priority(pad_type(SDL_GetGamepadID(s_gamepad)))))) {
+      if (use_gamepad(id)) {
+        if (tv_flags) {
+          touch_release_all();
+          hud_input=INPUT_PAD;
+          tv_controller_notice();
+          return;
+        }
+        char t[160]; snprintf(t, sizeof t, "%s %s", T("Gamepad connected:"), host_gamepad_name(host_gamepad_current()));
         host_toast(t);
       }
     }
@@ -611,10 +894,10 @@ static void gamepad_event(const SDL_Event *ev)
     if (s_gamepad && SDL_GetGamepadID(s_gamepad) == ev->gdevice.which) {
       SDL_CloseGamepad(s_gamepad); s_gamepad = NULL;
       host_toast(T("Gamepad disconnected."));
-      int n = 0;
-      SDL_JoystickID *ids = SDL_GetGamepads(&n);
-      if (ids && n) s_gamepad = SDL_OpenGamepad(ids[0]);
-      SDL_free(ids);
+      s_pad_pinned=s_south_accept=false;
+      best_gamepad();
+      if (tv_flags) hud_input=s_gamepad ? INPUT_PAD : tv_flags==1 ? INPUT_KEYS : INPUT_TOUCH;
+      tv_controller_notice();
     }
   }
 }
@@ -633,7 +916,7 @@ static uint16_t s_hud_pad;
 
 static bool hud_shortcut(int x, int y,int width)
 {
-  if (!gameplay_hud(NULL,width)) return false;
+  if (!host_gameplay_icons() || !gameplay_hud(NULL,width)) return false;
   if (touch_visible() && g_cfg.context_buttons) {
     int id=gameplay_badge_pick(x,y,width,false);
     if (id==HUD_PORTRAIT && g_cfg.pause_menu) s_want_pause=true;
@@ -691,18 +974,37 @@ static void poll_events(void)
   while (SDL_PollEvent(&ev)) {
     switch (ev.type) {
     case SDL_EVENT_QUIT: s_quit = true; break;
+    case SDL_EVENT_KEY_UP:
+      if (tv_flags && ev.key.key==SDLK_RETURN && remote_ok) {
+        s_hud_pad|=touch_tv_select(SDL_GetTicks()-remote_ok>=500);
+        remote_ok=0;
+      }
+      break;
     case SDL_EVENT_KEY_DOWN: {
       hud_input=INPUT_KEYS;
       SDL_Keycode k = ev.key.key;
       if (ev.key.repeat) break;
+      s_hud_pad|=remote_direction(k);
+      if (tv_flags && k==SDLK_RETURN) {
+        if (!host_pad_active()) remote_ok=SDL_GetTicks();
+        break;
+      }
+      if (tv_flags && (k==SDLK_AC_BACK || k==SDLK_ESCAPE)) {
+        if (remote_ok) { remote_ok=0; break; }
+        if (g_ram[HM_INPUT_STATE]==5 || g_ram[HM_INPUT_STATE]==2 || g_ram[HM_INPUT_STATE]==3) {
+          s_hud_pad|=touch_back();
+          break;
+        }
+      }
       if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) {
         if (!mods_title_back()) s_want_launcher = true;
       }   /* Android: the back button */
       else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) toggle_fullscreen();
-      else if (k == SDLK_M) {
-        bool bound = false;
-        for (int i = 0; i < NBUTTONS; i++) if (g_cfg.keys[i] == SDL_SCANCODE_M) bound = true;
-        if (!bound) s_want_pause = true;
+      else if (k == SDLK_M || k == SDLK_P) {
+        if (pause_can_open() && !host_key_bound(ev.key.scancode)) {
+          if (k == SDLK_M) s_want_pause = true;
+          else s_want_launcher = true;
+        }
       } else if (k >= SDLK_F1 && k <= SDLK_F10) {
         int slot = (int)(k - SDLK_F1) + 1;
         if (ev.key.mod & SDL_KMOD_SHIFT) s_save_slot = slot; else s_load_slot = slot;
@@ -717,7 +1019,7 @@ static void poll_events(void)
         hud_input=INPUT_PAD;
         SDL_GamepadButton b = (SDL_GamepadButton)ev.gbutton.button;
         if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_GUIDE) && !pad_bound(b)) s_want_launcher = true;
-        if (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !pad_bound(b)) s_want_pause = true;
+        if (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !pad_bound(b) && pause_can_open()) s_want_launcher = true;
       }
       break;
     case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED: gamepad_event(&ev); break;
@@ -754,6 +1056,15 @@ static void poll_events(void)
       touch_event(&ev, ww, wh, ow, oh, s_dst);
       break;
     }
+#ifdef SDL_PLATFORM_ANDROID
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+    case SDL_EVENT_RENDER_TARGETS_RESET:
+      s_smooth_valid = s_overlay_valid = false;
+      touch_invalidate_texture();
+      s_next_tick = 0;
+      break;
+#endif
     case SDL_EVENT_WILL_ENTER_BACKGROUND: case SDL_EVENT_TERMINATING: case SDL_EVENT_LOW_MEMORY:
       sram_save();                                                 /* a phone may close us any time now */
       break;
@@ -772,7 +1083,7 @@ static void poll_events(void)
  * window) makes some rows and columns of pixels wider than others, and
  * fine patterns (the town's bricks and roofs) shimmer as they scroll; this
  * keeps them steady and sharp. Exact pixels: whole multiples only. */
-static bool s_in_menu;                    /* a menu is up: no controls over it */
+
 /* tests without a screen: HM_SHOT_AT=frame[,frame...] and HM_SHOT_DIR=dir
  * keep the whole window's picture (shot<frame>.ppm); HM_SECOND_SHOT likewise
  * the second screen's menu (second<frame>.ppm) */
@@ -858,7 +1169,7 @@ static int s_mask_w, s_mask_h, s_mask_kind;
 static void draw_filter(SDL_FRect dst)
 {
   int kind = g_cfg.filter;
-  if (kind <= 0 || kind > 2 || dst.h < H) return;
+  if (s_in_menu || kind <= 0 || kind > 2 || dst.h < H) return;
   int mw = (int)(dst.w + 0.5f), mh = (int)(dst.h + 0.5f);
   if (!s_mask || mw != s_mask_w || mh != s_mask_h || kind != s_mask_kind) {
     if (s_mask) SDL_DestroyTexture(s_mask);
@@ -900,14 +1211,139 @@ static void draw_filter(SDL_FRect dst)
   SDL_RenderTexture(s_renderer, s_mask, NULL, &at);
 }
 static SDL_Texture *s_smooth; static int s_smooth_w;
-static void set_border_color(void)
+
+static SDL_FRect picture_viewport(int w, int ow, int oh)
 {
-  static const SDL_Color colors[]={{0,0,0,255},{194,157,105,255},{39,65,48,255}};
-  SDL_Color c=colors[g_cfg.border_background];
-  SDL_SetRenderDrawColor(s_renderer,c.r,c.g,c.b,c.a);
+  float scale = SDL_min((float)ow / w, (float)oh / H);
+  if (g_cfg.exact_pixels && !g_cfg.smooth && scale >= 1)
+    scale = (float)SDL_clamp((int)scale, 1, 8);
+  return (SDL_FRect){(float)(int)((ow - w * scale) / 2),
+                    (float)(int)((oh - H * scale) / 2), w * scale, H * scale};
 }
 
-static bool present_smooth(const void *pixels, int w, SDL_FRect dst, int ow, int oh)
+/* Draw the frozen game directly into the photo frame. Scaling the small
+ * menu thumbnail first would discard detail before the window is enlarged. */
+static int s_bg_w;
+static bool s_show_pause_photo;
+static SDL_Rect s_photo_crop;
+static SDL_Texture *s_pause_photo;
+static void render_pause_photo(SDL_FRect dst, int menu_w)
+{
+  SDL_Rect src, box;
+  if (!s_show_pause_photo || toast_on() || !launcher_pause_photo(&src, &box)) return;
+  if (src.x < 0 || src.y < 0 || src.w <= 0 || src.h <= 0 ||
+      src.x + src.w > s_bg_w || src.y + src.h > H) return;
+  int scale = g_cfg.smooth ? 4 : 1;
+  int width = src.w * scale, height = src.h * scale;
+  if (s_pause_photo && (s_pause_photo->w != width || !SDL_RectsEqual(&src,&s_photo_crop))) {
+    SDL_DestroyTexture(s_pause_photo);
+    s_pause_photo = NULL;
+  }
+  if (!s_pause_photo) {
+    size_t n = (size_t)src.w * src.h;
+    uint32_t *pixels = malloc(n * sizeof *pixels * (scale == 4 ? 21 : 1));
+    if (!pixels) return;
+    for (int y=0; y<src.h; y++)
+      memcpy(pixels+y*src.w, s_bg+(src.y+y)*s_bg_w+src.x, src.w*sizeof *pixels);
+    uint32_t *image = pixels;
+    if (scale == 4) {
+      ui_scale2x(pixels,src.w,src.h,pixels+n);
+      image = pixels+5*n;
+      ui_scale2x(pixels+n,src.w*2,src.h*2,image);
+    }
+    s_pause_photo = SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_XRGB8888,SDL_TEXTUREACCESS_STATIC,width,height);
+    if (s_pause_photo && !SDL_UpdateTexture(s_pause_photo,NULL,image,width*4)) {
+      SDL_DestroyTexture(s_pause_photo);
+      s_pause_photo = NULL;
+    }
+    free(pixels);
+    if (!s_pause_photo) return;
+    s_photo_crop = src;
+    SDL_SetTextureScaleMode(s_pause_photo,g_cfg.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureColorMod(s_pause_photo,218,221,225);
+  }
+  float sx = dst.w/menu_w, sy = dst.h/H;
+  SDL_FRect target = {dst.x+box.x*sx,dst.y+box.y*sy,box.w*sx,box.h*sy};
+  SDL_RenderTexture(s_renderer,s_pause_photo,NULL,&target);
+}
+
+/* Zoom the finished world texture once. Stretching the original 224 rows
+ * to an intermediate canvas first duplicates different rows and columns
+ * with every step at 125% and 150%, even on a steady camera pan. */
+typedef struct {
+  SDL_Rect view;
+  SDL_Texture *overlay;
+} ZoomView;
+
+static void render_world(SDL_Texture *world, SDL_FRect dst, const ZoomView *zoom)
+{
+  if (!zoom) {
+    SDL_RenderTexture(s_renderer,world,NULL,&dst);
+    return;
+  }
+  int k=world->h/H;
+  SDL_Rect v=zoom->view;
+  SDL_FRect src={v.x*k,v.y*k,v.w*k,v.h*k};
+  SDL_RenderTexture(s_renderer,world,&src,&dst);
+  if (zoom->overlay) SDL_RenderTexture(s_renderer,zoom->overlay,NULL,&dst);
+}
+
+/* Dialogue, labels and notices stay at screen scale. No extra upload
+ * during ordinary scrolling when the overlay is empty. */
+static bool prepare_overlay(ZoomView *zoom, int w, bool hud)
+{
+  static SDL_Texture *texture;
+  static uint32_t scaled[W_MAX*H*4];
+  uint32_t *px=s_dialogue;
+  if (hud || toast_on() || g_cfg.filter==3) {
+    memcpy(s_ui,s_dialogue,(size_t)w*H*sizeof *s_ui);
+    if (hud) mods_hud(s_ui,w);
+    if (toast_on()) draw_toast(s_ui,w,true);
+    px=s_ui;
+  }
+  int i=0;
+  while (i<w*H && !px[i]) i++;
+  if (i==w*H) return true;
+  if (g_cfg.filter==3)
+    for (;i<w*H;i++) if (px[i]) px[i]=ui_green_pixel(px[i],i%w,i/w);
+  int k=g_cfg.smooth ? 2 : 1;
+  if (texture && (texture->w!=w*k || texture->h!=H*k)) {
+    SDL_DestroyTexture(texture);
+    texture=NULL;
+  }
+  if (!texture) {
+#ifdef SDL_PLATFORM_ANDROID
+    s_overlay_valid=false;
+#endif
+    texture=SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w*k,H*k);
+    if (!texture) return false;
+    SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(texture,g_cfg.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+  }
+#ifdef SDL_PLATFORM_ANDROID
+  /* The clock and tool icons usually stay unchanged for many zoomed frames. */
+  static uint32_t previous[W_MAX * H];
+  size_t bytes=(size_t)w*H*sizeof *px;
+  if (s_overlay_valid && !memcmp(px,previous,bytes)) {
+    zoom->overlay=texture;
+    return true;
+  }
+  s_overlay_valid=false;
+  memcpy(previous,px,bytes);
+#endif
+  if (k==2) {
+    ui_scale2x_menu(px,w,H,scaled);
+    px=scaled;
+  }
+  if (!SDL_UpdateTexture(texture,NULL,px,w*k*4)) return false;
+#ifdef SDL_PLATFORM_ANDROID
+  s_overlay_valid=true;
+#endif
+  zoom->overlay=texture;
+  return true;
+}
+
+static bool present_smooth(const void *pixels, int w, SDL_FRect dst, int ow, int oh, bool full_menu, const ZoomView *zoom)
 {
   static uint32_t *b2, *b4; static int bw;
   if (w != bw) {
@@ -922,28 +1358,53 @@ static bool present_smooth(const void *pixels, int w, SDL_FRect dst, int ow, int
     if (!s_smooth) return false;
     SDL_SetTextureScaleMode(s_smooth, SDL_SCALEMODE_LINEAR);
     s_smooth_w = w;
+#ifdef SDL_PLATFORM_ANDROID
+    s_smooth_valid = false;
+#endif
   }
-  ui_scale2x(pixels, w, H, b2);
-  ui_scale2x(b2, w * 2, H * 2, b4);
+#ifdef SDL_PLATFORM_ANDROID
+  static uint32_t previous[W_MAX * H];
+  static bool previous_menu;
+  if (previous_menu!=s_in_menu) s_smooth_valid=false;
+  previous_menu=s_in_menu;
+  UiRegion area=ui_scale4x_changed(pixels,s_smooth_valid ? previous : NULL,w,H,b2,b4,s_in_menu);
+  if (area.w) {
+    SDL_Rect changed={area.x,area.y,area.w,area.h};
+    s_smooth_valid=SDL_UpdateTexture(s_smooth,&changed,b4,area.w*4);
+    if (!s_smooth_valid) return false;
+    int first=area.y/4*w;
+    memcpy(previous+first,(const uint32_t *)pixels+first,(size_t)(area.h/4)*w*sizeof *previous);
+  }
+#else
+  void (*scale)(const uint32_t *,int,int,uint32_t *) = s_in_menu ? ui_scale2x_menu : ui_scale2x;
+  scale(pixels, w, H, b2);
+  scale(b2, w * 2, H * 2, b4);
   SDL_UpdateTexture(s_smooth, NULL, b4, w * 4 * 4);
-  set_border_color();
-  SDL_RenderClear(s_renderer);
-  SDL_RenderTexture(s_renderer, s_smooth, NULL, &dst);
+#endif
+  border_draw(s_renderer,g_cfg.border_background,dst,ow,oh);
+  render_world(s_smooth,dst,zoom);
+  if (full_menu) render_pause_photo(dst,w);
   if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
-  draw_filter(dst);
+  if (!full_menu) draw_filter(dst);
   test_shot();
   SDL_RenderPresent(s_renderer);
   return true;
 }
-static void present(const void *pixels, int w)
+static void present_frame(const void *pixels, int w, const SDL_FRect *menu_view, const ZoomView *zoom)
 {
+  bool full_menu = menu_view != NULL;
+  static bool single_pass;
   if (w != s_tex_w) {
     if (s_texture) SDL_DestroyTexture(s_texture);
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, H);
     SDL_SetTextureScaleMode(s_texture, SDL_SCALEMODE_NEAREST);
+#if defined(SDL_PLATFORM_ANDROID) && SDL_VERSION_ATLEAST(3,4,0)
+    /* GLES can interpolate only across pixel edges in a single pass. */
+    single_pass = SDL_SetTextureScaleMode(s_texture, SDL_SCALEMODE_PIXELART);
+#endif
     s_tex_w = w;
   }
-  if (g_cfg.filter == 3) {                          /* green: the picture's brightness in 4 shades, dithered */
+  if (!s_in_menu && g_cfg.filter == 3) {            /* green: the picture's brightness in 4 shades, dithered */
     static uint32_t *gb; static size_t gb_n;
     size_t n = (size_t)w * H;
     if (n > gb_n) { free(gb); gb = malloc(n * 4); gb_n = gb ? n : 0; }
@@ -954,21 +1415,23 @@ static void present(const void *pixels, int w)
       pixels = gb;
     }
   }
-  SDL_UpdateTexture(s_texture, NULL, pixels, w * 4);
   int ow = w, oh = H;
   SDL_GetCurrentRenderOutputSize(s_renderer, &ow, &oh);
-  float scale = (float)ow / w < (float)oh / H ? (float)ow / w : (float)oh / H;
-  int k = (int)scale;
-  if (k < 1) k = 1;
-  if (k > 8) k = 8;
-  if (g_cfg.exact_pixels && !g_cfg.smooth && scale >= 1) scale = (float)k;
-  SDL_FRect dst = { (float)(int)((ow - w * scale) / 2), (float)(int)((oh - H * scale) / 2), w * scale, H * scale };
+  SDL_FRect dst = full_menu ? *menu_view : picture_viewport(w,ow,oh);
   s_dst = dst;
-  if (g_cfg.smooth && present_smooth(pixels, w, dst, ow, oh)) return;
-  set_border_color();
-  if (s_soft || (float)k == scale) {
-    SDL_RenderClear(s_renderer);
+  if (g_cfg.smooth && present_smooth(pixels, w, dst, ow, oh, full_menu,zoom)) return;
+  SDL_UpdateTexture(s_texture, NULL, pixels, w * 4);
+  border_draw(s_renderer,g_cfg.border_background,dst,ow,oh);
+  if (full_menu) {
     SDL_RenderTexture(s_renderer, s_texture, NULL, &dst);
+    render_pause_photo(dst,w);
+    test_shot();
+    SDL_RenderPresent(s_renderer);
+    return;
+  }
+  int k = SDL_clamp((int)(dst.h / H), 1, 8);
+  if (single_pass || s_soft || (!zoom && k * H == dst.h)) {
+    render_world(s_texture,dst,zoom);
     if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
     draw_filter(dst);
     test_shot();
@@ -984,17 +1447,16 @@ static void present(const void *pixels, int w)
   if (s_up && SDL_SetRenderTarget(s_renderer, s_up)) {
     SDL_RenderTexture(s_renderer, s_texture, NULL, NULL);
     SDL_SetRenderTarget(s_renderer, NULL);
-    SDL_RenderClear(s_renderer);
-    SDL_RenderTexture(s_renderer, s_up, NULL, &dst);
+    render_world(s_up,dst,zoom);
   } else {
-    SDL_RenderClear(s_renderer);
-    SDL_RenderTexture(s_renderer, s_texture, NULL, &dst);
+    render_world(s_texture,dst,zoom);
   }
   if (!s_in_menu) touch_draw(s_renderer, ow, oh, dst,s_mods && gameplay_hud(NULL,w));
   draw_filter(dst);
   test_shot();
   SDL_RenderPresent(s_renderer);
 }
+static void present(const void *pixels, int w) { present_frame(pixels, w, NULL, NULL); }
 static void copy_game_view(uint32_t *dst, SDL_Rect view)
 {
   if (view.w == s_fw) memcpy(dst,s_pixels,(size_t)s_fw*H*4);
@@ -1017,9 +1479,16 @@ static void present_game(void)
   bool pointer = s_mods && mods_mouse_hud(NULL,s_fw);
   if (view.w == s_fw && !s_dialogue_visible && !hud && !pointer && !toast_on()) { present(s_pixels,s_fw); return; }
   if (pointer) mods_mouse_hud((uint32_t *)(void *)s_pixels,s_fw);
+  if (view.w!=s_fw && s_dialogue_visible) {
+    ZoomView zoom={view,NULL};
+    if (prepare_overlay(&zoom,s_fw,hud)) {
+      present_frame(s_pixels,s_fw,NULL,&zoom);
+      return;
+    }
+  }
   copy_game_view(s_ui,view);
   if (hud) mods_hud(s_ui,s_fw);
-  if (toast_on()) draw_toast(s_ui,s_fw);
+  if (toast_on()) draw_toast(s_ui,s_fw,true);
   present(s_ui,s_fw);
 }
 
@@ -1102,6 +1571,39 @@ static void log_line(const char *fmt, const char *a, double b)
   fprintf(lg, fmt, (unsigned long long)s_frame, a, b);
   fclose(lg);
 }
+/* Keep a short rendering stall from resetting the clock on every
+ * fast-forward frame. Forget long pauses (e.g. app switching). */
+static void wait_for_tick(uint64_t now, uint64_t period)
+{
+  uint64_t tolerance = 4 * period;
+#ifdef SDL_PLATFORM_ANDROID
+  tolerance = 8 * s_period_ns;
+#endif
+  if (!s_next_tick || now > s_next_tick + tolerance) s_next_tick = now;
+  s_next_tick += period;
+  if (s_next_tick > now) SDL_DelayPrecise(s_next_tick - now);
+}
+
+static bool picture_due(uint64_t now)
+{
+#ifdef SDL_PLATFORM_ANDROID
+  /* The compositor can block even when vsync is disabled. Catch up by
+   * deferring only presentation, never input, the game, the PPU or audio.
+   * Count game frames as well as wall time so a slow swap can't cancel FF. */
+  static uint64_t last_frame;
+  unsigned speed = s_fast_on ? (unsigned)g_cfg.ff_speed : 1;
+  uint64_t gap = s_frame - last_frame;
+  if (s_next_tick && (s_fast_on || !s_vsync) && now - s_last_present < 3*s_period_ns) {
+    if (gap < speed) return false;
+    if (gap < 5*speed && now > s_next_tick + s_period_ns/speed) return false;
+  }
+  last_frame = s_frame;
+  return true;
+#else
+  return !s_fast_on || now - s_last_present >= 16000000;
+#endif
+}
+
 static void pace(bool count)
 {
   static int no_pace = -1;                         /* HM_NO_PACE=1: as fast as it goes (tests) */
@@ -1112,10 +1614,7 @@ static void pace(bool count)
   if (count) s_paced++;
   if (s_fast_on) {
     /* fast forward: the clock, ff_speed frames to a frame's time */
-    uint64_t period = s_period_ns / (uint64_t)g_cfg.ff_speed;
-    if (s_next_tick == 0 || now > s_next_tick + 4 * period) s_next_tick = now;
-    s_next_tick += period;
-    if (s_next_tick > now) SDL_DelayPrecise(s_next_tick - now);
+    wait_for_tick(now, s_period_ns / (uint64_t)g_cfg.ff_speed);
     s_last_wake = 0;
     return;
   }
@@ -1124,8 +1623,13 @@ static void pace(bool count)
      * If they fall behind (under 55 a second over two seconds: frames
      * missing the refresh and waiting a whole one), the clock takes over */
     if (s_check_n == 0) s_check_t = now;
-    if (++s_check_n == 121) {
-      double fps = 120e9 / (double)(now - s_check_t);
+    ++s_check_n;
+    bool check = s_check_n == 121;
+#ifdef SDL_PLATFORM_ANDROID
+    if (s_check_n == 31 && now - s_check_t > 750000000) check = true;
+#endif
+    if (check) {
+      double fps = (s_check_n-1)*1e9 / (double)(now - s_check_t);
       s_check_n = 0;
       if (fps < 55.0) {
         SDL_SetRenderVSync(s_renderer, 0);
@@ -1138,10 +1642,8 @@ static void pace(bool count)
     return;
   }
   /* an even pace from the clock, never nudged, so movement stays smooth */
-  if (s_next_tick == 0 || now > s_next_tick + 4 * s_period_ns) s_next_tick = now;
-  if (count && now > s_next_tick + s_period_ns / 2) s_late++;
-  s_next_tick += s_period_ns;
-  if (s_next_tick > now) SDL_DelayPrecise(s_next_tick - now);
+  if (count && s_next_tick && now > s_next_tick + s_period_ns / 2) s_late++;
+  wait_for_tick(now, s_period_ns);
   s_last_wake = SDL_GetTicksNS();
 }
 static void set_fast(bool on)
@@ -1221,7 +1723,7 @@ bool host_state_preview(int slot, uint32_t *pixels)
   StateHeader h;
   StatePreview preview;
   bool ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "HMNATST1", 8)
-         && h.size == native_state_size() && h.crc == s_rom_crc
+         && native_state_size_ok(h.size) && h.crc == s_rom_crc
          && fseek(f, (long)h.size, SEEK_CUR) == 0
          && fread(&preview, sizeof preview, 1, f) == 1 && !memcmp(preview.magic, "PIC1", 4);
   fclose(f);
@@ -1231,13 +1733,13 @@ bool host_state_preview(int slot, uint32_t *pixels)
 
 static void capture_state_preview(StatePreview *preview)
 {
-  SDL_Rect view = state_portrait_view(s_fw);
+  SDL_Rect view = state_portrait_view(s_pixels_w);
   for (int y = 0; y < STATE_PREVIEW_H; y++) {
     int sy = view.y + y * view.h / STATE_PREVIEW_H;
     for (int x = 0; x < STATE_PREVIEW_W; x++) {
       int sx = view.x + x * view.w / STATE_PREVIEW_W;
       uint32_t pixel;
-      memcpy(&pixel, s_pixels + 4*(sy*s_fw+sx), sizeof pixel);
+      memcpy(&pixel, s_pixels + 4*(sy*s_pixels_w+sx), sizeof pixel);
       preview->pixels[y*STATE_PREVIEW_W+x] = pixel | 0xff000000u;
     }
   }
@@ -1310,7 +1812,7 @@ static uint16_t s_test_press;
 static int s_test_mx = -1, s_test_my = -1, s_test_click;   /* HM_UI_TEST's pointer (@x,y ! ~) */
 /* Edit in the same coordinates as the menu canvas. Raw finger events keep
  * both pinch contacts, while real mouse events share the one-contact path. */
-static bool editor_event(const SDL_Event *e,UiInput *in)
+static bool editor_event(const SDL_Event *e,UiInput *in,int width)
 {
   static SDL_FingerID tap_id;
   static bool pending;
@@ -1346,7 +1848,7 @@ static bool editor_event(const SDL_Event *e,UiInput *in)
   if (s_dst.w<=0 || s_dst.h<=0) return true;
   float rx,ry;
   SDL_RenderCoordinatesFromWindow(s_renderer,x,y,&rx,&ry);
-  x=(rx-s_dst.x)*s_fw/s_dst.w; y=(ry-s_dst.y)*H/s_dst.h;
+  x=(rx-s_dst.x)*width/s_dst.w; y=(ry-s_dst.y)*H/s_dst.h;
   if (launcher_editor_pointer(id,phase,x,y)) return true;
   if (phase==SDL_EVENT_FINGER_DOWN && !pending) {
     pending=true; tap_id=id; tap_x=x; tap_y=y;
@@ -1359,7 +1861,7 @@ static bool editor_event(const SDL_Event *e,UiInput *in)
   return true;
 }
 
-static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool inventory)
+static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool inventory, int width, bool split)
 {
   memset(in, 0, sizeof *in);
   in->key = SDL_SCANCODE_UNKNOWN; in->pad_button = -1; in->mouse_x = in->mouse_y = -1;
@@ -1367,29 +1869,36 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool 
   bool tab_l = false, tab_r = false;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
+    if (split && ((ev.type >= SDL_EVENT_MOUSE_MOTION && ev.type <= SDL_EVENT_MOUSE_WHEEL) ||
+                  (ev.type >= SDL_EVENT_FINGER_DOWN && ev.type <= SDL_EVENT_FINGER_CANCELED))) continue;
     if (inventory && s_dst.w>0 && s_dst.h>0) {
       bool motion=ev.type==SDL_EVENT_MOUSE_MOTION;
       bool button=(ev.type==SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type==SDL_EVENT_MOUSE_BUTTON_UP) && ev.button.button==SDL_BUTTON_LEFT;
       if (motion || button) {
         float rx,ry;
         SDL_RenderCoordinatesFromWindow(s_renderer,motion ? ev.motion.x : ev.button.x,motion ? ev.motion.y : ev.button.y,&rx,&ry);
-        int x=(int)((rx-s_dst.x)*s_fw/s_dst.w), y=(int)((ry-s_dst.y)*H/s_dst.h);
-        if (pause_drag(s_fw,x,y,motion ? 1 : ev.type==SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : 2)) {
+        int x=(int)SDL_floorf((rx-s_dst.x)*width/s_dst.w), y=(int)SDL_floorf((ry-s_dst.y)*H/s_dst.h);
+        if (pause_drag(width,x,y,motion ? 1 : ev.type==SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : 2)) {
           s_menu_down=s_menu_drag=false;
           in->mouse_moved=false;
           continue;
         }
       }
-      if (ev.type==SDL_EVENT_WINDOW_FOCUS_LOST) { pause_drag(s_fw,0,0,3); s_menu_down=false; }
+      if (ev.type==SDL_EVENT_WINDOW_FOCUS_LOST) { pause_drag(width,0,0,3); s_menu_down=false; }
     }
-    if (editor_event(&ev,in)) {
+    if (editor_event(&ev,in,width)) {
       if (in->click) break;
       continue;
     }
     switch (ev.type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND: case SDL_EVENT_TERMINATING: case SDL_EVENT_LOW_MEMORY:
+      sram_save();
+      break;
     case SDL_EVENT_QUIT: s_quit = true; break;
     case SDL_EVENT_KEY_DOWN:
       if (ev.key.repeat) break;
+      s_test_press|=remote_direction(ev.key.key);
+      if (ev.key.key != SDLK_AC_BACK) hud_input = INPUT_KEYS;
       if (in->key == SDL_SCANCODE_UNKNOWN) in->key = ev.key.scancode;
       if (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT)) { toggle_fullscreen(); in->key = SDL_SCANCODE_UNKNOWN; break; }
       if (ev.key.key == SDLK_F11) { toggle_fullscreen(); break; }
@@ -1403,6 +1912,7 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool 
       break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       if (s_gamepad && ev.gbutton.which == SDL_GetGamepadID(s_gamepad)) {
+        hud_input = INPUT_PAD;
         if (in->pad_button < 0) in->pad_button = ev.gbutton.button;
         if ((ev.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK || ev.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ||
              ev.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && !pad_bound((SDL_GamepadButton)ev.gbutton.button))
@@ -1451,8 +1961,9 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool 
   if (!launcher_editing_touch() && s_menu_mouse && mx >= 0 && s_dst.w > 0) {
     float rx = mx, ry = my;
     SDL_RenderCoordinatesFromWindow(s_renderer, mx, my, &rx, &ry);
-    float cx = (rx - s_dst.x) * s_fw / s_dst.w, cy = (ry - s_dst.y) * H / s_dst.h;
-    if (cx >= 0 && cy >= 0 && cx < s_fw && cy < H) { in->mouse_x = (int)cx; in->mouse_y = (int)cy; }
+    float cx = (rx - s_dst.x) * width / s_dst.w, cy = (ry - s_dst.y) * H / s_dst.h;
+    if (cx >= 0 && cy >= 0 && cx < width && cy < H) { in->mouse_x = (int)cx; in->mouse_y = (int)cy; }
+    else in->click = in->rclick = false;
   }
   /* the game's buttons, and the arrows whatever keys the game has */
   uint16_t held = read_pad();
@@ -1480,6 +1991,56 @@ static void menu_input(UiInput *in, uint16_t *prev, uint32_t *held_frames, bool 
   }
   if (pressed & (B_A | B_START)) in->accept = true;
   if (pressed & B_B) in->back = true;
+  if (in->touch) hud_input = INPUT_TOUCH;
+}
+
+typedef struct {
+  bool active, dragged;
+  int id, x, y, scroll_y;
+} MenuTouch;
+
+static void lower_menu_input(UiInput *in, MenuTouch *gesture, int width, bool inventory)
+{
+  /* The touch editor owns its contacts, including a two-finger pinch. */
+  static const SDL_EventType editor_phase[] = {
+    SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED
+  };
+  SecondTouch touch;
+  while (second_take_touch(&touch)) {
+    in->touch = true;
+    hud_input = INPUT_TOUCH;
+    int x = touch.x, y = touch.y;
+    if (launcher_editing_touch() &&
+        launcher_editor_pointer(touch.id, editor_phase[touch.phase], x, y)) continue;
+    bool inside = x >= 0 && x < width && y >= 0 && y < H;
+    if (touch.phase == SECOND_DOWN) {
+      if (!inside || gesture->active) continue;
+      *gesture = (MenuTouch){.active=true, .id=touch.id, .x=x, .y=y, .scroll_y=y};
+      if (inventory) pause_drag(width, x, y, SECOND_DOWN);
+      continue;
+    }
+    if (!gesture->active || gesture->id != touch.id) continue;
+    if (touch.phase == SECOND_CANCEL) {
+      gesture->active = false;
+      if (inventory) pause_drag(width, x, y, SECOND_CANCEL);
+      continue;
+    }
+    if (inventory && pause_drag(width, x, y, touch.phase)) gesture->dragged = true;
+    if (abs(x-gesture->x) >= 6 || abs(y-gesture->y) >= 6) gesture->dragged = true;
+    if (touch.phase == SECOND_MOVE && gesture->dragged && !launcher_editing_touch()) {
+      int steps = (y-gesture->scroll_y)/14;
+      gesture->scroll_y += steps*14;
+      in->wheel += steps;
+    }
+    if (touch.phase == SECOND_UP) {
+      gesture->active = false;
+      if (!inside || gesture->dragged) continue;
+      in->mouse_x = x;
+      in->mouse_y = y;
+      in->mouse_moved = in->click = true;
+      break; /* Keep separate taps on separate menu updates. */
+    }
+  }
 }
 
 /* A capture of the cartridge's title music, including its opening phrase.
@@ -1521,11 +2082,38 @@ static void queue_title_music(TitleMusic *music)
   }
 }
 
-enum { MENU_LAUNCHER, MENU_PAUSE, MENU_WIFE, MENU_GODDESS, MENU_SUITOR };
+enum { MENU_LAUNCHER, MENU_PAUSE, MENU_WIFE, MENU_GODDESS, MENU_SUITOR, MENU_EXPERIENCE, MENU_HELPER };
+enum { SECOND_MENU_4_3_WIDTH = (H*4+1)/3 };
+
+static unsigned dialog_controls(int kind)
+{
+  if (!(tv_flags && !host_pad_active()) && (!g_cfg.context_buttons || g_cfg.touch==TOUCH_OFF ||
+      !(touch_visible() || host_touch_navigation()))) return 0;
+  switch (kind) {
+  case MENU_SUITOR: return suitors_dialog_controls();
+  case MENU_PAUSE: return pause_paint_controls();
+  case MENU_WIFE: return wife_dialog_controls();
+  case MENU_GODDESS: return goddess_dialog_controls();
+  default: return 0;
+  }
+}
+
+static SDL_FRect menu_viewport(bool classic, int *width)
+{
+  int ow = s_fw, oh = H;
+  SDL_GetCurrentRenderOutputSize(s_renderer, &ow, &oh);
+  if (ow <= 0 || oh <= 0) return s_dst;
+  if (classic) {
+    *width = W;
+    return picture_viewport(W,ow,oh);
+  }
+  *width = SDL_clamp((int)((int64_t)ow * H / oh), W, W_MAX);
+  return (SDL_FRect){0,0,ow,oh};
+}
 /* HM_UI_TEST=keys (u d l r A B L R X Y, one every 10 frames; @x,y the
  * pointer there, ! a left click there, ~ a right click) and
  * HM_UI_SHOT=dir: the menus' pictures, for checking them without a screen */
-static void ui_test(uint32_t *t, int kind)
+static void ui_test(uint32_t *t, int kind, int width)
 {
   static const char *keys; static int pos, shot;
   if (!keys) { keys = getenv("HM_UI_TEST"); if (!keys) keys = ""; }
@@ -1535,8 +2123,8 @@ static void ui_test(uint32_t *t, int kind)
   snprintf(path, sizeof path, "%s/ui%03d.ppm", dir, shot++);
   FILE *f = fopen(path, "wb");
   if (f) {
-    fprintf(f, "P6\n%d %d\n255\n", s_fw, H);
-    for (int i = 0; i < s_fw * H; i++) { uint8_t rgb[3] = { (uint8_t)(s_ui[i] >> 16), (uint8_t)(s_ui[i] >> 8), (uint8_t)s_ui[i] }; fwrite(rgb, 1, 3, f); }
+    fprintf(f, "P6\n%d %d\n255\n", width, H);
+    for (int i = 0; i < width * H; i++) { uint8_t rgb[3] = { (uint8_t)(s_ui[i] >> 16), (uint8_t)(s_ui[i] >> 8), (uint8_t)s_ui[i] }; fwrite(rgb, 1, 3, f); }
     fclose(f);
   }
   char k = keys[pos];
@@ -1551,33 +2139,80 @@ static void ui_test(uint32_t *t, int kind)
   if (k == '.') { /* stay */ }
   if (k == 'q') s_quit = true;
 }
-static int s_bg_w;
 static int run_menu(int kind, bool in_game)
 {
   if (s_headless) return LA_PLAY;
+  int touch_count = 0;
+  SDL_TouchID *touch_devices = SDL_GetTouchDevices(&touch_count);
+  s_touch_menu_device = false;
+  for (int i = 0; touch_devices && i < touch_count; i++)
+    if (touch_devices[i] != SDL_MOUSE_TOUCHID) s_touch_menu_device = true;
+  SDL_free(touch_devices);
   uint16_t prev = read_pad();
   uint32_t held_frames = 0;
   int result = LA_NONE;
   TitleMusic music = {0};
   if (s_audio && kind == MENU_LAUNCHER && !in_game) load_title_music(&music);
   if (kind == MENU_LAUNCHER) { launcher_open(in_game,s_want_rom); s_want_rom=false; }
+  else if (kind == MENU_EXPERIENCE) launcher_open_experience();
   else if (kind == MENU_WIFE) wife_dialog_open();
   else if (kind == MENU_GODDESS) goddess_dialog_open();
+  else if (kind == MENU_HELPER) helper_menu_open();
   else if (kind == MENU_SUITOR) suitors_dialog_open();
   else pause_open();
-  if (in_game) { copy_game_view(s_bg,s_mods ? gameplay_view(s_fw) : (SDL_Rect){0,0,s_fw,H}); s_bg_w = s_fw; }
+  bool full_menu = kind == MENU_LAUNCHER && in_game && pause_can_open();
+  bool inventory = kind == MENU_PAUSE;
+  SDL_Rect pause_preview = {0,0,s_fw,H};
+  if (in_game) {
+    SDL_Rect game_view = s_mods ? gameplay_view(s_fw) : (SDL_Rect){0,0,s_fw,H};
+    if (full_menu) {
+      pause_preview = pause_portrait_view(s_fw);
+      copy_game_view(s_bg,(SDL_Rect){0,0,s_fw,H});
+      if (s_mods) mods_hud(s_bg,s_fw);
+    } else {
+      copy_game_view(s_bg,game_view);
+    }
+    if (full_menu || inventory || kind == MENU_HELPER) {
+      copy_game_view(s_pause_top,game_view);
+      if (s_mods) mods_hud(s_pause_top,s_fw);
+    }
+    s_bg_w = s_fw;
+  }
   set_fast(false);
   s_menu_mouse = s_menu_down = s_menu_drag = false;
   SDL_ShowCursor();
   touch_release_all();
+  remote_ok=0;
   s_in_menu = true;
   uint32_t t = 0;
+  bool was_split = false;
+  MenuTouch gesture = {0};
   for (;;) {
+    bool split = (full_menu || inventory || kind == MENU_HELPER) && second_shown();
+    bool classic = g_cfg.widescreen == WIDESCREEN_OFF;
+    int menu_width = split ? SDL_min(second_menu_width(),W_MAX) : s_fw;
+    SDL_FRect menu_view;
+    bool fitted = !split && (full_menu ||
+                  (classic && (inventory || kind == MENU_LAUNCHER || kind == MENU_EXPERIENCE)));
+    if (split && classic) menu_width = SECOND_MENU_4_3_WIDTH;
+    if (fitted) s_dst = menu_view = menu_viewport(classic,&menu_width);
+    if (split != was_split) {
+      second_clear_touches();
+      gesture = (MenuTouch){0};
+      if (launcher_editing_touch()) launcher_editor_release();
+      if (inventory) pause_drag(menu_width, 0, 0, SECOND_CANCEL);
+      was_split = split;
+    }
     UiInput in;
-    menu_input(&in, &prev, &held_frames, kind == MENU_PAUSE);
+    menu_input(&in, &prev, &held_frames, inventory, menu_width, split);
+    if (split) lower_menu_input(&in, &gesture, menu_width, inventory);
+    if (!tv_flags || touch_visible()) touch_dialog_input(&in,menu_width,dialog_controls(kind));
     if (s_quit) quit_now();
-    if (in_game) second_frame();
-    if (kind == MENU_WIFE) {
+    if (in_game && !split) second_frame(false);
+    if (kind == MENU_HELPER) {
+      if (helper_menu_update(&in)) break;
+      helper_menu_draw(s_ui, menu_width, s_pause_top, s_bg_w);
+    } else if (kind == MENU_WIFE) {
       bool done = wife_dialog_update(&in);
       memcpy(s_ui, s_bg, (size_t)s_fw * H * 4);
       wife_dialog_draw(s_ui, s_fw);
@@ -1593,9 +2228,11 @@ static int run_menu(int kind, bool in_game)
       suitors_dialog_draw(s_ui, s_fw);
       if (done) break;
     } else if (kind == MENU_PAUSE) {
-      if (in.back || in.key == SDL_SCANCODE_M) pause_action('B');
-      else if (in.key==SDL_SCANCODE_O) pause_action('O');
-      else {
+      if (in.key == SDL_SCANCODE_M && !host_key_bound(in.key)) in.back = true;
+      bool paint_input = pause_paint_update(&in);
+      if (!paint_input && in.back) pause_action('B');
+      else if (!paint_input && in.key==SDL_SCANCODE_O) pause_action('O');
+      else if (!paint_input) {
         if (in.accept) pause_action('A');
         if (in.pressed & B_X) pause_action('X');
         if (in.pressed & B_Y) pause_action('Y');
@@ -1606,32 +2243,34 @@ static int run_menu(int kind, bool in_game)
         if (in.pressed & B_LEFT) pause_action('l');
         if (in.pressed & B_RIGHT) pause_action('r');
         if (in.mouse_moved || in.click || in.rclick || in.wheel)
-          pause_mouse(s_fw,in.mouse_x, in.mouse_y, in.mouse_moved, in.click, in.rclick, in.wheel);
+          pause_mouse(menu_width,in.mouse_x, in.mouse_y, in.mouse_moved, in.click, in.rclick, in.wheel);
       }
       if (!pause_is_open()) break;
-      pause_draw(s_ui, s_fw);
+      pause_draw(s_ui, menu_width);
     } else {
+      if (full_menu && in.key == SDL_SCANCODE_P && !host_key_bound(in.key)) in.back = true;
       result = launcher_update(&in);
       if (s_quit) quit_now();
       if (result != LA_NONE) break;
-      const uint32_t *bg = NULL;
-      if (in_game) {
-        if (s_bg_w != s_fw) {   /* widescreen turned on or off: the old picture, centred */
-          static uint32_t tmp[W_MAX * H];
-          memset(tmp, 0, sizeof tmp);
-          int off = (s_fw - s_bg_w) / 2;
-          for (int y = 0; y < H; y++)
-            for (int x = 0; x < s_bg_w; x++) if (x + off >= 0 && x + off < s_fw) tmp[y * s_fw + x + off] = s_bg[y * s_bg_w + x];
-          memcpy(s_bg, tmp, (size_t)s_fw * H * 4);
-          s_bg_w = s_fw;
-        }
-        bg = s_bg;
-      }
-      launcher_draw(s_ui, s_fw, H, bg, t);
+      const uint32_t *background = in_game && !split && !(full_menu && classic) ? s_bg : NULL;
+      launcher_draw(s_ui, menu_width, H, background, s_bg_w, pause_preview, t);
     }
-    if (toast_on()) draw_toast(s_ui, s_fw);
-    ui_test(&t, kind);
-    present(s_ui, s_fw);
+    if (tv_flags && !host_pad_active() && !touch_visible())
+      touch_tv_dialog(s_ui,menu_width,dialog_controls(kind));
+    else touch_dialog_draw(s_ui,menu_width,dialog_controls(kind),in.pressed);
+    if (!split && toast_on()) draw_toast(s_ui, menu_width, false);
+    ui_test(&t, kind, menu_width);
+    if (split) {
+      if (!g_cfg.smooth || !(t&1) || in.click || in.pressed) second_present(s_ui, menu_width);
+      memcpy(s_ui, s_pause_top, (size_t)s_bg_w * H * sizeof *s_ui);
+      if (kind!=MENU_HELPER) launcher_draw_pause_status(s_ui, s_bg_w, H);
+      if (toast_on()) draw_toast(s_ui, s_bg_w, false);
+      present(s_ui, s_bg_w);
+    } else {
+      s_show_pause_photo = full_menu && !classic;
+      present_frame(s_ui, menu_width, fitted ? &menu_view : NULL,NULL);
+      s_show_pause_photo = false;
+    }
     if (music.samples) queue_title_music(&music);
     else if (s_booted) run_sound();
     pace(false);
@@ -1642,14 +2281,62 @@ static int run_menu(int kind, bool in_game)
     SDL_free(music.samples);
   }
   if (g_cfg.fullscreen && !g_cfg.mouse) SDL_HideCursor();
+  if (s_pause_photo) { SDL_DestroyTexture(s_pause_photo); s_pause_photo = NULL; }
+  if (was_split) second_clear_touches();
+  if (in_game) sram_save();
   s_in_menu = false;
   s_swallow = read_pad();            /* what closed the menu stays out of the game */
   s_next_tick = 0; s_last_wake = 0; s_check_n = 0;
   return result;
 }
+/* Load the switches before the game decodes its optional diary fields,
+ * rather than waiting for the next gameplay tick. */
+static void sync_diary_settings(void)
+{
+  g_hm_bag_on = 1;
+  g_hm_single_seed = g_cfg.single_seed;
+  g_hm_suitors_on = g_cfg.male_suitors;
+  g_hm_goddess_on = g_cfg.goddess;
+  g_hm_wife_on = g_cfg.wife_help;
+  g_hm_big_shed = g_cfg.expanded_shed;
+  g_hm_cottage_on = config_helper_ready();
+  g_hm_expand_farm = g_cfg.farm_expansion;
+  host_apply_video();
+  if (!s_headless) second_apply();
+}
+
+static void diary_settings(unsigned slot, bool writing)
+{
+  if (writing) config_diary_write(s_sram, slot);
+  else {
+    config_diary_load(s_sram, slot);
+    sync_diary_settings();
+  }
+}
+
+static HmExperienceChoice choose_experience(void)
+{
+  if (s_mods) config_diary_begin();
+  if (s_headless) return HM_EXPERIENCE_STANDARD;
+  int result = run_menu(MENU_EXPERIENCE, false);
+  native_set_pads(0, 0);
+  s_hud_pad = 0;
+  bool cancelled = result != LA_PLAY && result != LA_CUSTOM_DIARY;
+  if (s_mods) {
+    if (cancelled) config_diary_end();
+    sync_diary_settings();
+  }
+  if (cancelled) return HM_EXPERIENCE_CANCEL;
+  return (g_cfg.livestock_expansion || g_cfg.farm_helper) ? HM_EXPERIENCE_PREPARE_PLOT : HM_EXPERIENCE_STANDARD;
+}
+
 static void launcher_in_game(void)
 {
-  int r = run_menu(MENU_LAUNCHER, true);
+  int r;
+  do {
+    r = run_menu(MENU_LAUNCHER, true);
+    if (r == LA_INVENTORY && pause_can_open()) run_menu(MENU_PAUSE, true);
+  } while (r == LA_INVENTORY);
   switch (r) {
   case LA_QUIT: quit_now(); break;
   case LA_RESET: JUMP(J_RESET);
@@ -1681,6 +2368,7 @@ static void video_frame(const uint8_t *px)
 static void script_menu(int kind)
 {
   if (kind == MENU_WIFE) wife_dialog_open();
+  else if (kind == MENU_HELPER) helper_menu_open();
   else if (kind == MENU_SUITOR) suitors_dialog_open();
   else if (kind == MENU_GODDESS) goddess_dialog_open();
   else pause_open();
@@ -1688,9 +2376,12 @@ static void script_menu(int kind)
   s_in_menu = true;
   s_script_menu_px = (const uint8_t *)s_ui;
   memcpy(s_ui, s_bg, (size_t)s_fw * H * 4);
-  uint16_t prev = 0;
+  /* Mirror run_menu's read_pad() on entry. Holding A to inspect the
+     paint shelf must not also choose the first can. */
+  bool palette = kind == MENU_SUITOR && (suitors_dialog_controls() & DIALOG_PALETTE);
+  uint16_t prev = kind == MENU_HELPER || palette ? B_A : 0;
   fprintf(stderr, "script f=%llu menu %s opened\n", (unsigned long long)s_frame,
-          kind == MENU_WIFE ? "wife" : kind == MENU_SUITOR ? "suitor" : kind == MENU_GODDESS ? "goddess" : "pause");
+          kind == MENU_HELPER ? "helper" : kind == MENU_WIFE ? "wife" : kind == MENU_SUITOR ? "suitor" : kind == MENU_GODDESS ? "goddess" : "pause");
   for (int guard = 0; guard < 36000; guard++) {
     uint16_t held = s_nsteps ? script_tick() : 0;
     if (s_quit) quit_now();
@@ -1701,12 +2392,14 @@ static void script_menu(int kind)
     if (pressed & (B_A | B_START)) in.accept = true;
     if (pressed & B_B) in.back = true;
     bool done;
-    if (kind == MENU_WIFE) done = wife_dialog_update(&in);
+    if (kind == MENU_HELPER) done = helper_menu_update(&in);
+    else if (kind == MENU_WIFE) done = wife_dialog_update(&in);
     else if (kind == MENU_SUITOR) done = suitors_dialog_update(&in);
     else if (kind == MENU_GODDESS) done = goddess_dialog_update(&in);
     else {
-      if (in.back) pause_action('B');
-      else {
+      bool paint_input = pause_paint_update(&in);
+      if (!paint_input && in.back) pause_action('B');
+      else if (!paint_input) {
         if (in.accept) pause_action('A');
         if (pressed & B_X) pause_action('X');
         if (pressed & B_Y) pause_action('Y');
@@ -1721,10 +2414,12 @@ static void script_menu(int kind)
     }
     memcpy(s_ui, s_bg, (size_t)s_fw * H * 4);
     if (!done) {
-      if (kind == MENU_WIFE) wife_dialog_draw(s_ui, s_fw);
+      if (kind == MENU_HELPER) helper_menu_draw(s_ui, s_fw, s_bg, s_bg_w);
+      else if (kind == MENU_WIFE) wife_dialog_draw(s_ui, s_fw);
       else if (kind == MENU_SUITOR) suitors_dialog_draw(s_ui, s_fw);
       else if (kind == MENU_GODDESS) goddess_dialog_draw(s_ui, s_fw);
       else pause_draw(s_ui, s_fw);
+      if (tv_flags) touch_tv_dialog(s_ui,s_fw,dialog_controls(kind));
     }
     video_frame((const uint8_t *)s_ui);
     s_frame++;
@@ -1743,6 +2438,9 @@ static void end_of_frame(uint8_t *ram)
   if (s_mods) mods_ws_margins(&ml, &mr);
   s_dialogue_visible = s_mods && g_cfg.zoom && mods_shows_game_map();
   native_draw_frame(s_pixels, s_fw, ml, mr, s_dialogue_visible ? s_dialogue : NULL);
+  if (s_mods) workshop_draw((uint32_t *)(void *)s_pixels, s_fw, s_dialogue_visible ? s_dialogue : NULL);
+  if (s_mods) helper_draw((uint32_t *)(void *)s_pixels, s_fw);
+  s_pixels_w = s_fw;
   if (s_headless) video_frame(s_pixels);
   s_frame++;
   achievements_frame(ram);
@@ -1756,7 +2454,7 @@ static void end_of_frame(uint8_t *ram)
     poll_events();
     touch_frame();
     { int rq = touch_request(); if (rq == 1) s_want_pause = true; else if (rq == 2) s_want_launcher = true; }
-    second_frame();
+    second_frame(true);
     pad = read_pad();
     s_swallow &= pad;
     pad &= (uint16_t)~s_swallow;
@@ -1767,9 +2465,13 @@ static void end_of_frame(uint8_t *ram)
       s_work_ns += w;
       if (w > s_work_max) s_work_max = w;
     }
-    if (!s_fast_on || t - s_last_present >= 16000000) {   /* fast: about 60 pictures a second */
+    if (picture_due(t)) {
       present_game();
+#ifdef SDL_PLATFORM_ANDROID
+      s_last_present = SDL_GetTicksNS();
+#else
       s_last_present = t;
+#endif
     }
     if (!s_fast_on) s_present_ns += SDL_GetTicksNS() - t;
   }
@@ -1801,13 +2503,23 @@ static void end_of_frame(uint8_t *ram)
     }
   }
   if (s_nsteps) pad |= script_tick();
-  if (s_mods && mods_title_navigation(&pad,&s_want_rom)) s_want_launcher=true;
+  if (tv_flags) {
+    uint16_t choice=touch_tv_take();
+    if (choice==B_START && pause_can_open()) s_want_pause=true;
+    else if (choice==TV_RUN_TOGGLE) {
+      remote_run=!remote_run;
+      host_toast(T(remote_run ? "Running" : "Walking"));
+    }
+    else pad|=choice;
+  }
   pad |= s_hud_pad;
+  if (s_mods && mods_title_navigation(&pad,&s_want_rom)) s_want_launcher=true;
   s_hud_pad = 0;
   if (s_mods) pad = mods_mouse_pad(pad);
   if (s_mods) { bool key = s_bag_key || s_script_bag > 0; if (s_script_bag > 0) s_script_bag--; pad = mods_bag_pad(pad, key); }
+  if (s_mods) pad = workshop_pad(pad,&s_regs);
   if (s_mods) pad = mods_feed_pad(pad);
-  if (s_mods) pad = wife_pad(pad);
+  if (s_mods) pad = helper_pad(wife_pad(pad));
   if (s_mods) pad = goddess_pad(pad);
   if (s_mods) pad = suitors_pad(pad);
   native_set_pads(pad, 0);
@@ -1828,6 +2540,7 @@ static void end_of_frame(uint8_t *ram)
     if (state_read_file(slot)) { fprintf(stderr, "state %d loaded\n", slot); JUMP(J_STATE); }
   }
   if (s_headless && s_script_menus) {               /* tests: the host's dialogs, driven by the script */
+    if (s_mods && helper_menu_wanted()) { script_menu(MENU_HELPER); native_set_pads(0, 0); }
     if (s_mods && wife_dialog_wanted()) { script_menu(MENU_WIFE); native_set_pads(0, 0); }
     if (s_mods && goddess_dialog_wanted()) { script_menu(MENU_GODDESS); native_set_pads(0, 0); }
     if (s_mods && suitors_dialog_wanted()) { script_menu(MENU_SUITOR); native_set_pads(0, 0); }
@@ -1851,6 +2564,11 @@ static void end_of_frame(uint8_t *ram)
       const char *c = strchr(e, ':');
       if (atol(e) == (long)s_frame) { if (c && c[1] == 'p') s_want_pause = true; else s_want_launcher = true; }
     } }
+  /* The user can bypass the launcher or press Play before the reply.
+     Only interrupt the opening screens, never a loaded farm or an event. */
+  if (!s_headless && !s_want_launcher && !hm_diary_loaded(g_ram) && s_frame<1800 &&
+      launcher_startup_update()) s_want_launcher=true;
+  if (s_mods && helper_menu_wanted()) { run_menu(MENU_HELPER, true); native_set_pads(0, 0); }
   if (s_mods && wife_dialog_wanted()) { run_menu(MENU_WIFE, true); native_set_pads(0, 0); }
   if (s_mods && goddess_dialog_wanted()) { run_menu(MENU_GODDESS, true); native_set_pads(0, 0); }
   if (s_mods && suitors_dialog_wanted()) { run_menu(MENU_SUITOR, true); native_set_pads(0, 0); }
@@ -1883,7 +2601,11 @@ static void end_of_frame(uint8_t *ram)
 /* the start of a GameLoop frame: nothing of the game is half done */
 static void at_clean_point(void)
 {
-  if (s_mods) wife_clean_point(g_ram, &s_regs);
+  if (s_mods) {
+    mods_grow_horse(g_ram, &s_regs);
+    wife_clean_point(g_ram, &s_regs);
+    helper_update(&s_regs);
+  }
   if (s_save_slot) { state_save_file(s_save_slot); s_save_slot = 0; }
   if (s_mods && mods_endless_keep()) {
     if (!s_keep_buf) { s_keep_cap = native_state_size(); s_keep_buf = malloc(s_keep_cap); }
@@ -1976,6 +2698,10 @@ static uint32_t crc32_of(const uint8_t *d, size_t n)
  * first time, those found next to the ROM are copied there (and left). */
 static void copy_file(const char *from, const char *to)
 {
+  /* A restored state or bag can already exist without its diary. Migrate
+   * missing files independently, never replace a player's newer copy. */
+  SDL_PathInfo info;
+  if (SDL_GetPathInfo(to, &info)) return;
   size_t n = 0;
   void *d = SDL_LoadFile(from, &n);
   if (!d) return;
@@ -2026,10 +2752,13 @@ static bool use_rom(const char *path)
   /* the routines' addresses (routines.inc) are the USA ROM's: a mod's code
    * runs from the ROM only on that one */
   romcode_setup(orig, orig_size, mods && hm_rom_identify(orig, orig_size) == HM_ROM_USA ? rom : NULL, size);
-  free(orig);
   if (why[0]) { char t[400]; snprintf(t, sizeof t, "%s %s", T("A mod could not be used:"), why); host_toast(t); }
   if (mods && s_log_path[0]) { FILE *lg = fopen(s_log_path, "a"); if (lg) { fprintf(lg, "mods %s\n", g_cfg.mods_on); fclose(lg); } }
   sram_save();
+  /* IPS and BPS patches may update the header checksum. Keep the base
+   * cartridge's address tables through reset and ROM changes. */
+  hm_rom_select(orig ? orig : rom, orig ? orig_size : size);
+  free(orig);
   free(s_rom);
   s_rom = rom; s_rom_size = size; s_rom_crc = crc32_of(rom, size);
   snprintf(s_rom_path, sizeof s_rom_path, "%s", path);
@@ -2140,9 +2869,22 @@ static bool replace_file(const char *path, const void *data, size_t size)
   return false;
 }
 
+static size_t diary_file_size(const uint8_t *data)
+{
+  for (unsigned slot = 0; slot < 2; slot++)
+    if (!memcmp(data + DIARY_OPTIONS_BASE + slot * DIARY_OPTIONS_SIZE, "HM", 2) ||
+        hm_rd16(data, HM_WORKSHOP_DIARY + slot * HM_WORKSHOP_STRIDE)==0x574b ||
+        hm_rd16(data, HM_LIVESTOCK_DIARY_BASE + slot * HM_LIVESTOCK_DIARY_STRIDE) == HM_LIVESTOCK_DIARY_MARK ||
+          hm_rd16(data, HM_FENCE_DIARY_BASE + slot * HM_FENCE_DIARY_STRIDE) == HM_FENCE_DIARY_MARK ||
+        hm_rd16(data, HM_PAINT_DIARY_BASE + slot * HM_PAINT_DIARY_STRIDE) == HM_PAINT_DIARY_MARK ||
+        hm_rd16(data, HM_PAINT_OLD_DIARY_BASE + slot * HM_PAINT_OLD_DIARY_STRIDE) == HM_PAINT_DIARY_MARK)
+      return SRAM_SIZE;
+  return SRAM_ORIGINAL_SIZE;
+}
+
 static bool restore_diaries(const char *path)
 {
-  uint8_t data[SRAM_SIZE + 1];
+  uint8_t data[SRAM_SIZE + 1] = {0};
   SDL_IOStream *io = SDL_IOFromFile(path, "rb");
   if (!io) return false;
   size_t got = 0;
@@ -2151,9 +2893,9 @@ static bool restore_diaries(const char *path)
     got += count;
     if (!count) break;
   }
-  bool full = got == SRAM_SIZE && SDL_GetIOStatus(io) == SDL_IO_STATUS_EOF;
+  bool full = (got == SRAM_SIZE || got == SRAM_ORIGINAL_SIZE) && SDL_GetIOStatus(io) == SDL_IO_STATUS_EOF;
   SDL_CloseIO(io);
-  if (!full || !has_diary(data) || !replace_file(s_sram_path, data, SRAM_SIZE)) return false;
+  if (!full || !has_diary(data) || !replace_file(s_sram_path, data, diary_file_size(data))) return false;
   memcpy(s_sram, data, SRAM_SIZE);
   memcpy(s_sram_saved, data, SRAM_SIZE);
   return true;
@@ -2176,8 +2918,8 @@ PickResult host_poll_file(char *out, size_t n)
   }
   if (kind == FILE_BACKUP) {
     bool ok = !strncmp(s_dialog_path, "content://", 10)
-              ? SDL_SaveFile(s_dialog_path, s_sram, SRAM_SIZE)
-              : replace_file(s_dialog_path, s_sram, SRAM_SIZE);
+              ? SDL_SaveFile(s_dialog_path, s_sram, diary_file_size(s_sram))
+              : replace_file(s_dialog_path, s_sram, diary_file_size(s_sram));
     host_toast(ok ? T("Diary backup saved.") : T("Could not save the backup."));
     return PICK_WAIT;
   }
@@ -2286,6 +3028,7 @@ int main(int argc, char **argv)
   g_cfg.fullscreen = true;
 #endif
   if (!s_headless) {
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3,"1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
       fprintf(stderr, "SDL: %s\n", SDL_GetError());
       return 1;
@@ -2331,12 +3074,14 @@ int main(int argc, char **argv)
       fprintf(lg, "HarvestMoonNative " HM_NATIVE_VERSION "\nrenderer %s, screen %.2f Hz, vsync %s\n", rname ? rname : "?", hz, s_vsync ? "on" : "off");
       fclose(lg);
     }
-    int n = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&n);
-    if (ids && n) s_gamepad = SDL_OpenGamepad(ids[0]);
-    SDL_free(ids);
 #ifdef SDL_PLATFORM_ANDROID
-    hud_input=s_gamepad ? INPUT_PAD : INPUT_TOUCH;
+    tv_flags=android_tv_capabilities();
+    touch_tv_mode(tv_flags);
+#endif
+    best_gamepad();
+#ifdef SDL_PLATFORM_ANDROID
+    tv_controller_notice();
+    hud_input=s_gamepad ? INPUT_PAD : tv_flags==1 ? INPUT_KEYS : INPUT_TOUCH;
     touch_init(s_gamepad == NULL, game_mouse);   /* a phone: the controls from the start */
 #else
     hud_input=s_gamepad ? INPUT_PAD : INPUT_KEYS;
@@ -2345,6 +3090,7 @@ int main(int argc, char **argv)
     second_init();
   }
 
+  if (!s_headless) update_check_start();
   /* the launcher first (unless it is turned off and the ROM is there) */
   for (;;) {
     char why[200] = "";
@@ -2364,10 +3110,13 @@ int main(int argc, char **argv)
     no_launcher = false;
   }
   if (s_log_path[0]) { FILE *lg = fopen(s_log_path, "a"); if (lg) { fprintf(lg, "rom %s\n", s_rom_path); fclose(lg); } }
-  if (!native_hw_init(s_rom, s_rom_size, s_sram, SRAM_SIZE)) { fprintf(stderr, "out of memory\n"); return 1; }
+  if (!native_hw_init(s_rom, s_rom_size, s_sram, SRAM_SIZE, s_mods)) { fprintf(stderr, "out of memory\n"); return 1; }
   if (!s_headless && g_cfg.fullscreen && !g_cfg.mouse) SDL_HideCursor();
 
   g_hm_frame_hook = end_of_frame;
+  g_hm_clip_run_step = s_mods;
+  g_hm_choose_experience = choose_experience;
+  g_hm_diary_settings = s_mods ? diary_settings : NULL;
   g_native_lag_frame = lag_frame;
   achievements_init();
   s_booted = true;
@@ -2385,12 +3134,15 @@ int main(int argc, char **argv)
     sram_save();
     native_hw_reset(s_rom, s_rom_size);
     mods_reset();
+    if (s_mods) { config_diary_end(); sync_diary_settings(); }
     s_want_launcher = s_want_pause = false; s_save_slot = s_load_slot = 0;
     boot();
     break;
   case J_STATE:
   case J_ENDLESS:
     native_state_load(s_load_buf, s_load_len);
+    if (s_mods) sync_diary_settings();
+    g_hm_skip_introductions = false;
     mods_reset_dog_call();
     if (s_jump == J_STATE) achievements_state_loaded();
     if (s_jump == J_ENDLESS) mods_endless_restored();

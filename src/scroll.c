@@ -25,6 +25,7 @@
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
 #include "hm_regs.h"
+#include "farm_extension.h"
 
 #define ROW_BUFFER_1   0x0746   /* DB: the first half's 32 entries */
 #define ROW_BUFFER_2   0x07C6   /* DB: the second half's */
@@ -83,11 +84,11 @@ static void copy_entries(uint8_t *ram, HmRegs *r, uint16_t step, uint16_t wrap)
 {
   for (uint16_t x = 0; x < 0x40; x += 2) {
     push16(ram, r, x);                                  /* PHX */
-    if (dp16(ram, r, RUN1_BUFFER_AT) == 0x40) {
+    if (dp16(ram, r, RUN1_BUFFER_AT) >= 0x40) {
       set16(ram, r, RUN1_BUFFER_AT, 0);
       set16(ram, r, RUN1_MAP_AT, (uint16_t)(dp16(ram, r, RUN1_MAP_AT) + wrap));
     }
-    if (dp16(ram, r, RUN2_BUFFER_AT) == 0x40) {
+    if (dp16(ram, r, RUN2_BUFFER_AT) >= 0x40) {
       set16(ram, r, RUN2_BUFFER_AT, 0);
       set16(ram, r, RUN2_MAP_AT, (uint16_t)(dp16(ram, r, RUN2_MAP_AT) + wrap));
     }
@@ -182,6 +183,10 @@ static void next_position(HmRegs *r, uint8_t *ram, unsigned at, uint16_t next,
 void hm_LoadMapRowBelow(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x80A18D);
+  /* The expanded farm draws BG1 from its full map. The console's streaming
+   * windows end at the original limits and leave their buffer offsets stale
+   * beyond them. */
+  if (hm_farm_extension_active(ram)) return;
   row_runs(ram, r);
   uint16_t inner = (uint16_t)(dp16(ram, r, ROW_OFFSET) >> 2);
   set16(ram, r, ROW_INNER, inner);
@@ -199,6 +204,7 @@ void hm_LoadMapRowBelow(uint8_t *ram, HmRegs *r)
 void hm_LoadMapRowAbove(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x80A308);
+  if (hm_farm_extension_active(ram)) return;
   row_runs(ram, r);
   uint16_t inner = (uint16_t)(dp16(ram, r, ROW_OFFSET) >> 2);
   set16(ram, r, ROW_INNER, inner);
@@ -217,6 +223,7 @@ void hm_LoadMapRowAbove(uint8_t *ram, HmRegs *r)
 void hm_LoadMapColumnRight(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x80A481);
+  if (hm_farm_extension_active(ram)) return;
   column_runs(ram, r, 0x0F);
   uint32_t s = (uint32_t)BG1_MAP + dp16(ram, r, WRAM_COLUMN); /* CLC; ADC $12; ADC #$60 */
   s = (s & 0xFFFF) + 0x60 + (s > 0xFFFF);
@@ -232,6 +239,7 @@ void hm_LoadMapColumnRight(uint8_t *ram, HmRegs *r)
 void hm_LoadMapColumnLeft(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x80A617);
+  if (hm_farm_extension_active(ram)) return;
   column_runs(ram, r, 0x1F);
   uint16_t first = (uint16_t)(BG1_MAP + dp16(ram, r, WRAM_COLUMN) - 0x20);
   sources(ram, r, first, 0x2000);

@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 int gamefont_text(int x, int y, const char *s, uint32_t ink);   /* the width drawn */
+int gamefont_saved_name(int x, int y, const uint8_t name[4], uint32_t ink);
 int gamefont_width(const char *s);
 int gamefont_char_width(uint32_t c);                            /* 8, or 16 (Japanese) */
 int gamefont_wrap(int x, int y, int w, const char *s, uint32_t ink); /* lines, 16 apart */
 int gamefont_text_box(int x, int y, const char *s, uint32_t ink, uint32_t dark);   /* the game's box look */
+int gamefont_text_box_fit(int x, int y, const char *s, uint32_t ink, uint32_t dark, int limit);

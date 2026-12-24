@@ -230,6 +230,7 @@ void hm_DrawShelfItem(uint8_t *ram, HmRegs *r)
   r->a = hm_bus_rd16(ram, hm_dp_long(ram, r, SHELF_LIST_PTR, (uint16_t)(y + 4)));
   r->y = pull16(ram, r);
   r->x = pull16(ram, r);
+  if (!list && g_hm_big_shed) r->x = hm_shed_slot_x(item, r->x);
   jsl(ram, r, RET_2BB_STAMP, 0x81, hm_ChangeMapTileNoVram);
 }
 
@@ -288,6 +289,13 @@ static uint8_t get8(uint8_t *ram, HmRegs *r, uint32_t addr)
 }
 static bool cmp8(HmRegs *r, uint8_t v, uint8_t k) { r->c = v >= k; return v == k; }
 
+static bool original_wall_paint(uint8_t *ram, HmRegs *r, unsigned part)
+{
+  if (!flag(ram, r, WRAM_LONG(HM_FLAGS_66), (uint16_t)(0x0200u << part))) return false;
+  uint8_t color = ram[HM_PAINT_WALLS + part];
+  return !g_hm_choose_paint || !color || color > HM_PAINT_COLORS;
+}
+
 /* ─────────────────────────────────────────────────────────────────────────
  * ReplaceTilesFarm ($81:AAB6, maps 0-3): what you built or found.
  *   $7F1F64 bit 1 / bit 0: two things by the farm (changes $60, $5F);
@@ -320,10 +328,14 @@ void hm_ReplaceTilesFarm(uint8_t *ram, HmRegs *r)
     } while (!cmp8(r, n, rd8(ram, WRAM_LONG(HM_POWER_BERRIES))));
   }
 
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0200)) stamp_typed(ram, r, 0x59, 0x0080, 0x0130, 0xABAE, 0xABB7);
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0400)) stamp_typed(ram, r, 0x58, 0x0060, 0x0130, 0xABD2, 0xABDB);
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0800)) stamp_typed(ram, r, 0x5A, 0x0090, 0x0130, 0xABF6, 0xABFF);
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x1000)) stamp_typed(ram, r, 0x5C, 0x00B0, 0x0130, 0xAC1A, 0xAC23);
+  if (original_wall_paint(ram, r, 0))
+    stamp_typed(ram, r, 0x59, 0x0080, 0x0130, 0xABAE, 0xABB7);
+  if (original_wall_paint(ram, r, 1))
+    stamp_typed(ram, r, 0x58, 0x0060, 0x0130, 0xABD2, 0xABDB);
+  if (original_wall_paint(ram, r, 2))
+    stamp_typed(ram, r, 0x5A, 0x0090, 0x0130, 0xABF6, 0xABFF);
+  if (original_wall_paint(ram, r, 3))
+    stamp_typed(ram, r, 0x5C, 0x00B0, 0x0130, 0xAC1A, 0xAC23);
   if (flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x1000)) stamp_typed(ram, r, 0xF5, 0x0120, 0x0140, 0xAC3E, 0xAC47);
 }
 
@@ -430,7 +442,8 @@ void hm_ReplaceTilesGeneralStore(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81AE6F);
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0001)) return;
-  if (!carrying(ram, r, 0x0D) && flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0080)) item(ram, r, 1, 2, 0, 0xAEA5);
+  if ((g_hm_choose_paint || !carrying(ram, r, 0x0D)) && flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0080))
+    item(ram, r, 1, 2, g_hm_choose_paint ? 2 : 0, 0xAEA5);
   if (!carrying(ram, r, 0x0E)) item(ram, r, 2, 2, 0, 0xAEC3);
   if (!carrying(ram, r, 0x0F)) item(ram, r, 3, 2, 0, 0xAEE1);
   if (!carrying(ram, r, 0x11) && flag(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0001)) item(ram, r, 4, 2, 0, 0xAF0A);
@@ -462,10 +475,10 @@ void hm_ReplaceTilesAnimalShop(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81AFC0);
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0001)) return;
-  if (!flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0004) && flag(ram, r, WRAM_LONG(HM_FLAGS_6E), 0x1000) &&
-      !cmp8(r, get8(ram, r, WRAM_LONG(HM_COW_N)), 0x0C) && !carrying(ram, r, 0x0A))
+  if (hm_cow_maternity_available(ram) >= 0 && flag(ram, r, WRAM_LONG(HM_FLAGS_6E), 0x1000) &&
+      !cmp8(r, get8(ram, r, WRAM_LONG(HM_COW_N)), (uint8_t)hm_livestock_limit(ram)) && !carrying(ram, r, 0x0A))
     item(ram, r, 1, 3, 0, 0xB007);
-  if (!carrying(ram, r, 0x09)) item(ram, r, 2, 3, 0, 0xB025);
+  if (g_hm_buy_medicine || !carrying(ram, r, 0x09)) item(ram, r, 2, 3, 0, 0xB025);
   if (!carrying(ram, r, 0x19)) item(ram, r, 3, 3, 0, 0xB043);
   if (!carrying(ram, r, 0x1A)) item(ram, r, 4, 3, 0, 0xB061);
 }
@@ -480,7 +493,7 @@ void hm_ReplaceTilesToolShed(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x81B064);
   for (uint16_t y = 0; y != 0x18; y++) {
     push16(ram, r, y);                                    /* PHY */
-    item(ram, r, (uint16_t)(y + 1), 0, 1, 0xB076);
+    if (!g_hm_big_shed || y!=12) item(ram, r, (uint16_t)(y + 1), 0, 1, 0xB076);
     pull16(ram, r);
   }
   r->y = 0x18;
@@ -518,16 +531,45 @@ static void by_bits(uint8_t *ram, HmRegs *r, uint16_t n, uint32_t bits, uint32_t
   r->y = n;
   r->c = 1;
 }
+static void stamp_livestock(uint8_t *ram, HmRegs *r, bool cow)
+{
+  uint32_t food = hm_feed_bits(ram, cow);
+  for (unsigned n = 0; n < HM_LIVESTOCK_LIMIT + (cow ? HM_BARN_MATERNITY_STALLS : 0); n++) {
+    if (!(food & (1u << n))) continue;
+    int x, y;
+    hm_trough_position(cow, true, n, &x, &y);
+    r->x = (uint16_t)x; r->y = (uint16_t)y; r->a = 0x99;
+    jsl(ram, r, cow ? 0xB0E2 : 0xB15D, 0x81, hm_ChangeMapTileNoVram);
+  }
+  if (cow) return;
+  for (unsigned n = 0; n < hm_chicken_slots(ram); n++) {
+    if (!hm_hen_egg(ram, n)) continue;
+    hm_animal_home(ram, false, n, &r->x, &r->y);
+    r->a = 0xF1;
+    jsl(ram, r, 0xB194, 0x81, hm_ChangeMapTileNoVram);
+  }
+}
+
 void hm_ReplaceTilesBarn(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81B0A8);
   item(ram, r, 0x1A, 0, 1, 0xB0B5);
+  if (hm_livestock_expanded(ram)) { stamp_livestock(ram, r, true); return; }
   by_bits(ram, r, 13, FEED_BOX_BITS, db_(r, HM_COW_TROUGHS), BARN_TROUGHS, 0x99, 0xB0E2);
 }
 void hm_ReplaceTilesCoop(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81B121);
   item(ram, r, 0x19, 0, 1, 0xB12E);
+  if (hm_livestock_expanded(ram)) {
+    stamp_livestock(ram, r, false);
+    unsigned occupied = hm_coop_incubators(ram);
+    for (unsigned row = HM_COOP_INCUBATOR_UPPER; row <= HM_COOP_INCUBATOR_LOWER;
+         row += HM_COOP_INCUBATOR_LOWER - HM_COOP_INCUBATOR_UPPER)
+      if (occupied & (1u << row))
+        ram[HM_MAP_TILES + row * 64 + HM_COOP_INCUBATOR_COLUMN] = 0xA1;
+    return;
+  }
   by_bits(ram, r, 12, FEED_BOX_BITS, db_(r, HM_CHICKEN_TROUGHS), COOP_TROUGHS, 0x99, 0xB15D);
   by_bits(ram, r, 13, HEN_BITS, WRAM_LONG(HM_HEN_EGGS), CHICKEN_PLACES, 0xF1, 0xB194);
 }

@@ -1,86 +1,23 @@
-/* update.c — see update.h.
- *
- * The check talks to GitHub's own API (api.github.com), never anything
- * else, and only ever reads: it asks for
- * /repos/VoidPassenger/HarvestMoonNativeEdition/releases/latest, which GitHub
- * already answers with the newest *full* release (never a beta, never a
- * draft), so there is no version logic to get wrong about pre-releases.
- * Windows asks it with WinHTTP (already part of Windows, so nothing new
- * to build or ship); Linux and Mac shell out to the system's own `curl`,
- * present on both by default. Either way, if it fails for any reason --
- * no network, no curl, a timeout -- update_available() just never turns
- * true. This never downloads or runs anything; opening the release page
- * is left to the player's own browser (SDL_OpenURL), and installing the
- * new build is always their own download, same as any other release. */
+/* The launcher checks this fork's stable releases in the background.
+ * Nothing is installed automatically. Only a validated release tag
+ * can be appended to the fixed download destination. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-
 #include <SDL3/SDL.h>
-
 #include "config.h"
 #include "native.h"
 #include "update.h"
 
-/* the repository's current name (it was RodriLoy/harvestmoonsnesdecomp;
- * GitHub still redirects that, but only until the old name is taken) --
- * one place, so the Windows and the curl check can't ask different ones */
-#define REPO_PATH "/repos/VoidPassenger/HarvestMoonNativeEdition/releases/latest"
-#define REPO_API  "https://api.github.com" REPO_PATH
+#define PROJECT "VoidPassenger/HarvestMoonNativeEdition"
+#define REPO_PATH "/repos/" PROJECT "/releases/latest"
+#define REPO_API "https://api.github.com" REPO_PATH
 #define USER_AGENT "HarvestMoonNative"
-
-#if defined(SDL_PLATFORM_ANDROID)
-/* no update check, no "what's new": config_dir() is not the program's
- * folder there, and side-loaded players already go back to the page they
- * got the APK from */
-void update_check_start(void) {}
-bool update_available(char *ver, size_t vlen, char *url, size_t ulen) { (void)ver; (void)vlen; (void)url; (void)ulen; return false; }
-bool whatsnew_pending(char *ver, size_t vlen, char *text, size_t tlen) { (void)ver; (void)vlen; (void)text; (void)tlen; return false; }
-void whatsnew_dismiss(void) {}
-#else
 
 #if defined(_WIN32)
 #include <windows.h>
 #include <winhttp.h>
 #endif
-
-static SDL_Mutex *s_lock;
-static char s_latest_ver[32], s_latest_url[256];
-static bool s_have_latest;
-
-/* a small, very deliberately dumb JSON reader: GitHub's object has both
- * fields near the start, each "name":"value" on (practically) one line,
- * so a plain substring search for the key is enough -- no library, no
- * general parser, nothing to misparse into running code */
-static bool json_string(const char *json, const char *key, char *out, size_t n)
-{
-  char needle[64]; snprintf(needle, sizeof needle, "\"%s\"", key);
-  const char *p = strstr(json, needle);
-  if (!p) return false;
-  p = strchr(p + strlen(needle), '"');
-  if (!p) return false;
-  p++;
-  size_t i = 0;
-  while (*p && *p != '"' && i + 1 < n) {
-    if (*p == '\\' && p[1]) p++;   /* \" , \/ ... : skip the backslash, keep the next byte */
-    out[i++] = *p++;
-  }
-  out[i] = 0;
-  return i > 0;
-}
-
-/* "1.2.10" > "1.2.9": by the numbers between the dots, not as text */
-static int version_cmp(const char *a, const char *b)
-{
-  while (*a || *b) {
-    long na = strtol(a, (char **)&a, 10), nb = strtol(b, (char **)&b, 10);
-    if (na != nb) return na < nb ? -1 : 1;
-    if (*a == '.') a++;
-    if (*b == '.') b++;
-  }
-  return 0;
-}
 
 #if defined(_WIN32)
 static bool http_get(const char *url, char *out, size_t n)
@@ -89,7 +26,7 @@ static bool http_get(const char *url, char *out, size_t n)
   HINTERNET hs = WinHttpOpen(L"" USER_AGENT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!hs) return false;
-  WinHttpSetTimeouts(hs, 4000, 4000, 4000, 4000);
+  WinHttpSetTimeouts(hs, 3000, 3000, 3000, 3000);
   HINTERNET hc = WinHttpConnect(hs, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
   if (hc) {
     HINTERNET hr = WinHttpOpenRequest(hc, L"GET", L"" REPO_PATH,
@@ -97,8 +34,11 @@ static bool http_get(const char *url, char *out, size_t n)
     if (hr) {
       if (WinHttpSendRequest(hr, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
           && WinHttpReceiveResponse(hr, NULL)) {
+        DWORD code=0, size=sizeof code;
+        bool success=WinHttpQueryHeaders(hr,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
+                                        NULL,&code,&size,NULL) && code==200;
         size_t got = 0;
-        for (;;) {
+        while (success) {
           DWORD avail = 0;
           if (!WinHttpQueryDataAvailable(hr, &avail) || !avail) break;
           if (got + avail >= n) avail = (DWORD)(n - 1 - got);
@@ -118,6 +58,27 @@ static bool http_get(const char *url, char *out, size_t n)
   (void)url;   /* the host/path above are fixed, not built from this */
   return ok;
 }
+#elif defined(SDL_PLATFORM_ANDROID)
+#include <jni.h>
+static bool http_get(const char *url, char *out, size_t n)
+{
+  JNIEnv *env=SDL_GetAndroidJNIEnv();
+  if (!env || (*env)->PushLocalFrame(env,8)<0) return false;
+  jobject act=SDL_GetAndroidActivity();
+  jclass cls=act ? (*env)->GetObjectClass(env,act) : NULL;
+  jmethodID get=cls ? (*env)->GetMethodID(env,cls,"releaseInfo","(Ljava/lang/String;)[B") : NULL;
+  jstring address=get ? (*env)->NewStringUTF(env,url) : NULL;
+  jbyteArray data=address ? (*env)->CallObjectMethod(env,act,get,address) : NULL;
+  jsize len=data && !(*env)->ExceptionCheck(env) ? (*env)->GetArrayLength(env,data) : 0;
+  bool ok=len>0 && (size_t)len<n;
+  if (ok) {
+    (*env)->GetByteArrayRegion(env,data,0,len,(jbyte *)out);
+    out[len]=0;
+  }
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); ok=false; }
+  (*env)->PopLocalFrame(env,NULL);
+  return ok;
+}
 #else
 static bool http_get(const char *url, char *out, size_t n)
 {
@@ -132,133 +93,166 @@ static bool http_get(const char *url, char *out, size_t n)
 }
 #endif
 
+
+static Release latest;
+static SDL_AtomicInt ready;
+
+/* Parse numeric release tags only. A suffix such as -rc1 used to
+ * leave the version comparison loop stuck on the first letter. */
+static bool version(const char *s, unsigned parts[3])
+{
+  if (*s=='v' || *s=='V') ++s;
+  for (int i=0;i<3;i++) {
+    if (*s<'0' || *s>'9') return false;
+    unsigned v=0;
+    do {
+      if (v>99999) return false;
+      v=v*10+(*s++-'0');
+    } while (*s>='0' && *s<='9');
+    parts[i]=v;
+    if (i!=2 && *s++!='.') return false;
+  }
+  return !*s;
+}
+
+/* Read strings at the root, ignoring the names of attached files.
+ * The API uses UTF-8. Preserve JSON escapes, including accented text. */
+static const char *string_value(const char *p,char *out,size_t cap)
+{
+  size_t n=0;
+  while (*p && *p!='"') {
+    char c=*p++;
+    if (c=='\\') {
+      if (!*p) break;
+      c=*p++;
+      if (c=='n') c='\n';
+      else if (c=='r') continue;
+      else if (c=='t') c=' ';
+      else if (c=='u') {
+        unsigned cp=0;
+        for (int i=0;i<4;i++) {
+          int digit=SDL_tolower((unsigned char)*p++);
+          if (digit>='a' && digit<='f') digit=digit-'a'+10;
+          else if (digit>='0' && digit<='9') digit-='0';
+          else return NULL;
+          cp=16*cp+digit;
+        }
+        if (cp<32 || (cp>=0xd800 && cp<=0xdfff)) continue;
+        if (n+4<cap) n=(size_t)(SDL_UCS4ToUTF8(cp,out+n)-out);
+        continue;
+      }
+    }
+    if (n+1<cap) out[n++]=c;
+  }
+  if (cap) out[n]=0;
+  return *p=='"' ? p+1 : NULL;
+}
+
+static bool parse_release(const char *json,Release *r)
+{
+  char tag[32]={0};
+  memset(r,0,sizeof *r);
+  int depth=0;
+  for (const char *p=json; *p;) {
+    if (*p=='[' || *p=='{') depth++;
+    if (*p==']' || *p=='}') depth--;
+    if (*p!='"') { p++; continue; }
+    char key[40];
+    p=string_value(p+1,key,sizeof key);
+    if (!p) return false;
+    if (depth!=1) continue;
+    while (SDL_isspace(*p)) ++p;
+    if (*p!=':') continue;
+    ++p;
+    while (SDL_isspace(*p)) ++p;
+    if ((!strcmp(key,"draft") || !strcmp(key,"prerelease")) && !strncmp(p,"true",4)) return false;
+    if (*p!='"') continue;
+    if (!strcmp(key,"tag_name")) p=string_value(p+1,tag,sizeof tag);
+    else if (!strcmp(key,"name")) p=string_value(p+1,r->name,sizeof r->name);
+    else if (!strcmp(key,"body")) p=string_value(p+1,r->notes,sizeof r->notes);
+    else p=string_value(p+1,NULL,0);
+    if (!p) return false;
+  }
+  unsigned a[3],b[3];
+  if (depth || !version(tag,a) || !version(HM_NATIVE_VERSION,b)) return false;
+  for (int i=0;i<3;i++) {
+    if (a[i]<b[i]) return false;
+    if (a[i]>b[i]) {
+      SDL_strlcpy(r->version,tag+(*tag=='v' || *tag=='V'),sizeof r->version);
+      snprintf(r->url,sizeof r->url,"https://github.com/" PROJECT "/releases/tag/%s",tag);
+      return true;
+    }
+  }
+  return false;
+}
+
 static int update_thread(void *arg)
 {
   (void)arg;
-  static char body[8192];
-  if (http_get(REPO_API, body, sizeof body)) {
-    char tag[32], url[256];
-    if (json_string(body, "tag_name", tag, sizeof tag) && json_string(body, "html_url", url, sizeof url)) {
-      const char *v = tag[0] == 'v' ? tag + 1 : tag;
-      if (version_cmp(v, HM_NATIVE_VERSION) > 0) {
-        SDL_LockMutex(s_lock);
-        snprintf(s_latest_ver, sizeof s_latest_ver, "%s", v);
-        snprintf(s_latest_url, sizeof s_latest_url, "%s", url);
-        s_have_latest = true;
-        SDL_UnlockMutex(s_lock);
-      }
-    }
-  }
+  size_t size=256*1024;
+  char *body=malloc(size);
+  if (body && http_get(REPO_API,body,size) && parse_release(body,&latest))
+    SDL_SetAtomicInt(&ready,1);
+  free(body);
   return 0;
+}
+
+static void advance_reminder(void)
+{
+  if (g_cfg.update_delay>0) {
+    --g_cfg.update_delay;
+    config_save();
+  }
 }
 
 void update_check_start(void)
 {
   static bool started;
   if (started) return;
-  started = true;
-  if (!s_lock) s_lock = SDL_CreateMutex();
-  if (!s_lock) return;
-  SDL_Thread *t = SDL_CreateThread(update_thread, "update-check", NULL);
+  started=true;
+  advance_reminder();
+  SDL_Thread *t=SDL_CreateThread(update_thread,"update-check",NULL);
   if (t) SDL_DetachThread(t);
 }
 
-bool update_available(char *ver, size_t vlen, char *url, size_t ulen)
+const Release *update_latest(void)
 {
-  if (!s_lock) return false;
-  SDL_LockMutex(s_lock);
-  bool have = s_have_latest;
-  if (have) { snprintf(ver, vlen, "%s", s_latest_ver); snprintf(url, ulen, "%s", s_latest_url); }
-  SDL_UnlockMutex(s_lock);
-  return have;
+  return SDL_GetAtomicInt(&ready) ? &latest : NULL;
 }
 
-/* ── What's new ──────────────────────────────────────────────────────── */
-
-/* CHANGELOG.md: "## 1.2.3" starts a version's own lines, in two languages
- * split by a line that is just "---"; the Spanish half repeats the same
- * "## 1.2.3" headers. Keeps only the bullets ("- ..."), the rest of the
- * file (the title line, the intro paragraph under a version) is prose for
- * a human reading the file, not for the few lines this shows in-game. */
-static bool section(const char *md, bool spanish, const char *ver, char *out, size_t n)
+bool update_prompt_due(void)
 {
-  const char *half = spanish ? strstr(md, "\n---\n") : md;
-  if (spanish) { if (!half) return false; half += 5; } else if (!half) return false;
-  char needle[40]; snprintf(needle, sizeof needle, "\n## %s\n", ver);
-  const char *p = strstr(half, needle);
-  if (!p) return false;
-  p += strlen(needle);
-  const char *stop1 = strstr(p, "\n## "), *stop2 = strstr(p, "\n---");
-  const char *stop = stop1 && (!stop2 || stop1 < stop2) ? stop1 : stop2;
-  size_t len = stop ? (size_t)(stop - p) : strlen(p);
-  size_t o = 0;
-  const char *line = p, *end = p + len;
-  bool any = false;
-  while (line < end && o + 1 < n) {
-    const char *nl = memchr(line, '\n', (size_t)(end - line));
-    size_t ll = nl ? (size_t)(nl - line) : (size_t)(end - line);
-    if (ll >= 2 && line[0] == '-' && line[1] == ' ') {
-      const char *s = line + 2; size_t sl = ll - 2;
-      if (any && o + 1 < n) out[o++] = '\n';
-      if (o + 2 < n) { out[o++] = '-'; out[o++] = ' '; }
-      while (sl && o + 1 < n) {               /* "**bold**" -> bold; "[t](u)" -> t */
-        if (*s == '*') { s++; sl--; continue; }
-        if (*s == '[') {
-          const char *c = memchr(s, ']', sl);
-          if (c) { size_t tl = (size_t)(c - s - 1); for (size_t i = 0; i < tl && o + 1 < n; i++) out[o++] = s[1 + i];
-                    const char *rp = strchr(c, ')'); if (rp) { sl -= (size_t)(rp - s) + 1; s = rp + 1; continue; } }
-        }
-        /* the launcher's own font has no glyph for these two (only the
-         * markdown file's human readers needed them): swap in the plain
-         * ASCII a changelog writer would've used instead of '?' showing
-         * up mid-sentence in the "what's new" box */
-        if (sl >= 3 && (unsigned char)s[0] == 0xE2 && (unsigned char)s[1] == 0x86 && (unsigned char)s[2] == 0x92) {
-          if (o + 2 < n) { out[o++] = '-'; out[o++] = '>'; }
-          s += 3; sl -= 3; continue;
-        }
-        if (sl >= 3 && (unsigned char)s[0] == 0xE2 && (unsigned char)s[1] == 0x80 && (unsigned char)s[2] == 0x94) {
-          out[o++] = '-';
-          s += 3; sl -= 3; continue;
-        }
-        out[o++] = *s++; sl--;
-      }
-      any = true;
-    }
-    line = nl ? nl + 1 : end;
-  }
-  out[o] = 0;
-  return any;
+  const Release *r=update_latest();
+  return r && (!g_cfg.update_delay || strcmp(g_cfg.update_skipped,r->version));
 }
 
-bool whatsnew_pending(char *ver, size_t vlen, char *text, size_t tlen)
+void update_dismiss(void)
 {
-  static bool done;
-  if (done) return false;
-  if (!strcmp(g_cfg.last_seen_version, HM_NATIVE_VERSION)) return false;   /* nothing skipped */
-  char path[1100]; snprintf(path, sizeof path, "%sCHANGELOG.md", config_dir());
-  FILE *f = fopen(path, "rb");
-  if (!f) { done = true; return false; }   /* no file next to the program: say nothing, not wrongly */
-  /* all of it: the Spanish half comes after the English one, past the
-   * first 16 KB since 1.5.0 (a fixed buffer cut its notes short) */
-  long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-  char *md = size > 0 && fseek(f, 0, SEEK_SET) == 0 ? malloc((size_t)size + 1) : NULL;
-  size_t got = md ? fread(md, 1, (size_t)size, f) : 0;
-  fclose(f);
-  if (!md) { done = true; return false; }
-  size_t o = 0;                            /* CRLF (a copy made on Windows) reads as LF */
-  for (size_t i = 0; i < got; i++) if (md[i] != '\r') md[o++] = md[i];
-  md[o] = 0;
-  bool spanish = !strcmp(g_cfg.language, "es");
-  bool ok = section(md, spanish, HM_NATIVE_VERSION, text, tlen);
-  free(md);
-  if (!ok) { done = true; return false; }
-  snprintf(ver, vlen, "%s", HM_NATIVE_VERSION);
-  return true;
-}
-
-void whatsnew_dismiss(void)
-{
-  snprintf(g_cfg.last_seen_version, sizeof g_cfg.last_seen_version, "%s", HM_NATIVE_VERSION);
+  if (!update_latest()) return;
+  SDL_strlcpy(g_cfg.update_skipped,latest.version,sizeof g_cfg.update_skipped);
+  g_cfg.update_delay=3;
   config_save();
 }
-#endif
+
+/* This fork publishes multilingual release notes followed by a download
+ * table. Keep one section, falling back to English or unstructured notes. */
+void update_notes(const Release *r,const char *lang,char *out,size_t capacity)
+{
+  if (!capacity) return;
+  const char *section=!strcmp(lang,"pt-BR") ? "### Novidades em portugu" :
+                      !strcmp(lang,"es") ? "### Novedades en espa" : "### What's new in English";
+  const char *p=strstr(r->notes,section);
+  if (!p) p=strstr(r->notes,"### What's new in English");
+  bool localized=p && strchr(p,'\n');
+  if (localized) p=strchr(p,'\n')+1;
+  else p=r->notes;
+  size_t n=0;
+  while (*p && n+4<capacity) {
+    if ((p==r->notes || p[-1]=='\n') && (!strncmp(p,"### Downloads",13) ||
+        !strncmp(p,"### SHA",7) || (localized && !strncmp(p,"### ",4)))) break;
+    if (!strncmp(p,"\xe2\x86\x92",3)) { out[n++]='>'; p+=3; continue; }
+    if (*p!='#' && *p!='*' && *p!='`' && *p!='\r') out[n++]=*p;
+    p++;
+  }
+  out[n]=0;
+}

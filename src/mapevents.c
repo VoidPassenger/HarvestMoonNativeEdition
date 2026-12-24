@@ -652,6 +652,7 @@ static void wake_up(uint8_t *ram, HmRegs *r, uint8_t hour)
   hm_dp_w16(ram, r, HM_PLAYER_ACTION, 0);
   uint8_t max = hm_bus_rd8(ram, db(r, HM_MAX_STAMINA));
   hm_bus_wr8(ram, db(r, HM_CURRENT_STAMINA), max);
+  if (g_hm_endurance) ram[HM_STAMINA_FRACTION]=0;
   hm_bus_wr8(ram, db(r, HM_IDLE_TIMER), 0);
   hm_dp_w16(ram, r, HM_GAME_STATE, 0x0001);                /* LDA $D2; ORA #1 */
   hm_dp_w16(ram, r, HM_PLAYER_ACTION, 0);
@@ -950,11 +951,74 @@ static bool money_at_least(uint8_t *ram, HmRegs *r, uint16_t minus_n)
   r->a = (uint16_t)((low & 0xFF00) | (uint8_t)high);
   return !(high & 0x80);
 }
+static bool at_porch(uint8_t *ram, uint16_t x, uint16_t y)
+{
+  return x==hm_bus_rd16(ram,DOOR_TABLE+9*8+4) && y==hm_bus_rd16(ram,DOOR_TABLE+9*8+6);
+}
+
+static void return_to_porch(uint8_t *ram, uint8_t next)
+{
+  ram[HM_MORNING_QUEUE]=next;
+  ram[HM_TRANSITION_MAP]=ram[HM_MAP_ID];
+  hm_wr16(ram,HM_TRANSITION_X,hm_bus_rd16(ram,DOOR_TABLE+9*8+4));
+  hm_wr16(ram,HM_TRANSITION_Y,hm_bus_rd16(ram,DOOR_TABLE+9*8+6));
+  hm_wr16(ram,HM_WEATHER_FLAGS,hm_rd16(ram,HM_WEATHER_FLAGS)|0x4000);
+}
+
+/* The inventor leaves the farmer directly below the porch. Retrace the
+   clear lane only when another script needs the farmer at the door. */
+static void resume_at_porch(uint8_t *ram, uint8_t next, bool after_inventor)
+{
+  uint16_t y=hm_bus_rd16(ram,DOOR_TABLE+9*8+6);
+  if (after_inventor && hm_rd16(ram,HM_PLAYER_X)==hm_bus_rd16(ram,DOOR_TABLE+9*8+4) &&
+      hm_rd16(ram,HM_PLAYER_Y)>y && hm_rd16(ram,HM_PLAYER_Y)<=y+96) {
+    hm_wr16(ram,HM_VISIT_Y,y);
+    ram[HM_MORNING_GRACE]=0;
+    ram[HM_MORNING_QUEUE]=MORNING_WALK;
+    return;
+  }
+  return_to_porch(ram,next);
+}
+
+static void start_queued_visit(uint8_t *ram,HmRegs *r)
+{
+  for (unsigned i=0;i<ram[HM_NEXT_VISITOR] && i<2;i++) {
+    const uint8_t *v=ram+HM_NEXT_GROUP+3*i;
+    spawn(ram,r,v[0],v[1],v[2],0xD081);
+  }
+  if (ram[HM_NEXT_INTERACTION]) stop_player(ram,r,ram[HM_NEXT_INTERACTION]);
+  ram[HM_MORNING_QUEUE]=ram[HM_NEXT_VISITOR]=ram[HM_NEXT_INTERACTION]=0;
+}
+
+/* The original scripts move the farmer a fixed distance from the porch.
+   Decide which visit is due exactly once, including its flags and RNG.
+   Return to the porch only when a second script needs it. */
+static void farm_spawn(uint8_t *ram,HmRegs *r,uint16_t slot,uint16_t group,uint16_t script,uint16_t at)
+{
+  if (ram[HM_MORNING_QUEUE]!=MORNING_ORIGINAL ||
+      at_porch(ram,hm_rd16(ram,HM_PLAYER_X),hm_rd16(ram,HM_PLAYER_Y))) {
+    spawn(ram,r,slot,group,script,at);
+    return;
+  }
+  /* The two carpenters are the only pair in a single call. */
+  if (ram[HM_NEXT_VISITOR]>=2) return;
+  unsigned i=ram[HM_NEXT_VISITOR]++;
+  ram[HM_NEXT_GROUP+i*3]=slot;
+  ram[HM_NEXT_GROUP+i*3+1]=group;
+  ram[HM_NEXT_GROUP+i*3+2]=script;
+}
+
+static void farm_stop(uint8_t *ram,HmRegs *r,uint8_t action)
+{
+  if (ram[HM_NEXT_VISITOR]) ram[HM_NEXT_INTERACTION]=action;
+  else stop_player(ram,r,action);
+}
+
 /* a girl's visit: her flag, her group, $09A3 = 0 */
 static void girl_visit(uint8_t *ram, HmRegs *r, uint32_t addr, uint16_t bit, uint16_t x, uint16_t at)
 {
   flag_on(ram, r, addr, bit);
-  spawn(ram, r, 0, x, 0, at);
+  farm_spawn(ram, r, 0, x, 0, at);
   r->a &= 0xFF00;
   hm_bus_wr8(ram, db(r, HM_VISIT_NIGHTS), 0);
 }
@@ -991,9 +1055,8 @@ static bool girls_visit(uint8_t *ram, HmRegs *r)
   return false;
 }
 
-void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
+static void farm_family(uint8_t *ram, HmRegs *r)
 {
-  HM_ROM_ENTRY(ram, r, 0x83CB69);
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_6E), 0x0002)) {
     if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0001))      spawn(ram, r, 0x13, 0x44, 0, 0xCB9C);
     else if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0004)) spawn(ram, r, 0x13, 0x44, 2, 0xCBAD);
@@ -1003,19 +1066,51 @@ void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
     spawn(ram, r, 0x14, 0x45, 1, 0xCBE3);
   if (flag(ram, r, WRAM_LONG(HM_FLAGS_6E), 0x0008) && word_at_least(ram, r, WRAM_LONG(HM_KID2_AGE), 0x003C))
     spawn(ram, r, 0x15, 0x45, 4, 0xCC06);
+}
+
+/* Foreground carpenters must finish talking and leave. The sawing and
+   hammering scripts occupy slots 9/10 all day and can run beside Milo. */
+enum { HOUSE_DIALOGUE=1, HOUSE_BUILDING, OUTBUILDING_WORK };
+
+static unsigned farm_house_crew(uint8_t *ram,HmRegs *r)
+{
+  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0040)) {
+    farm_spawn(ram, r, 9, 0, 0x2C, 0xD00E);
+    farm_stop(ram, r, 0x47);
+    r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_66)) & 0xFFBF);
+    hm_bus_wr16(ram, WRAM_LONG(HM_FLAGS_66), r->a);
+    return HOUSE_DIALOGUE;
+  }
+  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0080) && byte_of(ram, r, WRAM_LONG(HM_BUILD_NIGHTS))) {
+    farm_spawn(ram, r, 0, 0, 0x2E, 0xD05B);
+    return HOUSE_BUILDING;
+  }
+  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0100)) {
+    r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_66)) & 0xFEFF);
+    hm_bus_wr16(ram, WRAM_LONG(HM_FLAGS_66), r->a);
+    farm_spawn(ram, r, 9, 0, 0x36, 0xD081);
+    farm_spawn(ram, r, 0x0A, 0, 0x37, 0xD090);
+    farm_stop(ram, r, 0x48);
+    return HOUSE_DIALOGUE;
+  }
+  return 0;
+}
+
+static void farm_events(uint8_t *ram,HmRegs *r,bool crew_handled)
+{
   if (girls_visit(ram, r)) return;
 
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_5A), 0x0002)) { spawn(ram, r, 7, 0, 0x20, 0xCE71); stop_player(ram, r, 0x42); return; }
-  if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0001)) { spawn(ram, r, 0, 0x0A, 2, 0xCEA9); return; }
+  if (flag(ram, r, WRAM_LONG(HM_FLAGS_5A), 0x0002)) { farm_spawn(ram, r, 7, 0, 0x20, 0xCE71); farm_stop(ram, r, 0x42); return; }
+  if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0001)) { farm_spawn(ram, r, 0, 0x0A, 2, 0xCEA9); return; }
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0020)) {
-    spawn(ram, r, 0, 0x0C, 0, 0xCEC4);
+    farm_spawn(ram, r, 0, 0x0C, 0, 0xCEC4);
     seen(ram, r, 0x0020);
     r->a = (uint16_t)((r->a & 0xFF00) | 3);
     hm_bus_wr8(ram, db(r, HM_NAME_FOR), 3);
     return;
   }
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0080)) {
-    spawn(ram, r, 0, 0x0C, 1, 0xCEF3);
+    farm_spawn(ram, r, 0, 0x0C, 1, 0xCEF3);
     hm_bus_wr16(ram, WRAM_LONG(HM_DOG_X), 0x0078);
     r->a = 0x01A8;
     hm_bus_wr16(ram, WRAM_LONG(HM_DOG_Y), 0x01A8);
@@ -1026,44 +1121,32 @@ void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
   bool skip_mornings = false;
   if (!byte_below(ram, r, db(r, HM_WEATHER_TOMORROW), 6) && byte_is(ram, r, WRAM_LONG(HM_HOUR), 6) &&
       !byte_of(ram, r, WRAM_LONG(HM_MINUTES))) {
-    if (!byte_of(ram, r, WRAM_LONG(HM_SECONDS))) { spawn(ram, r, 6, 0x24, 0, 0xCF3D); return; }
+    if (!byte_of(ram, r, WRAM_LONG(HM_SECONDS))) { farm_spawn(ram, r, 6, 0x24, 0, 0xCF3D); return; }
     skip_mornings = true;
   }
   if (!skip_mornings) {
-    if (flag(ram, r, WRAM_LONG(HM_FLAGS_70), 0x0002) && six_sharp(ram, r)) { spawn(ram, r, 6, 0x24, 2, 0xCF6E); return; }
-    if (flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0010) && six_sharp(ram, r)) { spawn(ram, r, 6, 0x24, 3, 0xCF9F); return; }
+    if (flag(ram, r, WRAM_LONG(HM_FLAGS_70), 0x0002) && six_sharp(ram, r)) { farm_spawn(ram, r, 6, 0x24, 2, 0xCF6E); return; }
+    if (flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0010) && six_sharp(ram, r)) { farm_spawn(ram, r, 6, 0x24, 3, 0xCF9F); return; }
     if (!flag(ram, r, WRAM_LONG(HM_FLAGS_70), 0x0001) && !byte_of(ram, r, WRAM_LONG(HM_YEAR)) && byte_is(ram, r, WRAM_LONG(HM_SEASON), 1) &&
         byte_below(ram, r, WRAM_LONG(HM_DAY), 0x14) && six_sharp(ram, r)) {
       flag_on(ram, r, WRAM_LONG(HM_FLAGS_70), 0x0001);
-      spawn(ram, r, 0x0B, 0x24, 1, 0xCFF3);
+      farm_spawn(ram, r, 0x0B, 0x24, 1, 0xCFF3);
       return;
     }
   }
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0040)) {
-    spawn(ram, r, 9, 0, 0x2C, 0xD00E);
-    stop_player(ram, r, 0x47);
-    r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_66)) & 0xFFBF);
-    hm_bus_wr16(ram, WRAM_LONG(HM_FLAGS_66), r->a);
-    return;
-  }
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0080) && byte_of(ram, r, WRAM_LONG(HM_BUILD_NIGHTS))) { spawn(ram, r, 0, 0, 0x2E, 0xD05B); return; }
-  if (flag(ram, r, WRAM_LONG(HM_FLAGS_66), 0x0100)) {
-    r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_66)) & 0xFEFF);
-    hm_bus_wr16(ram, WRAM_LONG(HM_FLAGS_66), r->a);
-    spawn(ram, r, 9, 0, 0x36, 0xD081);
-    spawn(ram, r, 0x0A, 0, 0x37, 0xD090);
-    stop_player(ram, r, 0x48);
-    return;
-  }
+  /* The native list above includes deliveries and time-sensitive morning
+     visitors. Keep that priority even when the crew went first, but don't
+     spawn the same builders again or advance past their original turn. */
+  if (crew_handled || farm_house_crew(ram,r)) return;
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0100) && byte_is(ram, r, WRAM_LONG(HM_HORSE_AGE), 0x15)) {
     flag_on(ram, r, WRAM_LONG(HM_FLAGS_64), 0x0100);
-    spawn(ram, r, 0x0B, 0, 0x1D, 0xD0DD);
-    stop_player(ram, r, 0x49);
+    farm_spawn(ram, r, 0x0B, 0, 0x1D, 0xD0DD);
+    farm_stop(ram, r, 0x49);
     return;
   }
   if (byte_of(ram, r, WRAM_LONG(HM_YEAR)) && six_sharp(ram, r) && !flag(ram, r, db(r, HM_WEATHER_FLAGS), 0x001A) &&
       money_at_least(ram, r, 0xF448) && !flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x0400)) {
-    spawn(ram, r, 0, 0x13, 0, 0xD151);
+    farm_spawn(ram, r, 0, 0x13, 0, 0xD151);
     seen(ram, r, 0x0400);
     return;
   }
@@ -1071,21 +1154,21 @@ void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
       byte_is(ram, r, WRAM_LONG(HM_WEEKDAY), 6) && !flag(ram, r, db(r, HM_WEATHER_FLAGS), 0x001A) &&
       flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x00C0) && !flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x4000)) {
     seen(ram, r, 0x4000);
-    spawn(ram, r, 0, 0x16, 0, 0xD1C9);
+    farm_spawn(ram, r, 0, 0x16, 0, 0xD1C9);
     return;
   }
   if (byte_is(ram, r, WRAM_LONG(HM_SEASON), 2) && visitor_day(ram, r) && !flag(ram, r, db(r, HM_WEATHER_FLAGS), 0x001A) &&
       flag(ram, r, WRAM_LONG(HM_FLAGS_64), 0x00C0) && flag(ram, r, WRAM_LONG(HM_FLAGS_68), 0x2000) && !flag(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0100)) {
     flag_on(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0080);
-    spawn(ram, r, 0, 0x18, 0, 0xD239);
+    farm_spawn(ram, r, 0, 0x18, 0, 0xD239);
     return;
   }
   if (!flag(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0800)) {
-    if (flag(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0400)) { spawn(ram, r, 0, 0x29, 0, 0xD299); return; }
+    if (flag(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0400)) { farm_spawn(ram, r, 0, 0x29, 0, 0xD299); return; }
     if (!flag(ram, r, db(r, HM_WEATHER_FLAGS), 0x001E) && flag(ram, r, WRAM_LONG(HM_FLAGS_6E), 0x0400) &&
         !byte_below(ram, r, WRAM_LONG(HM_CHICKEN_N), 6) && six_sharp(ram, r)) {
       flag_on(ram, r, WRAM_LONG(HM_FLAGS_6A), 0x0400);
-      spawn(ram, r, 0, 0x29, 0, 0xD299);
+      farm_spawn(ram, r, 0, 0x29, 0, 0xD299);
       return;
     }
   }
@@ -1095,11 +1178,171 @@ void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
   hm_RNGReturn0toA(ram, r);
   hm_rtl(ram, r);
   if ((uint8_t)r->a) return;                                /* BNE */
-  spawn(ram, r, 0, 0x23, 0, 0xD2D1);
+  farm_spawn(ram, r, 0, 0x23, 0, 0xD2D1);
   r->a = 0x0002;
   hm_jsl(ram, r, 0xD2DD, 0x83);
   hm_AddPlayerHappiness(ram, r);
   hm_rtl(ram, r);
+}
+
+static bool farm_slot_used(const uint8_t *ram, unsigned slot)
+{
+  return (ram[hm_event_address(slot) + SLOT_IN_USE] & 1) != 0;
+}
+
+void (*g_hm_fence_work_text)(bool finished);
+
+void hm_MapEvent_Farm(uint8_t *ram, HmRegs *r)
+{
+  HM_ROM_ENTRY(ram, r, 0x83CB69);
+  bool from_house = at_porch(ram,hm_bus_rd16(ram,db(r,HM_TRANSITION_X)),hm_bus_rd16(ram,db(r,HM_TRANSITION_Y)));
+  ram[HM_LIVESTOCK_NOTICE_QUEUED] = from_house && ram[HM_LIVESTOCK_NOTICE] && g_hm_livestock_work_text;
+  farm_family(ram,r);
+  ram[HM_FENCE_MORNING]=0;
+  if (from_house && ram[HM_MORNING_QUEUE]==MORNING_MESSENGER) {
+    ram[HM_MORNING_QUEUE]=MORNING_ORIGINAL;
+    return;
+  }
+  if (from_house && ram[HM_MORNING_QUEUE]==MORNING_PORCH) {
+    start_queued_visit(ram,r);
+    return;
+  }
+  ram[HM_NEXT_VISITOR]=ram[HM_NEXT_INTERACTION]=0;
+  ram[HM_MORNING_QUEUE]=ram[HM_MORNING_GRACE]=ram[HM_MORNING_WORK]=0;
+  bool messenger=from_house && g_hm_farm_visit_queued && g_hm_farm_visit_queued(true);
+  if (from_house && (messenger || ram[HM_LIVESTOCK_NOTICE_QUEUED] || hm_helper_visit_due(ram) ||
+      hm_sack_visit_due(ram) || (ram[HM_FENCE_NOTICE] && g_hm_fence_work_text)))
+    ram[HM_MORNING_QUEUE]=MORNING_CREW;
+  if (from_house && ram[HM_FENCE_NOTICE] && g_hm_fence_work_text) {
+    ram[HM_FENCE_MORNING] = 1;
+    spawn(ram, r, 9, 0, 0x36, 0xD081);
+    stop_player(ram, r, 0x48);
+    hm_bus_wr8(ram, db(r, HM_INTERACTION_STEP), 6);
+    return;
+  }
+  if (!ram[HM_MORNING_QUEUE]) farm_events(ram,r,false);
+  else if (!ram[HM_LIVESTOCK_NOTICE_QUEUED])
+    ram[HM_MORNING_WORK]=farm_house_crew(ram,r);
+}
+
+static bool farm_visitor_slots_busy(const uint8_t *ram)
+{
+  return farm_slot_used(ram, 0) || farm_slot_used(ram, 6) ||
+         farm_slot_used(ram, 7) || farm_slot_used(ram, 0x0B);
+}
+
+static bool farm_carpenter_slots_busy(const uint8_t *ram)
+{
+  return farm_slot_used(ram, 9) || farm_slot_used(ram, 0x0A);
+}
+
+bool hm_farm_morning_busy(const uint8_t *ram)
+{
+  return ram[HM_INPUT_STATE] != 1 || (hm_rd16(ram, HM_GAME_STATE) & 0x40C0) != 0x4000 ||
+      (hm_rd16(ram, HM_FLAGS_5A) & 0xC400) != 0x8000 || farm_visitor_slots_busy(ram);
+}
+
+bool (*g_hm_farm_visit_queued)(bool entering);
+
+static void start_livestock_farm_event(uint8_t *ram, HmRegs *r, bool entering)
+{
+  if (ram[HM_MAP_ID] >= 4 || ram[HM_FENCE_MORNING]) return;
+  bool notice = ram[HM_LIVESTOCK_NOTICE_QUEUED] && ram[HM_LIVESTOCK_NOTICE] && g_hm_livestock_work_text;
+  bool fence_work = ram[HM_FENCE_UPGRADE] == HM_FENCE_WORKING;
+  if (!notice && ram[HM_MORNING_QUEUE] &&
+      (ram[HM_MORNING_QUEUE]!=MORNING_CREW || ram[HM_MORNING_WORK] || !entering)) return;
+  if (!notice && fence_work && !farm_carpenter_slots_busy(ram)) {
+    if (ram[HM_MORNING_QUEUE]) ram[HM_MORNING_WORK]=OUTBUILDING_WORK;
+    /* The original sawyer's script can run on its own beside the lumber stack. */
+    HmRegs scene = *r;
+    spawn(ram, &scene, 9, 0, 0x36, 0xD081);
+    uint32_t script = hm_rom_at(0xB39313);
+    unsigned slot = hm_event_address(9);
+    hm_wr16(ram, slot + SLOT_SCRIPT, (uint16_t)script);
+    ram[slot + SLOT_SCRIPT_BANK] = (uint8_t)(script >> 16);
+    return;
+  }
+  if (!notice && !hm_livestock_working(ram)) return;
+  if (farm_carpenter_slots_busy(ram) ||
+      (entering ? farm_visitor_slots_busy(ram) : hm_farm_morning_busy(ram))) return;
+  if (notice && !ram[HM_MORNING_QUEUE] && g_hm_farm_visit_queued && g_hm_farm_visit_queued(false)) return;
+  HmRegs scene = *r;
+  if (notice) {
+    ram[HM_LIVESTOCK_NOTICE_QUEUED] = 0;
+    spawn(ram, &scene, 9, 0, 0x36, 0xD081);
+    spawn(ram, &scene, 0x0A, 0, 0x37, 0xD090);
+    stop_player(ram, &scene, 0x48);
+    hm_bus_wr8(ram, db(&scene, HM_INTERACTION_STEP), 4);
+  } else {
+    if (ram[HM_MORNING_QUEUE]) ram[HM_MORNING_WORK]=OUTBUILDING_WORK;
+    spawn(ram, &scene, 0, 0, 0x2E, 0xD05B);
+  }
+}
+
+void hm_livestock_farm_events(uint8_t *ram, HmRegs *r)
+{
+  if (ram[HM_MAP_ID]>=4) return;
+  if (ram[HM_FENCE_MORNING] && !ram[HM_FENCE_NOTICE] &&
+      !farm_carpenter_slots_busy(ram) && !hm_farm_morning_busy(ram)) {
+    ram[HM_FENCE_MORNING]=0;
+    ram[HM_MORNING_QUEUE]=MORNING_CREW;
+  }
+  start_livestock_farm_event(ram,r,false);
+  uint8_t *queue=ram+HM_MORNING_QUEUE;
+  if (*queue==MORNING_WALK) {
+    if (at_porch(ram,hm_rd16(ram,HM_PLAYER_X),hm_rd16(ram,HM_PLAYER_Y))) {
+      hm_wr16(ram,HM_PLAYER_DIRECTION,0);
+      hm_wr16(ram,HM_PLAYER_TURN,0);
+      hm_wr16(ram,HM_PLAYER_FACING,0);
+      hm_wr16(ram,HM_ANIM_REQUEST,0);
+      if (ram[HM_NEXT_VISITOR]) {
+        HmRegs scene=*r;
+        start_queued_visit(ram,&scene);
+      } else *queue=MORNING_ORIGINAL;
+    } else if (++ram[HM_MORNING_GRACE]>=150) {
+      /* A blocked path must not strand a queued delivery. */
+      return_to_porch(ram,ram[HM_NEXT_VISITOR] ? MORNING_PORCH : MORNING_MESSENGER);
+    }
+    return;
+  }
+  unsigned work=ram[HM_MORNING_WORK];
+  bool working=work==HOUSE_BUILDING || work==OUTBUILDING_WORK;
+  if (!*queue || *queue==MORNING_PORCH || *queue==MORNING_MESSENGER || ram[HM_FENCE_MORNING] ||
+      (!working && farm_carpenter_slots_busy(ram)) ||
+      hm_farm_morning_busy(ram) || (hm_rd16(ram,HM_WEATHER_FLAGS)&0x4000)) return;
+  if (*queue==MORNING_CREW) {
+    if (ram[HM_LIVESTOCK_NOTICE_QUEUED] && ram[HM_LIVESTOCK_NOTICE] && g_hm_livestock_work_text) return;
+    /* A fence or livestock completion notice may have needed the same
+       actor slots on entry. Run the house event now, still at the porch. */
+    if (!work) {
+      HmRegs crew=*r;
+      ram[HM_MORNING_WORK]=farm_house_crew(ram,&crew);
+      if (ram[HM_MORNING_WORK]) return;
+    }
+    *queue=hm_helper_visit_due(ram) ? MORNING_HIRE : hm_sack_visit_due(ram) ? MORNING_BAG : MORNING_ORIGINAL;
+  }
+  bool after_inventor=false;
+  if (*queue==MORNING_HIRE || *queue==MORNING_BAG) {
+    bool hire=*queue==MORNING_HIRE;
+    if (hire ? (g_hm_cottage_on && ram[HM_HELPER_STEP]) : ram[HM_VISIT_TICK]) return;
+    /* A visitor may have no clear path. Never hold the clock indefinitely. */
+    if ((hire ? hm_helper_visit_due(ram) : hm_sack_visit_due(ram)) &&
+        ++ram[HM_MORNING_GRACE]<60) return;
+    after_inventor=!hire && !hm_sack_visit_due(ram);
+    *queue=MORNING_ORIGINAL;
+  }
+  if (g_hm_farm_visit_queued && g_hm_farm_visit_queued(false)) {
+    /* The messenger's route is the path below the farmhouse, even after
+       the player has walked Milo to the cottage at the back of the farm. */
+    if (!at_porch(ram,hm_rd16(ram,HM_PLAYER_X),hm_rd16(ram,HM_PLAYER_Y)))
+      resume_at_porch(ram,MORNING_MESSENGER,after_inventor);
+    return;
+  }
+  ram[HM_MORNING_WORK]=0;
+  HmRegs scene=*r;
+  farm_events(ram,&scene,work==HOUSE_DIALOGUE || work==HOUSE_BUILDING);
+  if (ram[HM_NEXT_VISITOR]) resume_at_porch(ram,MORNING_PORCH,after_inventor);
+  else *queue=0;
 }
 
 /* ── DED3, the player's house (maps $15-$17, its three sizes) ───────────
@@ -1330,11 +1573,21 @@ void hm_StartMapEvents(uint8_t *ram, HmRegs *r)
   r->a = (uint16_t)(map << 1);                               /* REP #$20; ASL; TAX */
   r->c = 0;
   r->x = r->a;
+  if (map != HM_COTTAGE_ROOM) ram[HM_COTTAGE_INSIDE] = 0;
+  if (map >= 4) {
+    /* A forced trip can bypass the last farm frame. Release temporary
+       scene locks here, keeping undelivered notices and hire dates. */
+    ram[HM_FENCE_MORNING]=ram[HM_LIVESTOCK_NOTICE_QUEUED]=0;
+    ram[HM_MORNING_WORK]=ram[HM_MORNING_QUEUE]=ram[HM_NEXT_VISITOR]=ram[HM_NEXT_INTERACTION]=0;
+    ram[HM_VISIT_TICK]=ram[HM_VISIT_WAIT]=0;
+  }
   if (map < 0x60) {
     if (g_hm_map_events) g_hm_map_events(ram, false);        /* host: before and after */
     hm_push8(ram, r, 0xCA); hm_push8(ram, r, 0xA7);          /* JSR ($CAA9,X) */
-    MAP_EVENTS[map](ram, r);
+    if (!ram[HM_COTTAGE_INSIDE]) MAP_EVENTS[map](ram, r);
     hm_pull8(ram, r); hm_pull8(ram, r);
     if (g_hm_map_events) g_hm_map_events(ram, true);
+    /* Load the crew before the fade-in, unless a visit has reserved the scene. */
+    if (map < 4) start_livestock_farm_event(ram, r, true);
   }
 }

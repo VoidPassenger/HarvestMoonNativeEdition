@@ -261,7 +261,14 @@ int gamefont_width(const char *s)
  * shadow and the box's checks, 0 left as it is (the picture behind) */
 int gamefont_text_box(int x, int y, const char *s, uint32_t ink, uint32_t dark)
 {
-  int x0 = x;
+  return gamefont_text_box_fit(x, y, s, ink, dark, 0);
+}
+
+/* Tighten the spacing only for names that exceed the available width.
+ * Leave the glyphs and the line height intact. */
+int gamefont_text_box_fit(int x, int y, const char *s, uint32_t ink, uint32_t dark, int limit)
+{
+  int x0 = x, width = limit ? gamefont_width(s) : 0;
   while (*s) {
     uint8_t px[16][16];
     int w = next_glyph(&s, px);
@@ -269,7 +276,12 @@ int gamefont_text_box(int x, int y, const char *s, uint32_t ink, uint32_t dark)
       for (int i = 0; i < w; i++)
         if (px[j][i] == 3) ui_px(x + i, y + j, ink);
         else if (px[j][i] == 2 || (px[j][i] == 1 && ((x + i + y + j) & 1))) ui_px(x + i, y + j, dark);
-    x += w;
+    if (limit >= w && width > limit && *s) {
+      int advance = w * (limit - w) / (width - w);
+      x += advance;
+      limit -= advance;
+      width -= w;
+    } else x += w;
   }
   return x - x0;
 }
@@ -285,6 +297,40 @@ int gamefont_text(int x, int y, const char *s, uint32_t ink)
     x += w;
   }
   return x - x0;
+}
+
+/* Diary names store four ROM glyph codes, padded with spaces. */
+int gamefont_saved_name(int x, int y, const uint8_t name[4], uint32_t ink)
+{
+  int len = 4, start = x;
+  bool visible = false;
+  while (len && name[len - 1] == 0xB1) len--;
+  char text[5]={0};
+  for (int i=0;i<len;i++) {
+    unsigned c=name[i];
+    if (c==0xB1) text[i]=' ';
+    else if (c>=0xBC && c<=0xC5) text[i]='0'+c-0xBC;
+    else if (hm_japanese() && c>=JP_A && c<JP_A+26) text[i]='A'+c-JP_A;
+    else if (!hm_japanese() && c<52) text[i]=c<26 ? 'a'+c : 'A'+c-26;
+    else break;
+  }
+  if (len && text[len-1]) return ui_text(UI_BODY,x,y+13,text,ink)-x;
+  for (int n = 0; n < len; n++) {
+    unsigned code = name[n];
+    int tiles = hm_wide_letters() && (code < 0xBC || code > 0xC5) ? 2 : 1;
+    if (code != 0xB1) {
+      uint8_t px[16][16];
+      read_letter(code, tiles, px);
+      for (int row = 0; row < 16; row++)
+        for (int col = 0; col < 8 * tiles; col++)
+          if (px[row][col] == 3) {
+            ui_px(x + col, y + row, ink);
+            visible = true;
+          }
+    }
+    x += 8 * tiles;
+  }
+  return visible ? x - start : 0;
 }
 
 int gamefont_wrap(int x, int y, int w, const char *s, uint32_t ink)

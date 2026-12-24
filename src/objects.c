@@ -41,7 +41,7 @@
 #define SPRITES_86       HM_ROM(0x868080)   /* ROM: sprite -> its entry, bank $86 */
 #define SPRITES_87       HM_ROM(0x878080)   /* ROM: the same for sprites $262+ */
 #define FIRST_SPRITE_87  0x0262
-#define PIECE_SLOT       0x7F0F00   /* piece -> graphics slot ($FF = none) */
+#define PIECE_SLOT       WRAM_LONG(HM_OBJ_PIECE_CACHE)
 #define PIECE_QUEUE      0x7EA220   /* 64 x (piece, where to put the slot) */
 #define SLOT_USERS       0x7EA320   /* slot * 4 -> how many pieces use it */
 #define MAP_OBJECT_SIZE  0x10
@@ -144,13 +144,73 @@ static uint16_t pull16(uint8_t *ram, HmRegs *r)
   return (uint16_t)(lo | hm_pull8(ram, r) << 8);
 }
 /* `addr,X` with the data bank: may run on into the next bank */
+/* Expanded farms can have both herds outdoors. Keep the first 40
+ * objects and their draw order at the original addresses. */
+enum { EXTRA_OBJECTS = 0xED40, EXTRA_ORDER = 0xEF80 };
+_Static_assert(HM_EXTRA_EVENTS + (HM_EXPANDED_EVENT_SLOTS - HM_BASE_EVENT_SLOTS - 1) * 64
+               <= 0x10000 + EXTRA_OBJECTS, "animal events overlap sprites");
+_Static_assert(EXTRA_OBJECTS + (GOBJ_EXPANDED_MAX - GOBJ_MAX) * GOBJ_SIZE <= EXTRA_ORDER,
+               "extra sprites overlap draw order");
+_Static_assert(0x10000 + EXTRA_ORDER + GOBJ_EXPANDED_MAX - GOBJ_MAX < HM_EXTRA_INCUBATOR_EVENT &&
+               HM_EXTRA_INCUBATOR_EVENT + 64 <= 0x1F000, "incubator event outside reserved space");
 static uint32_t abs_x(const HmRegs *r, uint16_t addr, uint16_t x)
 {
+  if (addr >= HM_GAME_OBJECTS && addr < HM_GAME_OBJECTS + GOBJ_SIZE &&
+      x >= GOBJ_MAX * GOBJ_SIZE && x < GOBJ_EXPANDED_MAX * GOBJ_SIZE)
+    return 0x7F0000 + EXTRA_OBJECTS + x - GOBJ_MAX * GOBJ_SIZE + addr - HM_GAME_OBJECTS;
+  if (addr == DRAW_ORDER && x >= GOBJ_MAX && x <= GOBJ_EXPANDED_MAX)
+    return 0x7F0000 + EXTRA_ORDER + x - GOBJ_MAX;
   return (((uint32_t)r->db << 16 | addr) + x) & 0xFFFFFF;
+}
+static uint16_t object_offset_for_index(uint8_t *ram, uint16_t index)
+{
+  /* Creation walks records in strides of 36. The original table's entry
+   * for object 36 points inside the next record on crowded farms. */
+  if (index == 36 || (index >= GOBJ_MAX && index < GOBJ_EXPANDED_MAX))
+    return (uint16_t)(index * GOBJ_SIZE);
+  return hm_bus_rd16(ram, (GOBJ_OFFSETS + (uint16_t)(index << 1)) & 0xFFFFFF);
 }
 static uint32_t abs_db(const HmRegs *r, uint16_t addr)
 {
   return (uint32_t)r->db << 16 | addr;
+}
+
+/* Two full herds can request more than 64 pieces on the same frame.
+ * Retain the original ring until full, including in old quick states.
+ * Offsets from $100 select the larger ring in unused bank $7F. */
+enum { HERD_QUEUE = 0x1F000, HERD_QUEUE_BYTES = 0x800, HERD_QUEUE_START = 0x100 };
+_Static_assert(HERD_QUEUE + HERD_QUEUE_BYTES <= HM_WORKSHOP, "sprite queue overlaps workshop");
+_Static_assert(HM_MORNING_END <= HM_FENCE_UPGRADE, "workshop overlaps farm data");
+static uint32_t queue_entry(uint16_t at)
+{
+  return at < HERD_QUEUE_START ? PIECE_QUEUE + at :
+         WRAM_LONG(HERD_QUEUE) + at - HERD_QUEUE_START;
+}
+static uint16_t queue_next(uint16_t at)
+{
+  if (at < HERD_QUEUE_START) return (at + 4) & 0xFF;
+  return at + 4 < HERD_QUEUE_START + HERD_QUEUE_BYTES ? at + 4 : HERD_QUEUE_START;
+}
+/* An invalid count in an old state must never walk into another object. */
+static uint8_t piece_count(uint8_t count)
+{
+  return count <= GOBJ_SIZE - GOBJ_PIECE_SLOTS ? count : 0;
+}
+
+/* Old overcrowded farm states can have sprites waiting for uploads
+ * that were overwritten before the state was saved. */
+bool hm_missing_farm_sprites(const uint8_t *ram)
+{
+  if (hm_rd16(ram, QUEUE_IN) != hm_rd16(ram, QUEUE_OUT)) return false;
+  unsigned count = hm_rd16(ram, HM_GOBJ_COUNT);
+  for (unsigned i = 0; i < count && i < GOBJ_EXPANDED_MAX; ++i) {
+    const uint8_t *obj = ram + (i < GOBJ_MAX ? HM_GAME_OBJECTS + i * GOBJ_SIZE :
+                               0x10000 + EXTRA_OBJECTS + (i - GOBJ_MAX) * GOBJ_SIZE);
+    if (hm_rd16(obj, GOBJ_STATUS) != GOBJ_IN_USE) continue;
+    for (unsigned n = 0; n < piece_count(obj[GOBJ_PIECE_COUNT]); ++n)
+      if (obj[GOBJ_PIECE_SLOTS+n] >= 64) return true;
+  }
+  return false;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -159,8 +219,7 @@ static uint32_t abs_db(const HmRegs *r, uint16_t addr)
  * Already loaded: one more user of its slot; $B3 = A = Y = the slot.
  * Not loaded: queued for the loader; $B3 = A = $FFFF, X = the queue entry.
  * If the queue is full the original waits ("CMP $BB; BEQ" to itself) for
- * the NMI to empty a place; the rewrite cannot wait (the fuzz never fills
- * the queue).
+ * the NMI to empty a place. The rewrite grows the queue instead.
  * C: in the queue case, the new $BD >= $BB; otherwise 0.
  * ───────────────────────────────────────────────────────────────────────── */
 void hm_LoadSpriteComponent(uint8_t *ram, HmRegs *r)
@@ -169,7 +228,7 @@ void hm_LoadSpriteComponent(uint8_t *ram, HmRegs *r)
   uint16_t piece = hm_dp_r16(ram, r, PIECE_NUM);
   uint8_t slot = hm_bus_rd8(ram, (PIECE_SLOT + piece) & 0xFFFFFF);
   r->y = slot;
-  if (slot != 0xFF) {
+  if (slot < 64) {
     r->x = (uint16_t)(slot << 2);
     uint32_t users = (SLOT_USERS + r->x) & 0xFFFFFF;
     hm_bus_wr16(ram, users, (uint16_t)(hm_bus_rd16(ram, users) + 1));
@@ -179,13 +238,22 @@ void hm_LoadSpriteComponent(uint8_t *ram, HmRegs *r)
     return;
   }
   uint16_t at = hm_dp_r16(ram, r, QUEUE_IN);
-  uint16_t next = (uint16_t)(at + 4);
-  if (next == 0x0100) next = 0;                          /* 64 entries, then wrap */
+  uint16_t out = hm_dp_r16(ram, r, QUEUE_OUT);
+  if (at < HERD_QUEUE_START && queue_next(at) == out) {
+    /* Preserve FIFO order even if the old queue wrapped before filling. */
+    at = HERD_QUEUE_START;
+    for (unsigned i = 0; i < 63; ++i, at += 4, out = queue_next(out)) {
+      hm_bus_wr16(ram, queue_entry(at), hm_bus_rd16(ram, queue_entry(out)));
+      hm_bus_wr16(ram, queue_entry(at)+2, hm_bus_rd16(ram, queue_entry(out)+2));
+    }
+    hm_dp_w16(ram, r, QUEUE_OUT, HERD_QUEUE_START);
+  }
+  uint16_t next = queue_next(at);
   r->c = next >= hm_dp_r16(ram, r, QUEUE_OUT);           /* the CMP $BB of the wait */
   hm_dp_w16(ram, r, QUEUE_IN, next);
   r->x = at;
-  hm_bus_wr16(ram, (PIECE_QUEUE + at) & 0xFFFFFF, piece);
-  hm_bus_wr16(ram, (PIECE_QUEUE + QUEUE_SLOT_AT + at) & 0xFFFFFF, hm_dp_r16(ram, r, PIECE_SLOT_AT));
+  hm_bus_wr16(ram, queue_entry(at), piece);
+  hm_bus_wr16(ram, queue_entry(at) + QUEUE_SLOT_AT, hm_dp_r16(ram, r, PIECE_SLOT_AT));
   r->a = 0xFFFF;
   hm_dp_w16(ram, r, PIECE_NUM, 0xFFFF);
 }
@@ -205,11 +273,11 @@ void hm_LoadGameObjectComponents(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x858AE5);
   uint16_t obj = hm_dp_r16(ram, r, OBJ_OFFSET);
   hm_dp_w16(ram, r, PIECE_LIST, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_LIST, obj)));
-  uint8_t pieces = hm_bus_rd8(ram, hm_dp_long(ram, r, PIECE_LIST, 0));
+  uint8_t pieces = piece_count(hm_bus_rd8(ram, hm_dp_long(ram, r, PIECE_LIST, 0)));
   *hm_dp(ram, r, PIECES_LEFT) = pieces;
   hm_bus_wr8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, obj), pieces);
   *hm_dp(ram, r, PIECES_LEFT + 1) = 0;
-  uint16_t first = (uint16_t)(obj + HM_GAME_OBJECTS);    /* CLC; ADC #$019C */
+  uint16_t first = (uint16_t)abs_x(r, HM_GAME_OBJECTS, obj);    /* CLC; ADC #$019C */
   r->c = (uint32_t)first + GOBJ_PIECE_SLOTS > 0xFFFF;    /* CLC; ADC #$0014 */
   hm_dp_w16(ram, r, SLOT_BYTE_AT, (uint16_t)(first + GOBJ_PIECE_SLOTS));
 
@@ -257,7 +325,7 @@ void hm_CreateGameObject(uint8_t *ram, HmRegs *r)
   *hm_dp(ram, r, PIECE_LIST_BANK) = bank;
 
   uint16_t handed_out = hm_dp_r16(ram, r, HM_GOBJ_COUNT);
-  if (handed_out != GOBJ_MAX) {
+  if (handed_out < (hm_livestock_expanded(ram) ? GOBJ_EXPANDED_MAX : GOBJ_MAX)) {
     handed_out++;
     hm_dp_w16(ram, r, HM_GOBJ_COUNT, handed_out);
   }
@@ -400,6 +468,8 @@ void hm_ReleaseSpriteSlot(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x858C9F);
   uint16_t slot = hm_dp_r16(ram, r, PIECE_NUM);
+  /* A stale slot from an older state must not decrement field data. */
+  if (slot >= 64) return;
   r->c = (slot >> 14) & 1;                                 /* the second ASL */
   r->x = (uint16_t)(slot << 2);
   uint32_t users = (SLOT_USERS + r->x) & 0xFFFFFF;
@@ -410,7 +480,7 @@ void hm_ReleaseSpriteSlot(uint8_t *ram, HmRegs *r)
 /* LDA #0; XBA; LDA +13,X (8-bit), TAY: the number of pieces */
 static uint16_t pieces_of(uint8_t *ram, HmRegs *r, uint16_t x)
 {
-  r->a = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, x));
+  r->a = piece_count(hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, x)));
   return r->a;
 }
 
@@ -451,7 +521,7 @@ void hm_FreeSpritePieces(uint8_t *ram, HmRegs *r)
   while (y != 0) {
     uint8_t slot = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_SLOTS, x));
     r->a = (uint16_t)((r->a & 0xFF00) | slot);
-    if (slot != 0xFF) {
+    if (slot < 64) {
       *hm_dp(ram, r, PIECE_NUM) = slot;
       *hm_dp(ram, r, PIECE_NUM + 1) = 0;
       r->a = (uint16_t)((r->a & 0xFF00) | 0xFF);
@@ -476,9 +546,10 @@ void hm_DestroyGameObject(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x8581A2);
   uint16_t n = hm_dp_r16(ram, r, HM_OBJ_NUMBER);
+  if (n >= GOBJ_EXPANDED_MAX) return;
   r->c = (n >> 15) & 1;                                    /* ASL */
   r->x = (uint16_t)(n << 1);
-  uint16_t obj = hm_bus_rd16(ram, (GOBJ_OFFSETS + r->x) & 0xFFFFFF);
+  uint16_t obj = object_offset_for_index(ram, (uint16_t)(r->x >> 1));
   hm_dp_w16(ram, r, OBJ_OFFSET, obj);
   push16(ram, r, RET_1A2_CHECK);
   hm_CheckSpritePiecesLoaded(ram, r);
@@ -520,7 +591,7 @@ static uint16_t object_offset(uint8_t *ram, HmRegs *r)
   uint16_t n = hm_dp_r16(ram, r, HM_OBJ_NUMBER);
   r->c = (n >> 15) & 1;                                    /* ASL */
   r->x = (uint16_t)(n << 1);
-  r->a = hm_bus_rd16(ram, (GOBJ_OFFSETS + r->x) & 0xFFFFFF);
+  r->a = object_offset_for_index(ram, (uint16_t)(r->x >> 1));
   hm_dp_w16(ram, r, OBJ_OFFSET, r->a);
   return r->a;
 }
@@ -528,6 +599,10 @@ static uint16_t object_offset(uint8_t *ram, HmRegs *r)
 void hm_MoveGameObject(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x8580B9);
+  if (hm_dp_r16(ram, r, HM_OBJ_NUMBER) >= GOBJ_EXPANDED_MAX) {
+    hm_dp_w16(ram, r, HM_OBJ_RESULT, 1);
+    return;
+  }
   sprite_bank(ram, r);
   uint16_t x = object_offset(ram, r);
   r->x = x;
@@ -549,6 +624,7 @@ void hm_MoveGameObject(uint8_t *ram, HmRegs *r)
 void hm_ChangeGameObjectSprite(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x858100);
+  if (hm_dp_r16(ram, r, HM_OBJ_NUMBER) >= GOBJ_EXPANDED_MAX) return;
   sprite_bank(ram, r);
   object_offset(ram, r);
   push16(ram, r, RET_100_CHECK);
@@ -783,7 +859,7 @@ void hm_GetOBJOrderToDraw(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x858377);
   uint16_t player = hm_bus_rd16(ram, abs_db(r, HM_PLAYER_GOBJ));
   r->c = (player >> 15) & 1;                               /* ASL */
-  uint16_t at = hm_bus_rd16(ram, (GOBJ_OFFSETS + (uint16_t)(player << 1)) & 0xFFFFFF);
+  uint16_t at = object_offset_for_index(ram, player & 0x7FFF);
   uint16_t player_y = hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_Y, at));
   hm_dp_w16(ram, r, ORDER_PLAYER_Y, player_y);
   hm_dp_w16(ram, r, ORDER_FRONT, 0);
@@ -866,7 +942,7 @@ void hm_InitializeOBJs(uint8_t *ram, HmRegs *r)
     uint16_t next = hm_bus_rd16(ram, counter);
     hm_bus_wr16(ram, counter, (uint16_t)(next + GOBJ_SIZE));
     y++;
-  } while (y != GOBJ_MAX);
+  } while (y != (hm_livestock_expanded(ram) ? GOBJ_EXPANDED_MAX : GOBJ_MAX));
   r->y = y;
   r->c = 1;
   hm_dp_w16(ram, r, HM_GOBJ_COUNT, 0);
@@ -1003,14 +1079,12 @@ void hm_UpdatePlayerObject(uint8_t *ram, HmRegs *r)
  *     piece's high byte), and the slot's VRAM address ($86:8000 + 2 x
  *     slot, x $10).
  * At the end $0742 = what is left in the queue (entries).
- * Traps (the original spins forever): no free slot; a slot >= $2000; 32
- * pieces in one go. None can happen with the budgets the game gives; the
- * rewrite spins too.
+ * Expanded herds can fill the cache. Share identical pending graphics
+ * and leave work queued when the cache or the DMA list is full.
  * Leftovers: $7E, $C1, $C3, $C5, $75 of the last piece, $7A = $80; X the
  * last X; Y the count of the search; C from the last LSR; A's high byte
  * from the last 16-bit load of the loop's test.
  * ───────────────────────────────────────────────────────────────────────── */
-static void trap(void) { for (;;) { } }
 
 /* the console's multiplier: 8 x 8 bits (STA $4202; STA $4203, with the
  * data bank; the product read back from $4216) */
@@ -1031,36 +1105,49 @@ void hm_LoadQueuedSpritePieces(uint8_t *ram, HmRegs *r)
     r->a = hm_dp_r16(ram, r, QUEUE_IN);
     if (r->a == hm_dp_r16(ram, r, QUEUE_OUT)) break;
     r->a = hm_dp_r16(ram, r, HM_LOAD_BUDGET);
-    if (r->a < 0x0100) break;
+    if (r->a < 0x0100 || hm_dp_r16(ram,r,COPY_AT) >= 31 * COPY_SIZE) break;
 
     uint16_t at = hm_dp_r16(ram, r, QUEUE_OUT);
     r->x = at;
-    uint16_t piece = hm_bus_rd16(ram, (PIECE_QUEUE + at) & 0xFFFFFF);
+    uint16_t piece = hm_bus_rd16(ram, queue_entry(at));
     hm_dp_w16(ram, r, LOAD_PIECE, piece);
-    hm_dp_w16(ram, r, LOAD_SLOT_AT, hm_bus_rd16(ram, (PIECE_QUEUE + QUEUE_SLOT_AT + at) & 0xFFFFFF));
-    hm_dp_w16(ram, r, HM_LOAD_BUDGET, (uint16_t)(hm_dp_r16(ram, r, HM_LOAD_BUDGET) - 0x0100));
-    uint16_t next = (uint16_t)(at + 4);
-    if (next == 0x0100) next = 0;
-    hm_dp_w16(ram, r, QUEUE_OUT, next);
+    uint16_t slot_at = hm_bus_rd16(ram, queue_entry(at) + QUEUE_SLOT_AT);
+    hm_dp_w16(ram, r, LOAD_SLOT_AT, slot_at);
+    *hm_dp(ram, r, LOAD_SLOT_AT_BANK) = (slot_at >= EXTRA_OBJECTS && slot_at < EXTRA_ORDER) ? 0x7F : 0x80;
+    uint16_t next = queue_next(at);
+    /* Several animals may have requested the same piece before the first
+     * copy was processed. Recheck the cache at dequeue time. */
+    if (at >= HERD_QUEUE_START || hm_livestock_expanded(ram)) {
+      uint8_t cached = hm_bus_rd8(ram, PIECE_SLOT + piece);
+      if (cached < 64 && hm_bus_rd16(ram, SLOT_USERS + 4 * cached + SLOT_PIECE) == piece) {
+        uint32_t users = SLOT_USERS + 4 * cached;
+        hm_bus_wr16(ram, users, hm_bus_rd16(ram, users) + 1);
+        hm_bus_wr8(ram, hm_dp_long(ram, r, LOAD_SLOT_AT, 0), cached);
+        hm_dp_w16(ram, r, QUEUE_OUT, next);
+        continue;
+      }
+    }
     uint16_t from = (uint16_t)((hm_bus_rd16(ram, abs_db(r, SEARCH_FROM)) & 0x3F) + 1);
     hm_bus_wr16(ram, abs_db(r, SEARCH_FROM), from);
 
     uint16_t handed = hm_bus_rd16(ram, abs_db(r, NEW_SLOTS));
-    if (handed != 0x0040) {
+    if (handed < 0x0040) {
       hm_dp_w16(ram, r, LOAD_SLOT, handed);
       hm_dp_w16(ram, r, LOAD_SLOT4, (uint16_t)(handed << 2));
       hm_bus_wr16(ram, abs_db(r, NEW_SLOTS), (uint16_t)(handed + 1));
     } else {
-      uint16_t x = (uint16_t)(from << 2);
+      uint16_t x = (from & 0x3F) << 2;
       for (r->y = 0; hm_bus_rd16(ram, (SLOT_USERS + x) & 0xFFFFFF) != 0; ) {
         x = (uint16_t)((x + 4) & 0xFF);
-        if (++r->y == 0x40) trap();
+        if (++r->y == 0x40) break;
       }
+      if (r->y == 0x40) break;
       hm_dp_w16(ram, r, LOAD_SLOT4, x);
       hm_dp_w16(ram, r, LOAD_SLOT, (uint16_t)(x >> 2));
     }
     uint16_t slot4 = hm_dp_r16(ram, r, LOAD_SLOT4);
-    if (slot4 & 0x8000) trap();
+    hm_dp_w16(ram, r, QUEUE_OUT, next);
+    hm_dp_w16(ram, r, HM_LOAD_BUDGET, hm_dp_r16(ram, r, HM_LOAD_BUDGET) - 0x0100);
     uint16_t slot = hm_dp_r16(ram, r, LOAD_SLOT);
     hm_bus_wr8(ram, hm_dp_long(ram, r, LOAD_SLOT_AT, 0), (uint8_t)slot);
     *hm_dp(ram, r, LOAD_VRAM) = (uint8_t)slot;
@@ -1097,7 +1184,6 @@ void hm_LoadQueuedSpritePieces(uint8_t *ram, HmRegs *r)
     hm_bus_wr16(ram, (WRAM_LONG(HM_LOAD_COPIES) + COPY_VRAM + bf) & 0xFFFFFF, hm_dp_r16(ram, r, LOAD_VRAM));
     hm_bus_wr16(ram, (WRAM_LONG(HM_LOAD_COPIES) + COPY_SIZE + bf) & 0xFFFFFF, 0xFFFF);
     bf = (uint16_t)(bf + COPY_SIZE);
-    if (bf == 0x00C0) trap();
     hm_dp_w16(ram, r, COPY_AT, bf);
   }
   uint8_t bb = *hm_dp(ram, r, QUEUE_OUT), bd = *hm_dp(ram, r, QUEUE_IN);
@@ -1141,7 +1227,7 @@ static void set_piece_bank(uint8_t *ram, HmRegs *r, uint16_t sprite)
 static uint16_t ordered(uint8_t *ram, HmRegs *r, uint16_t n)
 {
   r->x = (uint16_t)(hm_bus_rd8(ram, abs_x(r, DRAW_ORDER, n)) << 1);
-  r->a = hm_bus_rd16(ram, GOBJ_OFFSETS + r->x);
+  r->a = object_offset_for_index(ram, (uint16_t)(r->x >> 1));
   hm_dp_w16(ram, r, OBJ_OFFSET, r->a);
   return r->a;
 }
@@ -1156,9 +1242,20 @@ static uint16_t piece_offset(uint8_t *ram, HmRegs *r, uint16_t y, uint16_t ret, 
   return r->a;
 }
 
+HmOamPiece g_hm_oam_pieces[128];
+
 void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x8583E0);
+  /* Keep the shell color with the submitted sprite, even when pickup
+   * replaces or frees the map object before the next display frame. */
+  bool brown[GOBJ_EXPANDED_MAX]={false};
+  for (int i=0;i<10;i++) {
+    const uint8_t *item=ram+HM_MAP_OBJECTS+16*i;
+    unsigned id=hm_rd16(item,MOBJ_GOBJ);
+    if ((item[MOBJ_FLAGS]&1) && item[MOBJ_ITEM]==HM_BROWN_EGG_ITEM && id<GOBJ_EXPANDED_MAX)
+      brown[id]=true;
+  }
   set_piece_bank(ram, r, hm_dp_r16(ram, r, HM_OBJ_SPRITE));
   push16(ram, r, 0x8401); hm_ClearOAMCopyAgain(ram, r); pull16(ram, r);
   push16(ram, r, 0x8404); hm_GetOBJOrderToDraw(ram, r); pull16(ram, r);
@@ -1187,12 +1284,13 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
     /* an object */
     hm_dp_w16(ram, r, OBJ_INDEX, y);
     r->x = obj;
-    set_piece_bank(ram, r, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_SPRITE, obj)));
+    uint16_t sprite = hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_SPRITE, obj));
+    set_piece_bank(ram, r, sprite);
     hm_dp_w16(ram, r, PIECE_LIST, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_LIST, obj)));
     hm_dp_w16(ram, r, HM_OBJ_FLIP, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_FLIP, obj)));
     hm_dp_w16(ram, r, HM_OBJ_X, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_X, obj)));
     hm_dp_w16(ram, r, HM_OBJ_Y, hm_bus_rd16(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_Y, obj)));
-    *hm_dp(ram, r, PIECES_LEFT) = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, obj));
+    *hm_dp(ram, r, PIECES_LEFT) = piece_count(hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_COUNT, obj)));
     *hm_dp(ram, r, PIECES_LEFT + 1) = 0;
     int anchor=(int16_t)hm_dp_r16(ram,r,HM_OBJ_X);
     int screen_anchor=hm_crossroads_display_x(anchor,-1)+hm_road_script_offset(obj/GOBJ_SIZE,anchor);
@@ -1222,7 +1320,7 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
       if (r->a == 0) break;
       r->x = hm_dp_r16(ram, r, OAM_PIECE_AT);
       uint8_t slot = hm_bus_rd8(ram, abs_x(r, HM_GAME_OBJECTS + GOBJ_PIECE_SLOTS, r->x));
-      if (slot != 0xFF) {
+      if (slot < 64) {
         uint16_t dx = piece_offset(ram, r, PIECE_DX, 0x84D6, hm_InvertIfFlippedX);
         hm_dp_w16(ram, r, SCREEN_X, (uint16_t)(dx + screen_anchor - hm_dp_r16(ram, r, HM_CAMERA_X)));
         uint16_t dy = piece_offset(ram, r, PIECE_DY, 0x84F7, hm_InvertIfFlippedY);
@@ -1272,6 +1370,16 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
           r->a = hm_bus_rd16(ram, SLOT_TILES + r->x);
           r->x = at;
           hm_bus_wr8(ram, (WRAM_LONG(HM_OAM_COPY) + OAM_TILE_BYTE + at) & 0xFFFFFF, (uint8_t)r->a);
+          if (at / 4 < 128) {
+            const uint8_t *oam = ram + HM_OAM_COPY + at;
+            g_hm_oam_pieces[at / 4] = (HmOamPiece){
+              .oam = hm_rd16(oam, 0) | (uint32_t)hm_rd16(oam, 2) << 16,
+              .graphic = hm_bus_rd16(ram, hm_dp_long(ram, r, PIECE_LIST, 0)),
+              .object = (uint8_t)(obj / GOBJ_SIZE),
+              .brown_egg = obj/GOBJ_SIZE<GOBJ_EXPANDED_MAX && brown[obj/GOBJ_SIZE],
+              .sprite = sprite,
+            };
+          }
           hm_dp_w16(ram, r, OAM_USED, (uint16_t)(at + 4));
         }
       }
@@ -1292,6 +1400,8 @@ void hm_PrepareOAMData(uint8_t *ram, HmRegs *r)
     }
   }
 done:
+  if (hm_dp_r16(ram, r, OAM_USED) / 4 < 128)
+    g_hm_oam_pieces[hm_dp_r16(ram, r, OAM_USED) / 4].object = 0xFF;
   r->y = y;
   r->a = hm_dp_r16(ram, r, OAM_USED);
   hm_bus_wr16(ram, abs_db(r, HM_OAM_SIZE_USED), r->a);

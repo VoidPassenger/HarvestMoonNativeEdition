@@ -10,6 +10,12 @@
 extern uint32_t *g_ui_px;
 extern int g_ui_w, g_ui_h;
 void ui_scale2x(const uint32_t *src, int w, int h, uint32_t *dst);
+void ui_scale2x_menu(const uint32_t *src, int w, int h, uint32_t *dst);
+/* Both buffers are scratch (4 and 16 pixels per input pixel). The output
+   starts at out[0] and is tightly packed, even for a partial upload. */
+typedef struct { int x,y,w,h; } UiRegion;
+UiRegion ui_scale4x_changed(const uint32_t *src,const uint32_t *previous,int w,int h,
+                            uint32_t *tmp,uint32_t *out,bool menu);
 uint32_t ui_over(uint32_t src,uint32_t dst,unsigned alpha);
 uint32_t ui_green_pixel(uint32_t c,int x,int y);
 void ui_target(uint32_t *px, int w, int h);
@@ -52,6 +58,7 @@ void ui_frame(int x, int y, int w, int h, uint32_t fill);   /* wood around `fill
 void ui_slot(int x, int y, int sz, uint32_t c, uint32_t cdark, bool sel);
 void ui_icon(int x, int y, uint8_t id);                 /* a 16x16 item icon */
 void ui_image(int x, int y, const uint32_t *p, int w, int h);
+void ui_hand_left(int x, int y);
 void ui_hand(int x, int y);                             /* the pointing-hand cursor */
 void ui_heart(int x, int y, uint32_t fill, bool full);  /* 7x6 */
 void ui_heart_pixels(int x, int y, uint32_t fill, uint32_t outline, uint32_t shine);

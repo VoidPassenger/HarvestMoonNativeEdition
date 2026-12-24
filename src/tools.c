@@ -13,6 +13,7 @@
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 
 /* The shared variables (HM_...) are named in hm_vars.h and hm_ram.h. */
 
@@ -53,12 +54,15 @@ static uint16_t pull16(uint8_t *ram, HmRegs *r)
 void hm_GetTileContent(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x82B124);
+  uint16_t x = r->x, y = r->y;
   hm_push8(ram, r, (uint8_t)(RET_CONTENT_INDEX >> 8));
   hm_push8(ram, r, (uint8_t)RET_CONTENT_INDEX);
   hm_GetTileIndex(ram, r);
   hm_pull8(ram, r); hm_pull8(ram, r);
   uint32_t at = (((uint32_t)r->db << 16) + HM_MAP_TILES + r->x) & 0xFFFFFF;
-  r->a = (uint16_t)((r->a & 0xFF00) | hm_bus_rd8(ram, at));
+  uint8_t tile = hm_farm_extension_active(ram) ? hm_farm_current_tile(ram, x / 16, y / 16) :
+                                                hm_bus_rd8(ram, at);
+  r->a = (uint16_t)((r->a & 0xFF00) | tile);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -87,6 +91,7 @@ void hm_GetTileProperty(uint8_t *ram, HmRegs *r)
   hm_GetTileContent(ram, r);
   hm_rtl(ram, r);
   uint16_t type = (uint8_t)r->a;
+  if (ram[HM_MAP_ID] < 4 && type == HM_REINFORCED_FENCE_TILE) type = HM_WOOD_FENCE_TILE;
   r->x = type;
   push16(ram, r, type);                          /* PHX; PHA */
   push16(ram, r, type);
@@ -182,8 +187,25 @@ void hm_CheckToolSuccess(uint8_t *ram, HmRegs *r)
   }
   case 0x0D: {                                                          /* paint */
     if (ram[HM_MAP_ID] >= 4) { r->a = 0; r->c = 1; return; }
+    uint16_t x = r->x, y = r->y;
     property(ram, r, 0xAC45);
     uint16_t t = r->x;
+    if (g_hm_choose_paint && ram[HM_PAINT_CAN] && ram[HM_PAINT_CAN] <= HM_PAINT_COLORS &&
+        hm_rd16(ram, HM_PLAYER_DIRECTION) == 1) {
+      for (unsigned i = 0; i < HM_PAINT_SECTION_COUNT; i++) {
+        HmPaintRect front = hm_paint_building_rect(ram, i);
+        if (x >= front.x0 && x < front.x1 && y >= front.y1 - 16 && y < front.y1 + 8) {
+          r->x = (uint16_t)(0x100 + i);
+          r->a = r->c = 1;
+          return;
+        }
+      }
+      if ((hm_rd16(ram, HM_FLAGS_64) & 0x0080) &&
+          x >= 0x60 && x < 0xD0 && y >= 0x130 && y < 0x150) {
+        unsigned part = x < 0x80 ? 1 : x < 0x90 ? 0 : x < 0xB0 ? 2 : 3;
+        r->x = t = part ? 0xE1 + part : 0xC3;
+      }
+    }
     if (t == 0xC3) { r->a = 1; r->c = 1; return; }
     r->c = t >= 0xE5;                            /* from CPX #$E2 / #$E5 */
     r->a = t >= 0xE2 && t < 0xE5;

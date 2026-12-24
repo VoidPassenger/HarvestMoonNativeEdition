@@ -14,6 +14,9 @@
  * few bytes here and there (the tables in banks $80-$84 with it), and some
  * of its pictures with letters are its own (bank $9F, the title's lines).
  *
+ * Harvest Moon (Germany), PAL: German text, longer date fields and
+ * different diary layouts. The native save and RAM layout stays the same.
+ *
  * Bokujou Monogatari (Japan): the game in Japanese, with its own text and
  * letters (two tiles wide). Its code is moved too, a few of its routines do
  * things their own way (each has its branch in the C: hm_japanese(),
@@ -27,6 +30,7 @@ unsigned g_hm_rom_to_n, g_hm_rom_back_n;
 
 #include "romver_europe.inc"
 #include "romver_japan.inc"
+#include "romver_germany.inc"
 
 static const struct {
   uint16_t complement, checksum;
@@ -39,6 +43,8 @@ static const struct {
                       kRomToEurope, kRomFromEurope, &kRomToEurope_count, &kRomFromEurope_count },
   [HM_ROM_JAPAN]  = { 0xB159, 0x4EA6, "Bokujou Monogatari (Japan)",
                       kRomToJapan, kRomFromJapan, &kRomToJapan_count, &kRomFromJapan_count },
+  [HM_ROM_GERMANY] = { 0x0975, 0xF68A, "Harvest Moon (Germany)",
+                       kRomToGermany, kRomFromGermany, &kRomToGermany_count, &kRomFromGermany_count },
 };
 
 int hm_rom_identify(const uint8_t *rom, uint32_t size)
@@ -46,6 +52,7 @@ int hm_rom_identify(const uint8_t *rom, uint32_t size)
   if (!rom || size < 0x8000) return -1;
   uint16_t complement = (uint16_t)(rom[0x7FDC] | rom[0x7FDD] << 8);
   uint16_t checksum = (uint16_t)(rom[0x7FDE] | rom[0x7FDF] << 8);
+  if (complement == 0xC45D && checksum == 0x3BA2 && rom[0x7FD9] == 1) return HM_ROM_USA;
   for (int i = 0; i < (int)(sizeof kVersions / sizeof kVersions[0]); i++)
     if (kVersions[i].complement == complement && kVersions[i].checksum == checksum) return i;
   return -1;
@@ -53,13 +60,8 @@ int hm_rom_identify(const uint8_t *rom, uint32_t size)
 
 int hm_rom_select(const uint8_t *rom, uint32_t size)
 {
-  int v = HM_ROM_USA;
-  if (rom && size >= 0x8000) {
-    uint16_t complement = (uint16_t)(rom[0x7FDC] | rom[0x7FDD] << 8);
-    uint16_t checksum = (uint16_t)(rom[0x7FDE] | rom[0x7FDF] << 8);
-    for (int i = 0; i < (int)(sizeof kVersions / sizeof kVersions[0]); i++)
-      if (kVersions[i].complement == complement && kVersions[i].checksum == checksum) v = i;
-  }
+  int v = hm_rom_identify(rom, size);
+  if (v < 0) v = HM_ROM_USA;
   g_hm_rom_version = v;
   g_hm_rom_to = kVersions[v].to;
   g_hm_rom_back = kVersions[v].back;

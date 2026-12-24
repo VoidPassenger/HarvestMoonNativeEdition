@@ -8,9 +8,9 @@ mkdir -p "$out"
 for platform in desktop android; do
   define=
   if [ "$platform" = android ]; then define=-DSDL_PLATFORM_ANDROID; fi
-  "${CC:-cc}" -std=c11 -ffunction-sections -fdata-sections $define \
+  "${CC:-cc}" -std=c11 -DHM_TEST_NO_LOCALE -ffunction-sections -fdata-sections $define \
     -I native -I src -I native/chips -I native/chips/snes -I "$sdl/include" \
-    native/tests/widescreen.c native/config.c native/mods.c \
+    native/tests/widescreen.c native/config.c native/diary.c native/mods.c \
     -Wl,--gc-sections -lm -o "$out/$platform"
   "$out/$platform"
 done

@@ -11,9 +11,11 @@
  * StartProgrammedDMA starts them all (during the NMI, when video memory can
  * be written).
  */
+#include <string.h>
 #include "hm_decomp.h"
 #include "hm_ram.h"   /* from the recompilation project */
 #include "hm_vars.h"
+#include "farm_extension.h"
 #include "hm_regs.h"
 
 /* Direct page. The prepared DMAs (AddProgrammedDMA's arguments and notes): */
@@ -587,11 +589,13 @@ void hm_DrawTileBlock3x2(uint8_t *ram, HmRegs *r)
   hm_dp_w16(ram, r, BLOCK_VRAM, hm_bus_rd16(ram, BLOCK_PLACES + r->x));
   hm_dp_w16(ram, r, BLOCK_ROW, 0);
   hm_dp_w16(ram, r, BLOCK_SECOND, r->y);
+  /* German titles include an extra blank row in both sets. */
+  const uint16_t rows = hm_german() ? 4 : 3;
   for (;;) {
     r->x = hm_dp_r16(ram, r, BLOCK_VRAM);
     r->y = 0x0024;
-    hm_dp_w16(ram, r, BLOCK_SOURCE, hm_dp_r16(ram, r, BLOCK_SECOND) ? 0x006C : 0);
-    for (uint16_t i = 0; i < 3; i++) {
+    hm_dp_w16(ram, r, BLOCK_SOURCE, hm_dp_r16(ram, r, BLOCK_SECOND) ? rows * 0x24 : 0);
+    for (uint16_t i = 0; i < rows; i++) {
       push16(ram, r, i);                                   /* PHA */
       *hm_dp(ram, r, DMA_CHANNEL) = 0;
       *hm_dp(ram, r, DMA_BBAD) = BBAD_VRAM;
@@ -610,7 +614,7 @@ void hm_DrawTileBlock3x2(uint8_t *ram, HmRegs *r)
       r->x = (uint16_t)(x + 0x20);
       hm_dp_w16(ram, r, BLOCK_SOURCE, (uint16_t)(hm_dp_r16(ram, r, BLOCK_SOURCE) + 0x24));
       r->a = (uint16_t)(pull16(ram, r) + 1);               /* PLA; INC */
-      r->c = r->a >= 3;
+      r->c = r->a >= rows;
     }
     hm_dp_w16(ram, r, BLOCK_VRAM, (uint16_t)(hm_dp_r16(ram, r, BLOCK_VRAM) + 0x400));
     r->a = (uint16_t)(hm_dp_r16(ram, r, BLOCK_ROW) + 1);
@@ -849,14 +853,16 @@ void hm_DrawSaveFileLine(uint8_t *ram, HmRegs *r)
   wr16(ram, r, HM_PRINT_NUMBER + 1, 0);
   digit_now(ram, r, 0, 0xE481);
   next_letter(ram);
-  uint16_t suffix[2] = { hm_bus_rd16(ram, YEAR_SUFFIXES + 4u * year), hm_bus_rd16(ram, YEAR_SUFFIXES + 4u * year + 2) };
-  if (g_hm_year_suffix) {                                  /* past "3rd" (native: the endless game) */
-    suffix[0] = g_hm_year_suffix((uint16_t)(4u * year), suffix[0]);
-    suffix[1] = g_hm_year_suffix((uint16_t)(4u * year + 2), suffix[1]);
+  if (!hm_german()) {
+    uint16_t suffix[2] = { hm_bus_rd16(ram, YEAR_SUFFIXES + 4u * year), hm_bus_rd16(ram, YEAR_SUFFIXES + 4u * year + 2) };
+    if (g_hm_year_suffix) {                                  /* past "3rd" (native: the endless game) */
+      suffix[0] = g_hm_year_suffix((uint16_t)(4u * year), suffix[0]);
+      suffix[1] = g_hm_year_suffix((uint16_t)(4u * year + 2), suffix[1]);
+    }
+    letter_now(ram, r, suffix[0], 0xE4AE);
+    next_letter(ram);
+    letter_now(ram, r, suffix[1], 0xE4DF);
   }
-  letter_now(ram, r, suffix[0], 0xE4AE);
-  next_letter(ram);
-  letter_now(ram, r, suffix[1], 0xE4DF);
   pull16(ram, r);
   entry = (uint16_t)(entry + 2);
   push16(ram, r, entry);
@@ -877,9 +883,11 @@ void hm_DrawSaveFileLine(uint8_t *ram, HmRegs *r)
   pull16(ram, r);
   entry = (uint16_t)(entry + 2);
   hm_bus_wr16(ram, TEXT_AT, hm_bus_rd16(ram, SAVE_LINES + entry));
-  for (uint16_t i = 0; i < 6; i++) {                       /* the season's name */
+  for (uint16_t i = 0; i < (hm_german() ? 8 : 6); i++) {   /* the season's name */
     if (i) next_letter(ram);
-    letter_now(ram, r, rd16_db(ram, r, (uint16_t)(HM_SEASON_TEXT + 2 * i)), (uint16_t)(0xE552 + 0x1C * i));
+    uint16_t code = hm_german() ? hm_german_date_letter(ram, false, i)
+                                : rd16_db(ram, r, (uint16_t)(HM_SEASON_TEXT + 2 * i));
+    letter_now(ram, r, code, (uint16_t)(0xE552 + 0x1C * i));
   }
 }
 
@@ -936,16 +944,67 @@ static void packed_source(uint8_t *ram, HmRegs *r)
   r->a = 0x207E;
 }
 
-/* the camera walk: + the word at $1E until $at equals the target */
+/* Build the expanded room before the owned tools are stamped on BG1.
+ * Wood, drawers, floor and end caps use the shed's own eight-pixel tiles.
+ * Collision cells are sixteen pixels wide, including the empty slots. */
+static void expanded_shed_room(uint8_t *ram)
+{
+  for (int y = 2; y < 28; y++) {
+    uint8_t *line = ram + 0x2000 + y * 64;
+    memcpy(line + 4, line + 8, 4);
+    memcpy(line + 56, line + 52, 4);
+    /* Only extend the walls and floor into the two new columns. The
+       cabinet and its drawer fronts above the tools stay intact. */
+    int src = y < 7 || y >= 26 ? 10 : y == 7 ? 6 : 14;
+    memcpy(line + 8, line + 2 * src, 4);
+    memcpy(line + 52, line + 2 * src, 4);
+    /* The old right wall cast a shadow one column in from its new
+       position. Copy only floorboards, never the cabinet or its base. */
+    if (y>=10 && y<26 && (hm_rd16(line,48)&0x3fc)==0x14)
+      memcpy(line+48,line+28,4);
+  }
+  for (int y = 1; y <= 13; y++) {
+    uint8_t *row = ram + HM_MAP_TILES + 16 * y;
+    row[1] = row[14] = 0xA1;
+    row[2] = y >= 4 && y < 12 ? 0xA0 : 0xA1;
+    row[13] = y >= 4 && y < 12 ? 0xA0 : 0xA1;
+  }
+
+  /* Three pairs of five-place shelves, with two open cells down the
+     middle. Leave both halves of the doorway and its trigger untouched. */
+  static const uint16_t boards[3][10] = {
+    {0x0408,0x0409,0x040a,0x0409,0x040a,0x0409,0x0409,0x040a,0x040a,0x040b},
+    {0x441b,0x041a,0x041a,0x041a,0x041a,0x041a,0x041a,0x041a,0x041a,0x041b},
+    {0x0428,0x0429,0x0429,0x042a,0x042a,0x0429,0x042a,0x0429,0x042a,0x042b}
+  };
+  for (int y = 6; y <= 12; y += 3) {
+    for (int col = 2; col <= 9; col += 7) {
+      memset(ram + HM_MAP_TILES + y * 16 + col, 0xA1, 5);
+      for (int j = 0; j < (y == 12 ? 2 : 3); j++) {
+        unsigned at = 0x2000 + (y * 2 + j) * 64 + col * 4;
+        for (int i = 0; i < 10; i++) hm_wr16(ram, at + i * 2, boards[j][i]);
+      }
+    }
+  }
+}
+
+/* Map reloads can start between the game's usual eight-pixel entry points. */
 static void walk_camera(uint8_t *ram, HmRegs *r, uint8_t at, uint16_t target, uint16_t call,
                         void (*draw)(uint8_t *, HmRegs *))
 {
+  uint16_t speed = hm_dp_r16(ram, r, CAMERA_SPEED);
   for (;;) {
     uint16_t now = hm_dp_r16(ram, r, at), to = rd16_db(ram, r, target);
     r->a = now;
     r->c = now >= to;                                      /* CMP */
-    if (now == to) return;
-    uint32_t sum = (uint32_t)now + hm_dp_r16(ram, r, CAMERA_SPEED);
+    if (now == to) {
+      hm_dp_w16(ram, r, CAMERA_SPEED, speed);
+      return;
+    }
+    uint16_t remaining = (uint16_t)(to - now);
+    uint16_t step = speed < remaining ? speed : remaining;
+    hm_dp_w16(ram, r, CAMERA_SPEED, step);
+    uint32_t sum = (uint32_t)now + step;
     r->c = sum > 0xFFFF;
     r->a = (uint16_t)sum;
     hm_dp_w16(ram, r, at, r->a);
@@ -981,7 +1040,8 @@ void hm_BackgroundsManager(uint8_t *ram, HmRegs *r)
     r->y = (uint16_t)(r->y + 2);
   }
   set_a8(r, rec8(ram, r));
-  wr8(ram, r, HM_MAP_WIDTH, (uint8_t)r->a);                /* the layer size */
+  bool livestock = hm_livestock_interior(ram, map);
+  wr8(ram, r, HM_MAP_WIDTH, livestock ? 4 : (uint8_t)r->a); /* the layer size */
   r->y++;
   set_a8(r, rec8(ram, r));
   wr8(ram, r, LAYER_KIND, (uint8_t)r->a);
@@ -1001,20 +1061,59 @@ void hm_BackgroundsManager(uint8_t *ram, HmRegs *r)
   r->c = map >= HM_MAP_FIRST_PICTURE;
   if (map < HM_MAP_FIRST_PICTURE) {                        /* the sprite edges */
     static const uint8_t edges[4] = { HM_CAM_MIN_X, HM_CAM_MAX_X, HM_CAM_MIN_Y, HM_CAM_MAX_Y };
+    unsigned room_width = map == HM_BARN_MAP ? HM_BARN_ROOM_TILES : HM_COOP_ROOM_TILES;
     for (int i = 0; i < 4; i++) {
       r->a = rec16(ram, r);
-      hm_dp_w16(ram, r, edges[i], r->a);
+      uint16_t limit = livestock && i == 1 ? (room_width - 16) * 16 : r->a;
+      unsigned extension = hm_farm_extension_active(ram);
+      if (i == 1) limit += extension * HM_FARM_EXTRA_X * 16;
+      if (i == 3) limit += extension * HM_FARM_EXTRA_Y * 16;
+      hm_dp_w16(ram, r, edges[i], limit);
       r->y = (uint16_t)(r->y + 2);
     }
   }
 
   set_a8(r, *hm_dp(ram, r, TILEMAPS_LEFT));
+  bool cottage=map==HM_COTTAGE_ROOM && ram[HM_COTTAGE_INSIDE];
+  /* Import only the starter home's posts, beams, horizontal siding and
+     single bed. Use vacant character slots on the guest room page. */
+  static const uint8_t timber[]={0x01,0xba,0x02,0x12,0x10,0x11,0x14,0x15,0x16,0x17,0x04,0x05};
+  uint8_t bed[32][32], frame[sizeof timber][32];
+  if (cottage) {
+    uint16_t record=hm_dp_r16(ram,r,MAP_RECORD), cursor=r->y;
+    hm_dp_w16(ram,r,MAP_RECORD,hm_bus_rd16(ram,MAPS_GRAPHICS_TABLE+2*0x15));
+    r->y=17;
+    packed_source(ram,r);
+    jsl(ram,r,0xA883,0x83,hm_DecompressTileMap);
+    pull16(ram,r);
+    for (int i=0;i<32;i++)
+      memcpy(bed[i],ram+0x2000+32*(0x80+16*(i/4)+i%4),32);
+    for (unsigned i=0;i<sizeof timber;i++)
+      memcpy(frame[i],ram+0x2000+32*timber[i],32);
+    hm_dp_w16(ram,r,MAP_RECORD,record);
+    r->y=cursor;
+  }
   if (*hm_dp(ram, r, TILEMAPS_LEFT)) {
     do {                                                   /* the tilemaps */
       push16(ram, r, rec16(ram, r));                       /* the VRAM address */
       r->y = (uint16_t)(r->y + 2);
       packed_source(ram, r);
       jsl(ram, r, 0xA883, 0x83, hm_DecompressTileMap);
+      if (cottage) {
+        for (int i=0;i<32;i++)
+          memcpy(ram+0x2000+32*(12+i/4*16+i%4),bed[i],32);
+        for (unsigned i=0;i<sizeof timber;i++)
+          memcpy(ram+0x2000+32*(0x05+i/6*16+i%6),frame[i],32);
+        /* The exposed weave uses a few gold flecks. Give those pixels
+           the light blue thread without changing the stools or table. */
+        static const uint8_t rug[]={0xc7,0xc8,0xc9,0xca,0xd7,0xd8,0xd9,0xda,
+                                    0xe7,0xe8,0xe9,0xea,0xf7,0xf8,0xf9,0xfa};
+        for (unsigned i=0;i<sizeof rug;i++) for (int j=0;j<8;j++) {
+          uint8_t *p=ram+0x2000+32*rug[i]+2*j;
+          uint8_t thread=p[0]&~p[1]&p[16]&~p[17]; /* index 5 to 11 */
+          p[1]|=thread; p[16]&=~thread; p[17]|=thread;
+        }
+      }
       set_a8(r, 0x00);
       *hm_dp(ram, r, DMA_CHANNEL) = 0;
       set_a8(r, BBAD_VRAM);
@@ -1055,7 +1154,70 @@ void hm_BackgroundsManager(uint8_t *ram, HmRegs *r)
     }
     set_a8(r, map);
     r->c = map >= 0x04;
-    if (map < 0x04) jsl(ram, r, 0xA909, 0x82, hm_DrawWholeMap);  /* a farm */
+    if (map < 0x04) {
+      /* Sample the original stump before the guest house covers it. */
+      hm_farm_extension_build_picture(ram);
+      hm_livestock_farm_front(ram);
+      hm_repair_farm_ground(ram);
+      jsl(ram, r, 0xA909, 0x82, hm_DrawWholeMap);
+    }
+    if (map == 0x26 && g_hm_big_shed && hm_dp_r16(ram,r,PICTURE_VRAM) == 0x6000)
+      expanded_shed_room(ram);
+    if (map == HM_COTTAGE_ROOM && ram[HM_COTTAGE_INSIDE] &&
+        hm_dp_r16(ram, r, PICTURE_VRAM) == 0x6000) {
+      for (int i=0;i<32;i++) {
+        unsigned row=i/4;
+        unsigned tile=0x0c0c+row*16+i%4;
+        if (row==3 || row==4) tile|=0x2000;
+        hm_wr16(ram,0x2000+(12+row)*64+8+2*(i%4),tile);
+      }
+      /* The original bunk ladder occupied part of the aisle. Restore both
+         the floorboards beside the single bed and their walkable cells. */
+      for (int y=14;y<18;y++)
+        hm_wr16(ram,0x2000+y*64+16,hm_rd16(ram,0x2000+(20+y%2)*64+16));
+      for (int y=6;y<10;y++) {
+        uint8_t *row=ram+HM_MAP_TILES+16*y;
+        row[2]=row[3]=0xa1;
+        row[4]=0xa0;
+      }
+      /* Square corner joints, mirrored posts and a lintel. Leave the
+         four threshold cells at the bottom aligned with the original exit. */
+      for (int y=2;y<=27;y++) {
+        unsigned row=0x2000+64*y;
+        bool joint=y<4 || y>=26;
+        unsigned a=joint ? 0x2405+(y&1) : 0x2409;
+        unsigned b=joint ? a|0x4000 : 0x240a;
+        hm_wr16(ram,row+4,a); hm_wr16(ram,row+6,b);
+        hm_wr16(ram,row+56,b^0x4000); hm_wr16(ram,row+58,a|0x4000);
+        for (int x=4;x<28;x++) {
+          if (joint) {
+            if (y==26 && x>=14 && x<=17) continue;
+            hm_wr16(ram,row+2*x,y<4 ? 0x2407+(y&1) : 0xa408-(y&1));
+          } else if (y<=8) {
+            static const uint16_t wall[]={0x0c15,0x0c17,0x0c15,0x0c17,0x0c19};
+            hm_wr16(ram,row+2*x,wall[y-4]+(x&1));
+          } else if (y==9 || y==25) {
+            if (y==25 && x>=14 && x<=17) continue;
+            hm_wr16(ram,row+2*x,0x0401+(x&1));
+          }
+        }
+      }
+      uint8_t *bench=ram+HM_MAP_TILES+4*16;
+      bench[2]=bench[13]=0xA0;
+      memset(bench+3,0xA1,10);
+      memset(bench+16+3,0xA0,10);
+      /* Single bed on the left. Continue the floor to the right of the rug
+       * and remove the workshop's signs and extra bed collisions. */
+      for (unsigned row = 12; row < 20; ++row)
+        memcpy(ram + 0x2000 + row*64 + 46, ram + 0x2000 + (20 + row%2)*64 + 46, 10);
+      for (unsigned row = 7; row <= 9; ++row)
+        memset(ram + HM_MAP_TILES + row*16 + 11, 0xA0, 3);
+      for (unsigned col = 4; col < 10; ++col) {
+        uint8_t *tile = ram + HM_MAP_TILES + 4*16 + col;
+        if (*tile >= 0xD0 && *tile < 0xE0) *tile = 0xA1;
+      }
+    }
+    if (livestock && hm_dp_r16(ram, r, PICTURE_VRAM) == 0x6000) hm_livestock_widen_map(ram, map);
     set_a8(r, *hm_dp(ram, r, PICTURES_LEFT));
     r->c = *hm_dp(ram, r, PICTURES_LEFT) >= 1;
     if (*hm_dp(ram, r, PICTURES_LEFT) == 1) {

@@ -237,6 +237,9 @@ static int road_move(int x,int distance)
   return x;
 }
 
+bool (*g_hm_helper_player_collision)(int x,int y,int nx,int ny);
+bool g_hm_clip_run_step;
+
 void hm_MovePlayer(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81CB77);
@@ -277,6 +280,14 @@ void hm_MovePlayer(uint8_t *ram, HmRegs *r)
       r->a = dp16(ram, r, HM_PLAYER_DIRECTION);
       jsl(ram, r, dir->at_objects, 0x83, hm_CollideEventObjects);
       r->c = 1;                                              /* CMP #0 */
+      /* A pushed cow moves one pixel per frame. Rejecting a whole running
+       * step makes the player and camera alternate between 0 and 2 pixels.
+       * Recheck the shorter step against every object and the map. */
+      if (r->a && g_hm_clip_run_step && dp16(ram,r,HM_PLAYER_ACTION)==2 &&
+          dp16(ram,r,STEP_SIZE)==2) {
+        set_dp16(ram,r,STEP_SIZE,1);
+        continue;
+      }
       if (r->a != 0) { stop_moving(ram, r); return; }
       r->a = dp16(ram, r, HM_PLAYER_DIRECTION);
       jsl(ram, r, dir->at_map, 0x83, hm_CollideMap);
@@ -331,6 +342,18 @@ void hm_MovePlayer(uint8_t *ram, HmRegs *r)
     if (dir->minus) { r->c = pos >= step; r->a = (uint16_t)(pos - step); }
     else { uint32_t s = (uint32_t)pos + step; r->c = s > 0xFFFF; r->a = (uint16_t)s; }
     if (road_margin && !dir->y_axis) r->a=(uint16_t)road_move(pos,dir->minus ? -(int)step : step);
+    /* Test the actual step after running, sliding and jump movement. */
+    if (g_hm_helper_player_collision && !(dp16(ram,r,HM_GAME_STATE)&0x80)) {
+      int x=dp16(ram,r,HM_PLAYER_X), y=dp16(ram,r,HM_PLAYER_Y);
+      if (g_hm_helper_player_collision(x,y,dir->y_axis ? x : r->a,dir->y_axis ? r->a : y)) {
+        if (!free_move && !road_margin && dp16(ram,r,HM_PLAYER_ACTION)==2 && step==2) {
+          set_dp16(ram,r,STEP_SIZE,1);
+          continue;
+        }
+        stop_moving(ram,r);
+        return;
+      }
+    }
     set_dp16(ram, r, coord, r->a);
     jsl(ram, r, dir->at_camera, 0x80, hm_PlaceCameraOnMapEntry);
     jsl(ram, r, dir->at_scroll, 0x80, dir->scroll);
@@ -753,7 +776,8 @@ void hm_PlayerState_0C_ShowToolAndTime(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81C395);
   if (first_frame(ram, r)) {
-    uint16_t sum = (uint16_t)(rd8(ram, r, HM_TOOL_SELECTED) + 0x90);
+    uint8_t tool = rd8(ram, r, HM_TOOL_SELECTED);
+    uint16_t sum = (uint16_t)((tool==HM_TOOL_HAY_BAG ? 0 : tool) + 0x90);
     r->c = sum > 0xFF;
     r->a = (uint8_t)sum;                                   /* LDA #0; XBA; ...; REP */
     wr16(ram, r, HM_ANIM_REQUEST, r->a);
@@ -877,6 +901,26 @@ void hm_PlayerState_03_Jump(uint8_t *ram, HmRegs *r)
 void hm_PlayerState_04_PickUp(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81C991);
+  /* Same reach and timing as the shelf items. There is no ROM item
+     object for the bag, so finish the exchange here, after the reach. */
+  if (ram[HM_SACK_POSE]==SACK_PICK || ram[HM_SACK_POSE]==SACK_STORE) {
+    if (first_frame(ram,r)) animation_facing(ram,r,0x10);
+    if (play(ram,r,0xC9B7)) {
+      if (ram[HM_SACK_POSE]==SACK_PICK && hm_sack_guide(ram)) {
+        jsl(ram,r,0xC9B3,0x81,hm_PutToolOnShelf);
+        if (!ram[HM_TOOL_BACKPACK]) ram[HM_TOOL_BACKPACK]=ram[HM_TOOL_SELECTED];
+        ram[HM_TOOL_SELECTED]=HM_TOOL_HAY_BAG;
+      } else {
+        if (ram[HM_TOOL_SELECTED]==HM_TOOL_HAY_BAG) ram[HM_TOOL_SELECTED]=0;
+        if (ram[HM_TOOL_BACKPACK]==HM_TOOL_HAY_BAG) ram[HM_TOOL_BACKPACK]=0;
+      }
+      ram[HM_SACK_POSE]=0;
+      set_action(ram,r,0);
+      state_off(ram,r,2);
+    }
+    END(ram,r);
+    return;
+  }
   if (first_frame(ram, r)) {
     animation_facing(ram, r, 0x0010);
     jsl(ram, r, 0xC9B3, 0x81, hm_PutItemDown);
@@ -885,7 +929,7 @@ void hm_PlayerState_04_PickUp(uint8_t *ram, HmRegs *r)
     set_action(ram, r, 0);
     state_on(ram, r, 0x0002);
     set_a8(r, rd8(ram, r, HM_ITEM_ON_HAND));
-    wr8(ram, r, HM_SHOWN_ITEM, (uint8_t)r->a);
+    wr8(ram, r, HM_SHOWN_ITEM, hm_base_item((uint8_t)r->a));
   }
   END(ram, r);
 }
@@ -915,7 +959,7 @@ void hm_PlayerState_08_Eat(uint8_t *ram, HmRegs *r)
 {
   HM_ROM_ENTRY(ram, r, 0x81CA36);
   if (first_frame(ram, r)) {
-    uint32_t sum = (uint32_t)rd8(ram, r, HM_ITEM) + 0x33;
+    uint32_t sum = (uint32_t)hm_base_item(rd8(ram, r, HM_ITEM)) + 0x33;
     r->c = sum > 0xFFFF;
     r->a = (uint16_t)sum;
     wr16(ram, r, HM_ANIM_REQUEST, r->a);
@@ -1114,6 +1158,14 @@ static bool shut_by_flags(uint8_t *ram, HmRegs *r, uint8_t flags)
   return false;
 }
 /* the first frame on the exit; X = the entry */
+static void start_door_animation(uint8_t *ram, HmRegs *r, uint8_t animation)
+{
+  *hm_dp(ram, r, DOOR_MAP_ANIM) = animation;
+  r->a = animation;
+  r->c = 1;
+  if (animation) jsl(ram, r, 0x9C56, 0x81, hm_StartMapAnimation);
+}
+
 static void door_open(uint8_t *ram, HmRegs *r, uint16_t x)
 {
   uint8_t flags = door(ram, x + DOOR_FLAGS);
@@ -1133,12 +1185,11 @@ static void door_open(uint8_t *ram, HmRegs *r, uint16_t x)
   }
   wr8(ram, r, HM_TIME_RUNNING, 0);                        /* the clock stops */
   r->x = (uint16_t)(x + DOOR_ARRIVE_Y);
-  wr16(ram, r, HM_TRANSITION_X, hm_bus_rd16(ram, DOOR_TABLE + x + DOOR_ARRIVE_X));
+  uint16_t arrive_x = hm_bus_rd16(ram, DOOR_TABLE + x + DOOR_ARRIVE_X);
+  if (map == HM_COOP_MAP && dest < 4 && hm_livestock_expanded(ram)) arrive_x += HM_LIVESTOCK_COOP_SHIFT;
+  wr16(ram, r, HM_TRANSITION_X, arrive_x);
   wr16(ram, r, HM_TRANSITION_Y, hm_bus_rd16(ram, DOOR_TABLE + x + DOOR_ARRIVE_Y));
-  uint8_t animation = *hm_dp(ram, r, DOOR_MAP_ANIM);
-  r->a = animation;                                       /* LDA #0; XBA; LDA $92 */
-  r->c = 1;                                               /* CMP #0 */
-  if (animation) jsl(ram, r, 0x9C56, 0x81, hm_StartMapAnimation);
+  start_door_animation(ram, r, *hm_dp(ram, r, DOOR_MAP_ANIM));
 }
 
 void hm_CheckDoors(uint8_t *ram, HmRegs *r)
@@ -1152,6 +1203,9 @@ void hm_CheckDoors(uint8_t *ram, HmRegs *r)
     r->c = r->a >= 0x00D0;
     if (r->c) { hm_CheckMountainFinds(ram, r); return; }
   }
+  if (ram[HM_MAP_ID] < 4 && hm_livestock_expanded(ram) &&
+      (rd16(ram, r, HM_PLAYER_TILE_1) == 0xC5 || rd16(ram, r, HM_PLAYER_TILE_2) == 0xC5) &&
+      !rd8(ram, r, HM_DOOR_STEP) && dp16(ram, r, HM_PLAYER_DIRECTION) != 1) return;
   r->a = (uint16_t)(dp16(ram, r, HM_GAME_STATE) & 0x0010);
   if (r->a) return;
   r->a = (uint16_t)(hm_bus_rd16(ram, WRAM_LONG(HM_FLAGS_60)) & 0x0006);
@@ -1177,6 +1231,27 @@ void hm_CheckDoors(uint8_t *ram, HmRegs *r)
     set_a8(r, (uint8_t)(step + 1));
     wr8(ram, r, HM_DOOR_STEP, (uint8_t)(step + 1));
     uint16_t x = door_entry(ram, r);
+    /* The cottage shares the shed's door type and the cabin's tileset,
+     * but has its own destination, return path and event-free room. */
+    bool cottage_in = ram[HM_MAP_ID] < 4 && rd16(ram, r, HM_PLAYER_TILE_1) == 0xC6 &&
+                      dp16(ram, r, HM_PLAYER_X)/16 == HM_COTTAGE_COL + HM_COTTAGE_ENTRY &&
+                      ram[HM_MAP_TILES + HM_COTTAGE_DOOR] == 0xC6;
+    bool cottage_out = ram[HM_MAP_ID] == HM_COTTAGE_ROOM && ram[HM_COTTAGE_INSIDE];
+    if (cottage_in || cottage_out) {
+      /* Map events clear this once the farm loads. Keep the outgoing
+       * room identifiable while its picture is fading to black. */
+      ram[HM_COTTAGE_INSIDE] = cottage_in ? 1 : 2;
+      wr8(ram, r, HM_TIME_RUNNING, 0);
+      wr8(ram, r, HM_TRANSITION_MAP, cottage_in ? HM_COTTAGE_ROOM : ram[HM_SEASON]);
+      wr16(ram, r, HM_TRANSITION_X, cottage_in ? 128 : HM_COTTAGE_X);
+      wr16(ram, r, HM_TRANSITION_Y, cottage_in ? 184 : HM_COTTAGE_Y);
+      if (cottage_in) {
+        /* Use the farmhouse opening sequence, including its walk delay. */
+        unsigned home = hm_bus_rd8(ram, hm_dp_long(ram, r, HM_TILE_PROPS, 0xC2*4));
+        start_door_animation(ram, r, door(ram, home*8 + DOOR_ANIM));
+      }
+      return;
+    }
     wr8(ram, r, HM_TRANSITION_MAP, door(ram, x));         /* the destination */
     *hm_dp(ram, r, DOOR_MAP_ANIM) = door(ram, x + DOOR_ANIM);
     r->x = (uint16_t)(x + DOOR_FLAGS);
@@ -1233,21 +1308,28 @@ void hm_PlayerState_1C_SwapTools(uint8_t *ram, HmRegs *r)
   r->a = (uint16_t)(dp16(ram, r, HM_GAME_STATE) & 0x8000);
   if (!r->a) {
     state_on(ram, r, 0x8000);
-    uint8_t bag = rd8(ram, r, HM_TOOL_BACKPACK);
+    uint8_t bag = ram[HM_SACK_POSE] ? 0 : rd8(ram, r, HM_TOOL_BACKPACK);
+    if (bag==HM_TOOL_HAY_BAG) bag=0;
     uint32_t sum = (uint32_t)bag + 0x90;                   /* LDA #0; XBA; LDA; CLC; ADC #$90 */
     r->c = sum > 0xFF;
     r->a = (uint8_t)sum;
     wr16(ram, r, HM_ANIM_REQUEST, r->a);                   /* REP #$20; STA */
   }
+  /* Filling and serving use the directional lift/toss without swapping. */
+  if (ram[HM_SACK_POSE]==SACK_FILL) animation_facing(ram,r,0x10);
+  if (ram[HM_SACK_POSE]==SACK_SERVE) animation_facing(ram,r,0x1c);
   animate(ram, r, 0xC08A);
   if (anim_over(ram, r)) {
     set_action(ram, r, 0);
-    uint8_t hand = rd8(ram, r, HM_TOOL_SELECTED), bag = rd8(ram, r, HM_TOOL_BACKPACK);
-    hm_push8(ram, r, hand);                                /* SEP #$20; PHA */
-    set_a8(r, bag);
-    wr8(ram, r, HM_TOOL_SELECTED, bag);
-    set_a8(r, hm_pull8(ram, r));                           /* PLA */
-    wr8(ram, r, HM_TOOL_BACKPACK, hand);
+    if (ram[HM_SACK_POSE]) ram[HM_SACK_POSE]=0;
+    else {
+      uint8_t hand = rd8(ram, r, HM_TOOL_SELECTED), bag = rd8(ram, r, HM_TOOL_BACKPACK);
+      hm_push8(ram, r, hand);                              /* SEP #$20; PHA */
+      set_a8(r, bag);
+      wr8(ram, r, HM_TOOL_SELECTED, bag);
+      set_a8(r, hm_pull8(ram, r));                         /* PLA */
+      wr8(ram, r, HM_TOOL_BACKPACK, hand);
+    }
     r->p = entry;
     jsl(ram, r, 0xC0AE, 0x82, hm_ToolUsedSound2);
     r->p = entry;

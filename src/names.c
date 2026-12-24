@@ -117,7 +117,7 @@ void hm_SetPlayerName(uint8_t *ram, HmRegs *r)
   HM_ROM_ENTRY(ram, r, 0x8080ED);
   dark(ram, r, 0x80FD);
   keep_name(ram, r, db(r, HM_PLAYER_NAME), HM_PLAYER_NAME_WORDS);
-  go_to_map(ram, r);
+  if (!hm_skip_intro_to_morning(ram)) go_to_map(ram, r);
   back_to_game(ram, r);
 }
 /* SetCowNameBought ($80:815F): a bought cow; $7F1F5A bit 1 (buying it)

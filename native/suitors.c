@@ -42,10 +42,14 @@
 #include "native.h"
 #include "config.h"
 #include "host.h"
+#include "i18n.h"
 #include "textbox.h"
+#include "gamefont.h"
 #include "ui.h"
 #include "saveload.h"
 #include "suitors.h"
+#include "helper.h"
+#include "touch.h"
 #include "wife.h"
 
 extern Ppu *g_ppu;
@@ -229,6 +233,16 @@ static const Suitor kSuitors[HM_SUITORS] = {
       { "Together? ...Yeah. Let's go together.", "Hey! ...Okay, I deserve that. Thanks for coming anyway." },
       { 160, 80 }, NULL,
       "There's a crate by your door with a big drawing of you on it, and the words: \"My hero. Never give up!\"" } },
+  /* A town slot is only a pose anchor for Milo at festivals and the
+     ceremony. His regular actor, movements and schedule live in helper.c. */
+  { .name="Milo", .front=0x21e, .back=0x220, .side=0x222,
+    .favourites={0x10,0x17,0x06}, .disliked={2,9,10,11,12},
+    .talk={
+      {"Hey! I saved you a seat.", "I love the smell of fresh hay."},
+      {"Stay for a cup of tea?", "The farm feels like home now."},
+      {"My favorite part of the day is seeing you.", "I was hoping you'd stop by."},
+      {"I want to spend every spring with you.", "When you smile, I forget my chores."} },
+    .gift={{"Let's leave that outside.", "For me? Thanks!", "I'll save this for our break.", "My favorite! How did you know?"}} },
 };
 
 /* The New Year (spring 1), at the top of the mountain where the town waits
@@ -240,6 +254,7 @@ static const char *const kNewYear[HM_SUITORS] = {
   "Happy New Year. Another year of the shop, Ann says. I hope another year of your visits, too.",
   "Happy New Year! New year, same route. Your farm is still my favourite stop.",
   "Happy New Year! My resolution: become a real shipper. And talk to you more. Never give up!",
+  "You, me and a new year on the farm.",
 };
 /* At the festivals, before the dance: what each says (the Flower Festival,
  * the Harvest Festival), as the town's people have their festival lines. */
@@ -254,6 +269,7 @@ static const char *const kFestival[HM_SUITORS][2] = {
     "All the crops of the valley went through my hands this year. Yours were the best." },
   { "My boss said I could come! I've never seen so many flowers.",
     "I carried all the pumpkins up here by myself. Never give up!" },
+  {"I picked this flower for you.", "Let's dance before we eat!"},
 };
 
 /* The Star Night (winter 24): the day before, where he will be (his first
@@ -333,6 +349,10 @@ static const char *const kMarried[HM_SUITORS][4][2] = {
       "The baby's asleep. I tiptoed all the way out. I'm getting really good at tiptoeing." },
     { "Two kids! My boss says now I'm a real shipper: always carrying something.",
       "I'll take the kids for a walk to the mountain. A short walk! I'll stay on the path!" } },
+  { {"I love waking up next to you.", "I love waking up next to you."},
+    {"I've picked a spot for the crib.", "I've picked a spot for the crib."},
+    {"Our little one fell asleep in my arms.", "Our little one fell asleep in my arms."},
+    {"The kids are planning a picnic for us.", "The kids are planning a picnic for us."} },
 };
 /* his yes to the Blue Feather, and his word over the crib when the Sprites have brought the baby */
 static const char *const kYes[HM_SUITORS] = {
@@ -341,6 +361,7 @@ static const char *const kYes[HM_SUITORS] = {
   "A Blue Feather... for me? ...Yes. I'll marry you. In a week, at the church. I have to tell Ann. She'll say she knew it all along.",
   "A Blue Feather... for me? Yes. Yes! I'll marry you! In a week, at the church. Best delivery I ever got.",
   "A Blue Feather... for me? Yes! I'll marry you! In a week, at the church. Never give up... and I didn't!",
+  "Yes! In a week, at the church. I can't wait to marry you!",
 };
 static const char *const kCrib[HM_SUITORS] = {
   "Your husband leans over the crib. \"...I'll write this little one a song every day.\"",
@@ -348,6 +369,7 @@ static const char *const kCrib[HM_SUITORS] = {
   "Your husband leans over the crib. \"Hello, little one. Wait until your big sister Ann meets you.\"",
   "Your husband leans over the crib. \"Welcome home, little one. Handle with care.\"",
   "Your husband leans over the crib. \"Hi! I'm your dad! ...Wow. I'm a dad.\"",
+  "Milo whispers a lullaby by the crib.",
 };
 /* ...and when it is the second: the first one is there too */
 static const char *const kCrib2[HM_SUITORS] = {
@@ -356,6 +378,7 @@ static const char *const kCrib2[HM_SUITORS] = {
   "Your husband leans over the crib. \"Hello, little one. Two big ones are waiting for you: Ann, and this one here. Ann will cry again, you'll see.\"",
   "Your husband leans over the crib, the older one peeking. \"Second delivery of the season. Handle with even more care.\"",
   "Your husband leans over the crib, the older one on his shoulders. \"Two! I'm a dad twice! Never give up... on naps.\"",
+  "Milo holds both children close.",
 };
 
 /* Ann, once the player has married her father: what she says to the player
@@ -409,18 +432,24 @@ static uint32_t s_counter_slot;                      /* the slot at the counter,
 /* ── What they say ──────────────────────────────────────────────────────
  * Wrapped to the box's width, a page each say(); the box opens at the end
  * of the frame. A question may follow the pages: two answers on the
- * box's last line, as the game's own choices. In English, or in Japanese
- * with the Japanese ROM (textbox_words). */
+ * box's last line, as the game's own choices. The same translation
+ * is used to measure and draw each option. */
 enum { PAGES = 6 };   /* as many as the box takes (textbox.h) */
 static char s_said[PAGES * TEXTBOX_LINES][TEXTBOX_BYTES];   /* the pages' lines */
 static int s_said_pages;
 static bool s_want_dialog;
 static TextboxTalk s_talk;
 static struct {
-  bool asked, open;                    /* a question follows the pages / it is on screen */
+  bool asked, open, vertical_choices, three, palette;          /* a question follows the pages / it is on screen */
   char line[2][TEXTBOX_BYTES];
-  const char *opt[2];
-  int sel;
+  const char *opt[TEXTBOX_MAX_COLORS];
+  uint32_t swatches[TEXTBOX_MAX_COLORS];
+  const char *confirmation;
+  int colors, color_page, confirming, confirm_sel;
+  int doses, available;
+  /* Medicine shares the animal shop counter dialog at the top. */
+  unsigned unit_price;
+  int sel, width, cancel_choice;
   TextboxPrinter printer;
   void (*answered)(int choice);
 } Q;
@@ -439,10 +468,73 @@ static void ask(const char *question, const char *a, const char *b, void (*answe
   Q.opt[0] = textbox_words(a); Q.opt[1] = textbox_words(b);
   Q.answered = answered;
   Q.asked = true;
+  Q.cancel_choice = 1;
   s_want_dialog = true;
 }
 
 /* ── Small helpers ──────────────────────────────────────────────────── */
+bool textbox_offer(const char *intro, const char *question, void (*answered)(int))
+{
+  if (s_want_dialog || Q.open || Q.asked) return false;
+  say(intro);
+  ask(question, "yes", "no", answered);
+  Q.vertical_choices = true;
+  return true;
+}
+
+bool textbox_choice(const char *title, const char *first, const char *second, void (*answered)(int))
+{
+  if (s_want_dialog || Q.open || Q.asked) return false;
+  ask(title, first, second, answered);
+  Q.vertical_choices = true;
+  Q.cancel_choice = -1;
+  return true;
+}
+
+bool textbox_three_choices(const char *first, const char *second, const char *third, void (*answered)(int))
+{
+  if (!textbox_choice("", first, second, answered)) return false;
+  Q.three = true;
+  Q.opt[2] = textbox_words(third);
+  return true;
+}
+
+enum { MEDICINE_TOP=23 };
+
+bool textbox_medicine(unsigned price,unsigned owned,void (*answered)(int))
+{
+  if (!textbox_choice(T("Cow Medicine"),T("yes"),T("no"),answered)) return false;
+  Q.available=owned<99 ? 99-owned : 0;
+  Q.doses=Q.available ? 1 : 0;
+  Q.unit_price=price;
+  return true;
+}
+
+bool textbox_colors(const char *title, const char *const *names, const uint32_t *colors, int count,
+                    const char *confirmation, void (*answered)(int))
+{
+  if (s_want_dialog || Q.open || Q.asked || count < 0 || count > TEXTBOX_MAX_COLORS) return false;
+  memset(&Q, 0, sizeof Q);
+  snprintf(Q.line[0], sizeof Q.line[0], "%s", title);
+  /* Keep the shelf warning and its question on separate lines. */
+  char *sentence = strstr(Q.line[0], ". ");
+  if (sentence && gamefont_width(title)>224) sentence[1]='\n';
+  for (int i = 0; i < count; i++) Q.opt[i] = T(names[i]);
+  memcpy(Q.swatches, colors, (size_t)count * sizeof *colors);
+  Q.colors = count;
+  if (!count) Q.sel = TEXTBOX_SWATCHES;
+  Q.confirmation = confirmation;
+  Q.confirming = -1;
+  Q.answered = answered;
+  Q.asked = Q.palette = s_want_dialog = true;
+  return true;
+}
+
+void textbox_reply(const char *words)
+{
+  say(words);
+}
+
 static int today(void) { return g_ram[HM_YEAR] * 120 + (g_ram[HM_SEASON] & 3) * 30 + g_ram[HM_DAY]; }
 static int love(int who) { return g_hm_suitor[who] & LOVE; }
 static void add_love(int who, int d)
@@ -485,9 +577,10 @@ static bool town_day(void)
 }
 static bool on_farm(void) { return g_ram[HM_MAP_ID] <= 3; }
 static bool in_house(void) { int m = g_ram[HM_MAP_ID]; return m >= 0x15 && m <= 0x17; }
-static int husband(void)               /* the suitor married (0-4), or -1 */
+static int husband(void)               /* the suitor married (0-5), or -1 */
 {
-  return (g_hm_suitor_wed & WED_MARRIED) && (g_hm_suitor_wed & WED_WHO) ? (g_hm_suitor_wed & WED_WHO) - 1 : -1;
+  int id=g_hm_suitor_wed & WED_WHO;
+  return (g_hm_suitor_wed & WED_MARRIED) && id>0 && id<=HM_SUITORS ? id-1 : -1;
 }
 static bool a_wife(void) { return hm_rd16(g_ram, HM_FLAGS_66) & 0x001F; }   /* married to a girl */
 static bool goddess_taken(void) { return g_hm_goddess_on && (g_hm_goddess_flags & 0x06); }   /* engaged or married */
@@ -608,7 +701,7 @@ static void show(int number, int sprite, bool flip)
  * wife's is $13 (goddess.c), the children's $14 and $15. */
 /* the dog takes $16; the Goddess (goddess.c) her imp $17 and her sparkles $18;
  * the festival guests $1B-$1F are only on the festival maps */
-enum { HUSBAND_SLOT = 0x13, VISITOR_SLOT = 0x1C, HELPER_SLOT = 0x1D, BABY_SLOT = 0x1E, GUEST_SLOT = 0x1B };
+enum { HUSBAND_SLOT = 0x13, VISITOR_SLOT = 0x1C, HELPER_SLOT = 0x1D, BABY_SLOT = 0x1E, GUEST_SLOT = 0x1B, MILO_GUEST = 0x1A };
 
 /* ── 2. Talking and gifts ─────────────────────────────────────────────── */
 static bool listed(const uint8_t *list, int n, uint8_t item)
@@ -624,6 +717,7 @@ static unsigned sale_money(uint8_t item)
 /* what the bag takes (native/mods.c, bag_item): the things one would give */
 static bool giftable(uint8_t it)
 {
+  it = hm_base_item(it);
   return (it >= 0x01 && it <= 0x0C) || (it >= 0x10 && it <= 0x19) || it == 0x24 || (it >= 0x58 && it <= 0x5A);
 }
 /* the thing in the hands goes, the game's own way (as the bag) */
@@ -637,13 +731,54 @@ static bool take_from_hands(uint8_t it)
 }
 
 static int children(void);
+static void greeted(int who)
+{
+  if (who==husband()) wife_talked_to();
+  else if (!(g_hm_suitor[who] & TALKED)) {
+    g_hm_suitor[who] |= TALKED;
+    add_love(who,TALK_LOVE);
+  }
+}
+
+/* A job update counts as the day's conversation, without interrupting work. */
+void suitors_milo_greeting(void)
+{
+  if (suitors_milo_available()) greeted(HM_MILO);
+}
+
 static void talk(int who)
 {
   const Suitor *s = &kSuitors[who];
-  if (who == husband()) { say(kMarried[who][children()][on_farm() ? 1 : 0]); wife_talked_to(); return; }
-  if (star_night_eve() && !(g_hm_suitor[who] & TALKED) && love(who) >= STAR_HINT_LOVE) say(kStarNight[who].tomorrow);
+  if (who == husband()) { say(kMarried[who][children()][on_farm() ? 1 : 0]); greeted(who); return; }
+  if (who!=HM_MILO && star_night_eve() && !(g_hm_suitor[who] & TALKED) && love(who) >= STAR_HINT_LOVE) say(kStarNight[who].tomorrow);
   else say(s->talk[tier(who)][(g_hm_suitor[who] & TALKED) ? 1 : 0]);   /* the second line once talked to today */
-  if (!(g_hm_suitor[who] & TALKED)) { g_hm_suitor[who] |= TALKED; add_love(who, TALK_LOVE); }
+  greeted(who);
+}
+
+static void give(int who, uint8_t it);
+static void milo_evening(int answer)
+{
+  g_hm_suitor_events|=1u<<HM_MILO;
+  if (answer==0) {
+    add_love(HM_MILO,80);
+    say("Let's sit by the fence until the stars come out.");
+  } else say("I'll keep a spot for you.");
+}
+
+void suitors_milo_chat(void)
+{
+  if (!suitors_milo_available()) return;
+  if (!suitors_taken() && !a_wife() && !goddess_taken() && love(HM_MILO)>=EVENT_LOVE &&
+      !(g_hm_suitor_events&(1u<<HM_MILO))) {
+    say("I came looking for work and found a home.");
+    ask("Watch the sunset with me?", "I'd love to.", "Maybe later.", milo_evening);
+  } else talk(HM_MILO);
+}
+
+void suitors_milo_gift(void)
+{
+  if (suitors_milo_available() && player_free(true) && g_ram[HM_ITEM_ON_HAND])
+    give(HM_MILO,g_ram[HM_ITEM_ON_HAND]);
 }
 
 static void give(int who, uint8_t it)
@@ -652,6 +787,7 @@ static void give(int who, uint8_t it)
   if (!giftable(it)) { say("I can't take that, sorry."); return; }
   if (g_hm_suitor[who] & GIFTED) { say("Another one? Thanks, but once a day is plenty."); return; }   /* it stays in the hands */
   if (!take_from_hands(it)) return;                  /* not found in the hands: leave it */
+  it = hm_base_item(it);
   int t = tier(who), like, d;
   if (listed(s->favourites, COUNT(s->favourites), it)) { like = FAVOURITE; d = FAVOURITE_LOVE; }
   else if (listed(s->disliked, COUNT(s->disliked), it)) { like = DISLIKED; d = DISLIKED_LOVE; }
@@ -662,7 +798,7 @@ static void give(int who, uint8_t it)
   }
   g_hm_suitor[who] |= GIFTED;
   add_love(who, d);
-  say(s->gift[t][like]);
+  say(s->gift[who==HM_MILO ? 0 : t][like]);
 }
 
 /* the slot is suitor `who`'s, by its picture (and, for the carpenter, its
@@ -675,6 +811,8 @@ static bool is_him(uint32_t at, int who)
 {
   const Suitor *s = &kSuitors[who];
   int sprite = slot16(at, SLOT_SPRITE);
+  if (who==HM_MILO) return at==SLOT_AT(MILO_GUEST) && ours(at) &&
+      sprite>=s->front && sprite<=s->side+1 && suitors_milo_available();
   if (!g_ram[at + SLOT_IN_USE] || sprite < s->sprite_from || sprite > s->sprite_to) return false;
   if (!s->script_from || ours(at)) return true;
   uint32_t pc = script_of(at);
@@ -725,7 +863,7 @@ static int suitor_at(int fx, int fy, int *slot)
  * something on the farm. Once each: g_hm_suitor_events. */
 enum { CALL_FROM = 6, CALL_TO = 12 };          /* the morning: the hours someone may come */
 static struct {
-  enum { EV_NONE, EV_ARRIVING, EV_CALLED, EV_FOUND, EV_OVER } state;
+  enum { EV_NONE, EV_ARRIVING, EV_CALLED, EV_FOUND, EV_OVER, EV_QUEUED } state;
   int who;
   int day;                                     /* the day it happened (the next one says what came of it) */
   int next_day_said;                           /* that day's line was said */
@@ -741,7 +879,7 @@ static bool visitor_day(void)
 static int event_due(void)
 {
   if (husband() >= 0 || (g_hm_suitor_wed & WED_ENGAGED)) return -1;
-  for (int who = 0; who < HM_SUITORS; who++)
+  for (int who = 0; who < HM_TOWN_SUITORS; who++)
     if (love(who) >= EVENT_LOVE && !(g_hm_suitor_events & (1u << who))) return who;
   return -1;
 }
@@ -778,10 +916,10 @@ static void release_player(void)
  * stands still indoors, so the first step out of the house in the morning
  * is at 6:00:00; the player is held at the door (hold_player) and
  * whoever comes walks up the
- * stone path from below the screen, about a pixel a frame, stops 16
+ * stone path from below the screen, about a pixel a frame, stops 24
  * pixels in front, and talks; then walks back the way they came. Walking: two frames each way, the back
  * ones (front + 2) going up, the front ones going down. */
-enum { MESSENGER_STOP = 16, MESSENGER_STEP = 8, MESSENGER_WAIT = 180, SCREEN_H = 224, OFF_SCREEN = 40 };
+enum { MESSENGER_STOP = 24, MESSENGER_STEP = 8, MESSENGER_WAIT = 180, SCREEN_H = 224, OFF_SCREEN = 40 };
 /* a little below what the screen shows: where the messenger comes from and goes back to */
 static int below_the_screen(void) { return hm_rd16(g_ram, HM_CAMERA_Y) + SCREEN_H + OFF_SCREEN; }
 static struct { int x, y, to_y, frames, sprite; const char *words; bool going, gone, next_morning; } M;
@@ -793,29 +931,45 @@ static void messenger_show(bool up)
   set16(SLOT_AT(VISITOR_SLOT), SLOT_Y, M.y);
 }
 static bool player_held(void) { return E.state == EV_ARRIVING || (E.state == EV_CALLED && !M.gone && on_farm()); }   /* coming, and going */
-static void event_tick(void)
+/* Reserve the messenger before farm_events() chooses an original visitor.
+ * Waiting until the first frame would already have allocated the same path. */
+static bool farm_visit_queued(bool entering)
 {
-  static int map_was = -1, came_from = -1, settled;
-  int map = g_ram[HM_MAP_ID];
-  if (map != map_was) { came_from = map_was; map_was = map; settled = 0; }
-  /* out of the house, onto the farm, on a morning someone is coming: hold the player at once */
-  if (E.state == EV_NONE && on_farm() && came_from >= 0x15 && came_from <= 0x17 && settled == 0 &&
+  if (entering && E.state==EV_NONE && hm_diary_loaded(g_ram) &&
       !bad_weather() && !special_day() && E.day != today() && visitor_day() &&
       g_ram[HM_HOUR] == 6 && g_ram[HM_MINUTES] == 0) {
     if (E.who >= 0 && today() == E.day + 1 && kNextMorningBy[E.who] && E.next_day_said != today()) {
       E.next_day_said = today();                     /* the next morning: someone comes to say what came of it */
       memset(&M, 0, sizeof M);
       M.sprite = kNextMorningBy[E.who]; M.words = kSuitors[E.who].event.next_day; M.next_morning = true;
-      E.state = EV_ARRIVING; hold_player();
+      E.state = EV_QUEUED;
     } else {
       int who = event_due();
       if (who >= 0) {
-        E.who = who; E.state = EV_ARRIVING; E.day = today(); E.end_day = false;
+        E.who = who; E.state = EV_QUEUED; E.day = today(); E.end_day = false;
         memset(&M, 0, sizeof M);
         M.sprite = kSuitors[who].event.messenger; M.words = kSuitors[who].event.call;
-        hold_player();
       }
     }
+  }
+  return E.state == EV_QUEUED || player_held();
+}
+
+static void event_tick(void)
+{
+  static int map_was = -1, settled;
+  int map = g_ram[HM_MAP_ID];
+  if (map != map_was) { map_was = map; settled = 0; }
+  if (E.state == EV_QUEUED) {
+    if (!on_farm()) {
+      E.state = EV_NONE;
+      if (!M.next_morning) E.day = -1;
+      return;
+    }
+    if ((g_ram[HM_MORNING_QUEUE] && g_ram[HM_MORNING_QUEUE]!=MORNING_ORIGINAL) ||
+        g_ram[HM_FENCE_MORNING] || hm_farm_morning_busy(g_ram)) return;
+    E.state = EV_ARRIVING;
+    hold_player();
   }
   if (settled < SETTLE_FRAMES && E.state != EV_ARRIVING) { settled++; return; }
   if (settled < SETTLE_FRAMES) settled++;
@@ -827,21 +981,26 @@ static void event_tick(void)
   }
   switch (E.state) {
   case EV_NONE:
+  case EV_QUEUED:
     return;
   case EV_ARRIVING:                                  /* they come walking up the path */
     if (!on_farm()) { release_player(); E.state = EV_NONE; if (!M.next_morning) E.day = -1; return; }
-    /* (the player keeps facing the way he came out: down the path) */
     if (!M.going) {
       hold_player();                                 /* the player waits at the door */
       if (settled < SETTLE_FRAMES || !(hm_rd16(g_ram, HM_FLAGS_5A) & 0x8000)) return;   /* until the farm is all in */
-      for (int n = 1; n < HUSBAND_SLOT; n++)         /* a visit of the game's own this morning (its people: */
-        if (g_ram[SLOT_AT(n)] && !ours(SLOT_AT(n))) {   /* the first slots): ours another day */
+      for (int n = 1; n < HUSBAND_SLOT; n++) {       /* a visit of the game's own this morning */
+        if (hm_livestock_working(g_ram) && (n == 9 || n == 10)) continue;
+        if (g_ram[SLOT_AT(n)] && !ours(SLOT_AT(n))) {
           release_player(); E.state = EV_NONE; if (!M.next_morning) E.day = -1; return;
         }
+      }
       if (g_ram[SLOT_AT(VISITOR_SLOT)]) {            /* taken: never keep the player waiting for long */
         if (++M.frames > MESSENGER_WAIT) { release_player(); E.state = EV_NONE; if (!M.next_morning) E.day = -1; }
         return;
       }
+      hm_wr16(g_ram, HM_PLAYER_DIRECTION, 0);
+      hm_wr16(g_ram, HM_PLAYER_TURN, 0);
+      hm_wr16(g_ram, HM_ANIM_REQUEST, 0);
       M.x = hm_rd16(g_ram, HM_PLAYER_X);
       M.y = below_the_screen();
       M.to_y = hm_rd16(g_ram, HM_PLAYER_Y) + MESSENGER_STOP;
@@ -853,7 +1012,7 @@ static void event_tick(void)
     M.to_y = hm_rd16(g_ram, HM_PLAYER_Y) + MESSENGER_STOP;
     hold_player();
     if (M.y > M.to_y) { M.y--; M.frames++; messenger_show(true); return; }
-    show(VISITOR_SLOT, M.sprite, false);            /* there: facing the player */
+    show(VISITOR_SLOT, M.sprite + 2, false);        /* there: facing the player */
     say(M.words);
     E.state = EV_CALLED;                           /* the player still waits: until they are gone */
     M.frames = 0;
@@ -953,9 +1112,9 @@ enum { FLOWER_FESTIVAL = 0x08, HARVEST_FESTIVAL = 0x09, DANCING = 2, PARTNER_SLO
  * right side and the front of the square, 64 pixels apart */
 static const int kGuestSpots[2][HM_SUITORS][2] = {
   /* the Flower Festival: Eve's fan not at (200, 376), in the flowers along the wall (hidden, out of reach) */
-  { { 232, 328 }, { 376, 280 }, { 328, 376 }, { 376, 328 }, { 264, 376 } },
+  { { 232, 328 }, { 376, 280 }, { 328, 376 }, { 376, 328 }, { 264, 376 }, { 312, 328 } },
   /* the Harvest Festival */
-  { { 200, 376 }, { 376, 280 }, { 328, 376 }, { 376, 328 }, { 264, 376 } },
+  { { 200, 376 }, { 376, 280 }, { 328, 376 }, { 376, 328 }, { 264, 376 }, { 312, 328 } },
 };
 static int s_danced_day = -1;
 static struct { int who; bool asked, on; uint16_t girls[5]; int left_out; } P = { -1 };   /* on: from the change of map to the end */
@@ -980,10 +1139,11 @@ static void festival_tick(void)
     for (int i = 0; i < 5; i++) hm_wr16(g_ram, HM_HEARTS_BASE + 2 * i, P.girls[i]);
     P.who = -1; P.on = false;
   }
-  if (!fest) { if (map_was >= 0) for (int i = 0; i < HM_SUITORS; i++) take_away(GUEST_SLOT + i); map_was = -1; return; }
+  if (!fest) { if (map_was >= 0) for (int i = 0; i < HM_SUITORS; i++) take_away(i==HM_MILO ? MILO_GUEST : GUEST_SLOT+i); map_was = -1; return; }
   if (map_was != map) { map_was = map; return; }      /* a frame later: the game's people are placed */
   for (int who = 0; who < HM_SUITORS; who++) {
-    int n = GUEST_SLOT + who;
+    if (who==HM_MILO && !suitors_milo_available()) continue;
+    int n = who==HM_MILO ? MILO_GUEST : GUEST_SLOT + who;
     if (ours(SLOT_AT(n)) || g_ram[SLOT_AT(n)]) continue;
     if (present(who)) continue;
     const int *at = kGuestSpots[map == HARVEST_FESTIVAL][who];
@@ -1069,7 +1229,7 @@ static bool star_night_with(int who)               /* tonight, at his place, the
 {
   int map = g_ram[HM_MAP_ID];
   uint16_t chosen = hm_rd16(g_ram, HM_FLAGS_74) & (map == CHURCH ? CHOSE_CHURCH : CHOSE_BAR);
-  return date_is(WINTER, 24) && map == kStarPlace[who] && chosen;
+  return who!=HM_MILO && date_is(WINTER, 24) && map == kStarPlace[who] && chosen;
 }
 static void star_night_talk(int who)
 {
@@ -1213,7 +1373,7 @@ static void suitors_map_events(uint8_t *ram, bool done)
 {
   if (!done) {
     if (s_prev_map_events) s_prev_map_events(ram, false);
-    L.lent = g_cfg.male_suitors && married_to_him() && home_map(ram[HM_MAP_ID]);
+    L.lent = g_cfg.male_suitors && husband()!=HM_MILO && married_to_him() && home_map(ram[HM_MAP_ID]);
     if (!L.lent) return;
     L.flags66 = hm_rd16(ram, HM_FLAGS_66); L.flags6e = hm_rd16(ram, HM_FLAGS_6E); L.hearts = hm_rd16(ram, HM_HEARTS_BASE);
     int l = love(husband());                         /* never below 200: the wife's scripts would have her leave */
@@ -1269,7 +1429,7 @@ static int wife_picture(const Suitor *s, int sprite)
 /* every frame: wife.c takes him as the wife */
 static void married_tick(void)
 {
-  if (married_to_him()) wife_stand_in(STAND_IN, love(husband()) > MOST_GIRL_LOVE ? MOST_GIRL_LOVE : love(husband()));
+  if (married_to_him() && husband()!=HM_MILO) wife_stand_in(STAND_IN, love(husband()) > MOST_GIRL_LOVE ? MOST_GIRL_LOVE : love(husband()));
   else wife_stand_in(-1, 0);
 }
 
@@ -1552,7 +1712,7 @@ static bool ending_day(void) { return g_ram[HM_YEAR] == 2 && g_ram[HM_SEASON] ==
  *     man's place). (Not Ellen's: she rides her horse there, one picture
  *     of the two.) */
 enum { GIRL_ANN = 0x0002, GIRL_EVE = 0x0010 };
-static const uint16_t kEndingGirl[HM_SUITORS] = { GIRL_EVE, GIRL_EVE, GIRL_ANN, GIRL_EVE, GIRL_EVE };
+static const uint16_t kEndingGirl[HM_SUITORS] = { GIRL_EVE, GIRL_EVE, GIRL_ANN, GIRL_EVE, GIRL_EVE, GIRL_EVE };
 static uint32_t s_ending_him;
 static void ending_tick(void)
 {
@@ -1840,16 +2000,277 @@ void suitors_dialog_open(void)
 }
 static int q_letters(void)
 {
-  return textbox_letters(Q.line[0]) + textbox_letters(Q.line[1]) + textbox_letters(Q.opt[0]) + textbox_letters(Q.opt[1]);
+  return textbox_letters(Q.line[0]) + textbox_letters(Q.line[1]) + textbox_letters(Q.opt[0]) + textbox_letters(Q.opt[1]) + (Q.three ? textbox_letters(Q.opt[2]) : 0);
 }
-static int q_opt_x(int i) { return 16 + 8 * (i ? 15 : 1); }
+static int q_opt_x(int i) { return Q.vertical_choices || !i ? 24 : 136; }
+static int q_opt_y(int i) { return Q.vertical_choices ? (Q.three ? 159 : 175) + 16 * i : 191; }
+
+enum { PALETTE_COLUMNS = 2, PALETTE_BOTTOM = 215, PALETTE_FOOT = 191, PALETTE_ROW = 20 };
+static const uint32_t palette_white = UI_RGB(0xFFFFFF), palette_dark = UI_RGB(0x424252);
+
+static int palette_rows(void)
+{
+  /* Keep the grid in place when the last page has fewer colors. */
+  return (SDL_min(TEXTBOX_SWATCHES, Q.colors) + PALETTE_COLUMNS - 1) / PALETTE_COLUMNS;
+}
+
+static SDL_Rect palette_rect(int ox, int i)
+{
+  if (i == TEXTBOX_SWATCHES) {
+    int center = Q.colors > TEXTBOX_SWATCHES ? 186 : 128;
+    return (SDL_Rect){ox + center - 54, PALETTE_FOOT - 2, 108, 20};
+  }
+  return (SDL_Rect){ox + 16 + i % PALETTE_COLUMNS * 112,
+                    PALETTE_FOOT - 4 - (palette_rows() - i / PALETTE_COLUMNS) * PALETTE_ROW,
+                    112, PALETTE_ROW};
+}
+
+static SDL_Rect palette_turn_rect(int ox, int next)
+{
+  return (SDL_Rect){ox + 14 + 57 * next, PALETTE_FOOT - 2, 57, 20};
+}
+
+static SDL_Rect palette_confirmation_rect(int ox, int choice)
+{
+  return (SDL_Rect){ox + 16 + 112 * choice, PALETTE_FOOT - 2, 112, 20};
+}
+
+static void palette_arrow(int x, int y, int dir)
+{
+  for (int i = 0; i < 5; i++)
+    ui_vline(x + dir*i + 1, y + i - 3, 9 - i*2, palette_dark);
+  for (int i = 0; i < 5; i++)
+    ui_vline(x + dir*i, y + i - 4, 9 - i*2, palette_white);
+}
+
+/* A narrow dark keyline keeps pale colors, especially Snow, distinct
+ * from the white rim. Keep the center at the exact color of the can. */
+static void palette_chip(int x, int y, uint32_t color)
+{
+  for (int i = 0; i < 16; i++) {
+    int edge = SDL_min(i, 15-i);
+    int inset = edge == 0 ? 3 : edge == 1 ? 1 : 0;
+    ui_hline(x + inset, y + i + 1, 16 - 2*inset, palette_dark);
+    ui_hline(x + inset, y + i, 16 - 2*inset, palette_white);
+  }
+  ui_rect(x + 2, y + 2, 12, 12, palette_dark);
+  ui_rect(x + 3, y + 3, 10, 10, color);
+}
+
+static void palette_option(SDL_Rect r, const char *label, bool selected)
+{
+  int x = r.x + (r.w - gamefont_width(label))/2;
+  int y = r.y + (r.h - 16)/2;
+  if (selected) palette_arrow(x - 8, y + 8, 1);
+  gamefont_text_box(x, y, label, palette_white, palette_dark);
+}
+
+static void palette_draw(int ox)
+{
+  bool confirm = Q.confirming >= 0;
+  const char *title = confirm ? T(Q.confirmation) : Q.line[0];
+  char lines[2][TEXTBOX_BYTES];
+  int count = gamefont_width(title) > 224 ? textbox_wrap(title, lines, 2) : 1;
+  int rows = confirm ? 1 : palette_rows();
+  int top = PALETTE_FOOT - 8 - rows*PALETTE_ROW - 16*count - 8;
+  if (confirm || !rows) top = 151 - 16*(count-1);
+  textbox_frame_sized(ox, top, PALETTE_BOTTOM-top);
+  for (int i = 0; i < count; i++) {
+    const char *line = count == 1 ? title : lines[i];
+    gamefont_text_box(ox + 128 - gamefont_width(line)/2, top + 8 + 16*i,
+                      line, palette_white, palette_dark);
+  }
+  if (confirm) {
+    const char *name = Q.opt[Q.confirming];
+    int x = ox + 128 - (gamefont_width(name) + 22)/2;
+    palette_chip(x, 175, Q.swatches[Q.confirming]);
+    gamefont_text_box(x + 22, 175, name, palette_white, palette_dark);
+    for (int i = 0; i < 2; i++)
+      palette_option(palette_confirmation_rect(ox, i), textbox_words(i ? "No" : "Yes"), i == Q.confirm_sel);
+    return;
+  }
+
+  int first = Q.color_page * TEXTBOX_SWATCHES;
+  for (int i = 0; i < TEXTBOX_SWATCHES && first + i < Q.colors; i++) {
+    SDL_Rect r = palette_rect(ox, i);
+    int y = r.y + (r.h - 16)/2;
+    if (Q.sel == i) palette_arrow(r.x, y + 9, 1);
+    palette_chip(r.x + 7, y + 1, Q.swatches[first+i]);
+    gamefont_text_box_fit(r.x + 26, y, Q.opt[first+i], palette_white, palette_dark, r.w - 26);
+  }
+  if (Q.colors > TEXTBOX_SWATCHES) {
+    char page[16];
+    snprintf(page, sizeof page, "%d/%d", Q.color_page + 1,
+             (Q.colors + TEXTBOX_SWATCHES - 1) / TEXTBOX_SWATCHES);
+    for (int i = 0; i < 2; i++) {
+      SDL_Rect r = palette_turn_rect(ox, i);
+      palette_arrow(r.x + (i ? r.w-16 : 16), r.y+r.h/2, i ? 1 : -1);
+    }
+    gamefont_text_box(ox + 71 - gamefont_width(page)/2, PALETTE_FOOT, page, palette_white, palette_dark);
+  }
+  palette_option(palette_rect(ox, TEXTBOX_SWATCHES), T(Q.colors ? "Cancel" : "OK"), Q.sel == TEXTBOX_SWATCHES);
+}
+
+static bool palette_close(int choice)
+{
+  Q.open = Q.asked = false;
+  Q.answered(choice);
+  /* A full shelf opens a second palette. Keep the same input history
+     and frozen frame until the player has chosen a can to replace. */
+  if (Q.asked && Q.palette && suitors_dialog_wanted()) {
+    suitors_dialog_open();
+    return false;
+  }
+  return true;
+}
+
+static bool palette_update(const UiInput *in)
+{
+  int cancel = TEXTBOX_SWATCHES;
+  int ox = (Q.width - 256) / 2;
+  SDL_Point pointer = {in->mouse_x, in->mouse_y};
+  bool back = in->back || in->rclick;
+  if (Q.confirming >= 0) {
+    if (back) { Q.confirming = -1; return false; }
+    if (in->pressed & (B_LEFT | B_UP)) Q.confirm_sel = 0;
+    if (in->pressed & (B_RIGHT | B_DOWN)) Q.confirm_sel = 1;
+    if (in->click) {
+      SDL_Rect yes = palette_confirmation_rect(ox, 0), no = palette_confirmation_rect(ox, 1);
+      if (SDL_PointInRect(&pointer, &yes)) Q.confirm_sel = 0;
+      else if (SDL_PointInRect(&pointer, &no)) Q.confirm_sel = 1;
+      else return false;
+    }
+    if (!(in->accept || in->click)) return false;
+    if (!Q.confirm_sel) return palette_close(Q.confirming);
+    Q.confirming = -1;
+    return false;
+  }
+  if (back) return palette_close(-1);
+  if (!Q.colors) {
+    SDL_Rect ok = palette_rect(ox, cancel);
+    return (in->accept || (in->click && SDL_PointInRect(&pointer, &ok))) && palette_close(-1);
+  }
+  int pages = (Q.colors + TEXTBOX_SWATCHES - 1) / TEXTBOX_SWATCHES;
+  int shown = SDL_min(TEXTBOX_SWATCHES, Q.colors - Q.color_page * TEXTBOX_SWATCHES);
+  SDL_Rect prev = palette_turn_rect(ox, 0), next = palette_turn_rect(ox, 1);
+  int turn = 0;
+  if (in->pressed & B_L || (in->click && SDL_PointInRect(&pointer, &prev))) turn = -1;
+  if (in->pressed & B_R || (in->click && SDL_PointInRect(&pointer, &next))) turn = 1;
+  if (turn && pages > 1) {
+    Q.color_page = (Q.color_page + pages + turn) % pages;
+    if (Q.sel != cancel) Q.sel = SDL_min(Q.sel, Q.colors - 1 - Q.color_page * TEXTBOX_SWATCHES);
+    return false;
+  }
+  if (in->mouse_moved || in->click) {
+    bool hit = false;
+    for (int i = 0; i <= shown; i++) {
+      int choice = i == shown ? cancel : i;
+      SDL_Rect rect = palette_rect(ox, choice);
+      if (SDL_PointInRect(&pointer, &rect)) { Q.sel = choice; hit = true; break; }
+    }
+    if (!hit && in->click) return false;
+  }
+  if (in->pressed & B_UP) {
+    if (Q.sel == cancel) Q.sel = shown - 1;
+    else if (Q.sel >= PALETTE_COLUMNS) Q.sel -= PALETTE_COLUMNS;
+    else if (pages > 1) { Q.color_page = (Q.color_page + pages - 1) % pages; Q.sel += TEXTBOX_SWATCHES - PALETTE_COLUMNS; }
+  } else if (in->pressed & B_DOWN) {
+    if (Q.sel + PALETTE_COLUMNS < shown) Q.sel += PALETTE_COLUMNS;
+    else if (Q.sel == cancel) { Q.color_page = 0; Q.sel = 0; }
+    else if (Q.color_page + 1 < pages) { Q.color_page++; Q.sel %= PALETTE_COLUMNS; }
+    else Q.sel = cancel;
+  } else if (Q.sel < cancel && (in->pressed & B_LEFT)) {
+    if (Q.sel % PALETTE_COLUMNS) Q.sel--;
+    else if (pages > 1) { Q.color_page = (Q.color_page + pages - 1) % pages; Q.sel += PALETTE_COLUMNS - 1; }
+  } else if (Q.sel < cancel && (in->pressed & B_RIGHT)) {
+    if (Q.sel % PALETTE_COLUMNS < PALETTE_COLUMNS - 1 && Q.sel + 1 < shown) Q.sel++;
+    else if (pages > 1) { Q.color_page = (Q.color_page + 1) % pages; Q.sel -= Q.sel % PALETTE_COLUMNS; }
+  }
+  if (Q.sel != cancel) Q.sel = SDL_min(Q.sel, Q.colors - 1 - Q.color_page * TEXTBOX_SWATCHES);
+  if (!(in->accept || in->click)) return false;
+  if (Q.sel == cancel) return palette_close(-1);
+  int choice = Q.color_page * TEXTBOX_SWATCHES + Q.sel;
+  if (!Q.confirmation) return palette_close(choice);
+  Q.confirming = choice;
+  Q.confirm_sel = 1;
+  return false;
+}
+
+unsigned suitors_dialog_controls(void)
+{
+  if (!Q.open) return DIALOG_ACCEPT;
+  unsigned choices=DIALOG_ACCEPT|DIALOG_CANCEL;
+  if (Q.unit_price) {
+    if (!Q.available) return DIALOG_TOP|DIALOG_ACCEPT;
+    return choices|DIALOG_TOP|DIALOG_VERTICAL|(Q.confirming ? 0 : DIALOG_HORIZONTAL);
+  }
+  if (Q.palette) {
+    if (!Q.colors) return DIALOG_PALETTE|DIALOG_ACCEPT;
+    return choices|DIALOG_PALETTE|DIALOG_HORIZONTAL|(Q.confirming>=0 ? 0 : DIALOG_VERTICAL);
+  }
+  if (Q.printer.shown<q_letters()) return DIALOG_ACCEPT;
+  return choices|(Q.vertical_choices ? DIALOG_VERTICAL : DIALOG_HORIZONTAL);
+}
+
 bool suitors_dialog_update(const UiInput *in)
 {
+  if (Q.open && Q.unit_price) {
+    if (in->back || in->rclick) {
+      if (Q.confirming) { Q.confirming=0; return false; }
+      return palette_close(0);
+    }
+    int y=in->mouse_y-MEDICINE_TOP;
+    int x=in->mouse_x-(Q.width-256)/2;
+    if (in->click && (x<10 || x>=246 || y<0 || y>=64)) return false;
+    if (!Q.available) return (in->accept || in->click) && palette_close(0);
+    if (Q.confirming) {
+      if (in->pressed&(B_UP|B_DOWN|B_LEFT|B_RIGHT)) Q.sel^=1;
+      if (in->click) {
+        if (y<24) return false;
+        Q.sel=y>=40;
+      } else if (!in->accept) return false;
+      return palette_close(Q.sel ? 0 : Q.doses);
+    }
+    int delta=(in->pressed&B_RIGHT ? 1 : 0)-(in->pressed&B_LEFT ? 1 : 0)
+             +(in->pressed&B_UP ? 10 : 0)-(in->pressed&B_DOWN ? 10 : 0);
+    if (in->click && y>=22 && y<41)
+      delta=x<56 ? -10 : x<128 ? -1 : x<200 ? 1 : 10;
+    if (delta) Q.doses=SDL_clamp(Q.doses+delta,1,Q.available);
+    else if (in->accept || (in->click && y>=41)) { Q.confirming=1; Q.sel=0; }
+    return false;
+  }
+  if (Q.open && Q.palette) return palette_update(in);
+  if (Q.asked && Q.vertical_choices && (in->back || in->rclick ||
+      (touch_tv_picker(Q.answered) && host_pad_active()))) {
+    Q.open = Q.asked = false;
+    s_said_pages = 0;
+    memset(s_said, 0, sizeof s_said);
+    Q.answered(Q.cancel_choice);
+    return true;
+  }
   if (Q.open) {
-    if (!textbox_print(&Q.printer, q_letters(), in)) return false;
-    if (in->pressed & (B_LEFT | B_RIGHT | B_UP | B_DOWN)) Q.sel ^= 1;
+    bool remote=touch_tv_picker(Q.answered);
+    if (!remote && !textbox_print(&Q.printer, q_letters(), in)) return false;
+    if (Q.vertical_choices) {
+      if ((in->pressed & B_UP) && Q.sel > 0) Q.sel--;
+      if ((in->pressed & B_DOWN) && Q.sel < (Q.three ? 2 : 1)) Q.sel++;
+    } else if (in->pressed & (B_LEFT | B_RIGHT | B_UP | B_DOWN)) Q.sel ^= 1;
     if (in->back || in->rclick) Q.sel = 1;
-    else if (!(in->accept || in->click)) return false;
+    else if (in->click && remote) {
+      int hit=touch_tv_hit(Q.width,Q.three ? 3 : 2,in->mouse_x,in->mouse_y);
+      if (hit<0) return false;
+      Q.sel=hit;
+    } else if (in->click && Q.vertical_choices) {
+      int ox = Q.width > 256 ? (Q.width - 256) / 2 : 0;
+      if (in->mouse_y < q_opt_y(0) || in->mouse_y >= q_opt_y(Q.three ? 2 : 1) + 16 ||
+          in->mouse_x < ox + 8 || in->mouse_x >= ox + 248)
+        return false;
+      Q.sel = (in->mouse_y - q_opt_y(0)) / 16;
+    } else if (in->click) {
+      int x=in->mouse_x-(Q.width-256)/2;
+      if (x<8 || x>=248 || in->mouse_y<q_opt_y(0) || in->mouse_y>=q_opt_y(0)+16) return false;
+      Q.sel=x>=q_opt_x(1)-8;
+    } else if (!in->accept) return false;
     Q.open = Q.asked = false;
     void (*answered)(int) = Q.answered;
     memset(s_said, 0, sizeof s_said); s_said_pages = 0;
@@ -1865,16 +2286,50 @@ bool suitors_dialog_update(const UiInput *in)
 }
 void suitors_dialog_draw(uint32_t *dst, int w)
 {
+  Q.width = w;
   if (!Q.open) { textbox_talk_draw(&s_talk, dst, w); return; }
   ui_target(dst, w, 224);
   int ox = (w - 256) / 2;
+  if (Q.unit_price) {
+    textbox_frame_at(ox,MEDICINE_TOP);
+    char text[TEXTBOX_BYTES];
+    int left=512;
+    if (Q.confirming) {
+      snprintf(text,sizeof text,T("Buy for %u G?"),Q.doses*Q.unit_price);
+      textbox_text(ox+16,MEDICINE_TOP+8,textbox_words(text),&left);
+      for (int i=0;i<2;i++) textbox_text(ox+24,MEDICINE_TOP+24+16*i,Q.opt[i],&left);
+      for (int k=0;k<4;k++) ui_vline(ox+17+k,MEDICINE_TOP+30+16*Q.sel+k,7-2*k,UI_RGB(0xffffff));
+    } else {
+      textbox_text(ox+16,MEDICINE_TOP+8,textbox_words(T("Cow Medicine")),&left);
+      if (!Q.available) textbox_text(ox+16,MEDICINE_TOP+24,"99 / 99",&left);
+      else {
+        snprintf(text,sizeof text,"%02d / %02d",Q.doses,Q.available);
+        textbox_text(ox+19,MEDICINE_TOP+24,"-10",&left);
+        textbox_text(ox+63,MEDICINE_TOP+24,"-",&left);
+        textbox_text(ox+99,MEDICINE_TOP+24,text,&left);
+        textbox_text(ox+181,MEDICINE_TOP+24,"+",&left);
+        textbox_text(ox+209,MEDICINE_TOP+24,"+10",&left);
+        snprintf(text,sizeof text,T("Buy for %u G?"),Q.doses*Q.unit_price);
+        textbox_text(ox+16,MEDICINE_TOP+40,textbox_words(text),&left);
+      }
+    }
+    return;
+  }
+  if (Q.palette) {
+    palette_draw(ox);
+    return;
+  }
+  if (touch_tv_picker(Q.answered)) {
+    touch_tv_draw(w,Q.three ? 3 : 2,Q.sel,Q.opt);
+    return;
+  }
   textbox_frame(ox);
   int left = Q.printer.shown;
-  for (int i = 0; i < 2; i++) textbox_line(ox, i, Q.line[i], &left);
-  for (int i = 0; i < 2; i++) {
-    textbox_text(ox + q_opt_x(i), 191, Q.opt[i], &left);
+  for (int i = 0; i < (Q.vertical_choices ? 1 : 2); i++) textbox_line(ox, i, Q.line[i], &left);
+  for (int i = 0; i < (Q.three ? 3 : 2); i++) {
+    textbox_text(ox + q_opt_x(i), q_opt_y(i), Q.opt[i], &left);
     if (i == Q.sel && Q.printer.shown >= q_letters()) {   /* the arrow, once all is printed */
-      int ax = ox + q_opt_x(i) - 7, ay = 191 + 6;
+      int ax = ox + q_opt_x(i) - 7, ay = q_opt_y(i) + 6;
       for (int k = 0; k < 4; k++) ui_vline(ax + k, ay + k, 7 - 2 * k, UI_RGB(0xFFFFFF));
     }
   }
@@ -1882,7 +2337,15 @@ void suitors_dialog_draw(uint32_t *dst, int w)
 
 
 /* ── For the pause menu ───────────────────────────────────────────────── */
-int suitors_count(void) { return HM_SUITORS; }
+bool suitors_milo_bound(void)
+{
+  return (g_hm_suitor_wed & WED_WHO)==HM_MILO+1 && (g_hm_suitor_wed & (WED_MARRIED|WED_ENGAGED));
+}
+bool suitors_milo_available(void)
+{
+  return g_cfg.male_suitors && config_helper_ready() && g_ram[HM_HELPER_STATUS]==HM_HELPER_HIRED;
+}
+int suitors_count(void) { return suitors_milo_available() ? HM_SUITORS : HM_TOWN_SUITORS; }
 const char *suitors_name(int who) { return kSuitors[who].name; }
 bool suitors_taken(void) { return g_cfg.male_suitors && (g_hm_suitor_wed & (WED_ENGAGED | WED_MARRIED)); }
 int suitors_love(int who) { return love(who); }
@@ -2001,9 +2464,35 @@ static int sprite_pieces(int sprite, int dy[4])       /* the game's tables (src/
   for (int k = 0; k < n; k++) dy[k] = (int8_t)hm_bus_rd8(g_ram, list + 1 + 5u * (uint32_t)k + 3);
   return n;
 }
+/* Keep the festival and church scripts in charge of timing and position.
+   The renderer replaces just this slot's pieces with the helper's art. */
+int suitors_milo_object(int *x,int *y,int *dir,bool *wedding)
+{
+  if (!suitors_milo_available()) return -1;
+  *wedding=s_wedding==WEDDING_ON && husband()==HM_MILO;
+  unsigned at;
+  if (*wedding) at=SLOT_AT(SLOT_BRIDE);
+  else if (festival_map() && P.who==HM_MILO && P.on) at=SLOT_AT(PARTNER_SLOT);
+  else if (festival_map() && is_him(SLOT_AT(MILO_GUEST),HM_MILO)) at=SLOT_AT(MILO_GUEST);
+  else if (s_lent_for_ending && husband()==HM_MILO && s_ending_him) {
+    unsigned n=0;
+    while (n<SLOT_COUNT && !(s_ending_him&(1u<<n))) n++;
+    if (n==SLOT_COUNT) return -1;
+    at=SLOT_AT(n);
+  } else return -1;
+  if (!(g_ram[at]&1) || (g_ram[at+SLOT_FLAGS]&0x42)) return -1;
+  const Suitor *s=&kSuitors[HM_MILO];
+  int pose=slot16(at,SLOT_SPRITE);
+  if (pose<s->front || pose>s->side+1) return -1;
+  *x=slot16(at,SLOT_X); *y=slot16(at,SLOT_Y);
+  *dir=(pose<s->back ? 0 : pose<s->side ? 1 : (g_ram[at+SLOT_ANIMATION]&0x40) ? 2 : 3);
+  if (pose&1) *dir+=4;
+  return slot16(at,SLOT_OBJECT);
+}
+
 static void wedding_suit(void)
 {
-  if (s_wedding != WEDDING_ON || !g_ppu || !g_rom) return;
+  if (s_wedding != WEDDING_ON || husband()==HM_MILO || !g_ppu || !g_rom) return;
   int who = (g_hm_suitor_wed & WED_WHO) - 1;
   if (who < 0 || who >= HM_SUITORS) return;
   const Suitor *s = &kSuitors[who];
@@ -2041,6 +2530,7 @@ void suitors_frame(void)
 {
   static int day = -1;
   g_hm_suitors_on = g_cfg.male_suitors;              /* the diary keeps them (src/save.c) */
+  g_hm_farm_visit_queued = g_cfg.male_suitors ? farm_visit_queued : NULL;
   if (!g_cfg.male_suitors || !hm_diary_loaded(g_ram)) { wife_stand_in(-1, 0); return; }
   if (day != today()) {                              /* a new day: nobody talked to or given anything yet */
     day = today();
@@ -2059,7 +2549,7 @@ void suitors_frame(void)
 
   if (s_feather_used) {
     s_feather_used = false;
-    int who = suitor_in_front(NULL, true);
+    int who = suitors_milo_available() && helper_milo_ahead() ? HM_MILO : suitor_in_front(NULL, true);
     if (who >= 0) propose(who);
   }
   game_turn_tick();

@@ -45,7 +45,9 @@ static bool cheats_on(void)
 {
   const Config *c = &g_cfg;
   return c->money || c->stamina || c->freeze_clock || c->stock || c->bags || c->early_horse ||
-         c->grown_horse || c->open_mountain_path || c->gold_tools || c->weather != WEATHER_STOCK;
+         (c->reinforced_fences && c->infinite_stones && g_ram[HM_FENCE_UPGRADE]==HM_FENCE_FINISHED) ||
+         c->grown_horse || c->open_mountain_path || c->tool_level ||
+         c->weather != WEATHER_STOCK;
 }
 
 static bool heart_event(const uint8_t *ram)
